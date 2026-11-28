@@ -1,0 +1,405 @@
+import type { BoardCard } from "@autonomo.us/common";
+import { createServer } from "@autonomo.us/server";
+import {
+	cleanup,
+	configure,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/App.js";
+import { clearCredential } from "../src/api.js";
+import { cardStatus, setBoardRefreshMs } from "../src/BoardView.js";
+import { boardHash, boardRouteCard } from "../src/board-route.js";
+import { changeControl, dropdownOptions } from "./controls.js";
+import { defaultWorkspaceId, setUpOwner, stopServer } from "./session.js";
+
+// The Board view runs against a real gateway (no fetch mocks): each test
+// boots @autonomo.us/server on an ephemeral port, signs the dashboard in as
+// the owner, and plays an agent over MCP the way a real one would.
+
+vi.setConfig({ testTimeout: 30_000 });
+// The suite runs its files side by side, each with a real server, so a wait
+// that takes milliseconds alone can take more than the default second.
+configure({ asyncUtilTimeout: 5000 });
+
+const closers: Array<() => Promise<unknown>> = [];
+beforeEach(() => setBoardRefreshMs(100));
+afterEach(async () => {
+	cleanup();
+	clearCredential();
+	for (const close of closers.splice(0)) await close();
+	setBoardRefreshMs(null);
+	vi.unstubAllEnvs();
+	window.history.replaceState(null, "", "/");
+	window.localStorage.clear();
+});
+
+const WORKER = ["mcp:read", "mcp:call", "board:act"];
+
+async function boot() {
+	const server = createServer({
+		config: { providers: [], corsOrigins: ["*"] },
+		logger: false,
+	});
+	const url = await server.listen({ host: "127.0.0.1", port: 0 });
+	closers.push(() => stopServer(server));
+	vi.stubEnv("VITE_API_URL", url);
+	const owner = await setUpOwner(url);
+	const workspaceId = await defaultWorkspaceId(url, owner);
+	const api = async <T,>(
+		method: string,
+		path: string,
+		body?: unknown,
+		token = owner,
+	): Promise<T> => {
+		const response = await fetch(`${url}${path}`, {
+			method,
+			headers: {
+				authorization: `Bearer ${token}`,
+				...(body === undefined ? {} : { "content-type": "application/json" }),
+			},
+			body: body === undefined ? undefined : JSON.stringify(body),
+		});
+		const text = await response.text();
+		if (!response.ok) throw new Error(`${method} ${path}: ${text}`);
+		return (text ? JSON.parse(text) : undefined) as T;
+	};
+	const base = `/v1/${workspaceId}`;
+	const agent = async (name: string, permissions = WORKER) => {
+		const made = await api<{ token: { id: string }; secret: string }>(
+			"POST",
+			`${base}/agent-tokens`,
+			{ name, description: "", ttlDays: 7, permissions },
+		);
+		return { id: made.token.id, secret: made.secret };
+	};
+	const card = (title: string, extra: object = {}) =>
+		api<BoardCard>("POST", `${base}/board/cards`, { title, ...extra });
+	const read = (id: string) =>
+		api<BoardCard>("GET", `${base}/board/cards/${id}`);
+	/** One board tool, called the way an agent calls it. */
+	const tool = async (secret: string, name: string, args: object) => {
+		const reply = await api<{
+			result?: { isError?: boolean; structuredContent: BoardCard };
+		}>(
+			"POST",
+			"/mcp",
+			{
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name, arguments: args },
+			},
+			secret,
+		);
+		if (!reply.result || reply.result.isError)
+			throw new Error(`${name}: ${JSON.stringify(reply)}`);
+		return reply.result.structuredContent;
+	};
+	const show = (cardId: string | null = null) => {
+		window.location.hash = boardHash(workspaceId, cardId);
+		return render(<App />);
+	};
+	return { workspaceId, agent, card, read, tool, show };
+}
+
+const column = (name: string) => screen.findByRole("region", { name });
+const tile = async (name: string, title: string) =>
+	(
+		await within(await column(name)).findByRole("link", { name: title })
+	).closest("article") as HTMLElement;
+
+describe("the board in the dashboard", () => {
+	it("lists cards by column and gives a new one to an agent that can work it", async () => {
+		const { agent, card, read, show } = await boot();
+		const scout = await agent("Scout");
+		await agent("Idle", ["mcp:read", "mcp:call"]);
+		await card("Export CSV", { brief: "From the analytics table." });
+		show();
+
+		const first = await tile("To do", "Export CSV");
+		expect(first.textContent).toContain("B-1");
+		expect(first.textContent).toContain("From the analytics table.");
+		expect(first.textContent).toContain("Unassigned");
+		for (const name of ["Working", "Needs you", "In review", "Done"])
+			expect(within(await column(name)).queryByRole("article")).toBeNull();
+		// The count says what it counts to a screen reader.
+		expect(
+			(await column("To do")).querySelector(".board-count")?.textContent,
+		).toBe("1 card");
+
+		fireEvent.click(screen.getByRole("button", { name: "New card" }));
+		const form = await screen.findByRole("region", { name: "New card" });
+		const title = within(form).getByLabelText("Title");
+		expect(document.activeElement).toBe(title);
+		fireEvent.change(title, { target: { value: "Fix the invite 500" } });
+		fireEvent.change(within(form).getByLabelText("Brief"), {
+			target: { value: "It should return 404." },
+		});
+		const assignee = within(form).getByLabelText("Assignee");
+		// An agent without the grants is listed, and cannot be chosen.
+		const options = dropdownOptions(assignee);
+		expect(options.map((option) => option.textContent)).toEqual([
+			"Nobody",
+			"Founder",
+			"Idle (agent, needs the Board: Work cards grant)",
+			"Scout (agent)",
+		]);
+		expect(options[2].getAttribute("aria-disabled")).toBe("true");
+		changeControl(assignee, { target: { value: `agent:${scout.id}` } });
+		fireEvent.click(within(form).getByRole("button", { name: "Create card" }));
+
+		const made = await tile("To do", "Fix the invite 500");
+		expect(made.textContent).toContain("Scout");
+		expect(made.textContent).toContain("agent");
+		expect(made.textContent).toContain("Assigned, not claimed yet");
+		expect(screen.queryByRole("region", { name: "New card" })).toBeNull();
+		expect(await read("B-2")).toMatchObject({
+			brief: "It should return 404.",
+			assignee: { kind: "agent", id: scout.id },
+		});
+
+		// The filter shows one assignee's cards, or the ones nobody has.
+		changeControl(screen.getByLabelText("Show cards of"), {
+			target: { value: "" },
+		});
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("link", { name: "Fix the invite 500" }),
+			).toBeNull(),
+		);
+		expect(screen.getByRole("link", { name: "Export CSV" })).toBeTruthy();
+	});
+
+	it("shows what an agent does, and sends a person's answer back to it", async () => {
+		const { agent, card, read, tool, show } = await boot();
+		const scout = await agent("Scout");
+		const made = await card("Rename the collections", {
+			brief: "Use the gateway_ prefix.",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		show();
+		await tile("To do", "Rename the collections");
+
+		// The agent takes the card and asks: the board follows without a reload.
+		const claimed = await tool(scout.secret, "board_claim", { card: made.id });
+		expect(
+			(await tile("Working", "Rename the collections")).textContent,
+		).toContain("Claimed just now");
+		await tool(scout.secret, "board_move", {
+			card: made.id,
+			expectedRevision: claimed.revision,
+			column: "needs_you",
+			question: "Migrate in place?",
+		});
+		const waiting = await tile("Needs you", "Rename the collections");
+		expect(waiting.textContent).toContain("Question");
+		expect(waiting.textContent).toContain("Migrate in place?");
+
+		fireEvent.click(
+			within(waiting).getByRole("link", { name: "Rename the collections" }),
+		);
+		const panel = await screen.findByRole("complementary", {
+			name: "Card B-1",
+		});
+		const heading = await within(panel).findByRole("heading", {
+			name: "Rename the collections",
+		});
+		expect(document.activeElement).toBe(heading);
+		expect(within(panel).getByText("Use the gateway_ prefix.")).toBeTruthy();
+		expect(
+			within(panel).getByText(/Held by Scout .* The hold is paused/),
+		).toBeTruthy();
+		const question = within(panel).getByRole("form", { name: "Scout asks" });
+		fireEvent.change(within(question).getByLabelText("Your answer"), {
+			target: { value: "Yes, in place." },
+		});
+		fireEvent.click(
+			within(question).getByRole("button", { name: "Answer and send back" }),
+		);
+
+		await tile("Working", "Rename the collections");
+		await waitFor(() =>
+			expect(
+				within(panel).queryByRole("form", { name: "Scout asks" }),
+			).toBeNull(),
+		);
+		const activity = within(panel).getByRole("list");
+		expect(within(activity).getAllByRole("listitem")[0].textContent).toContain(
+			"Founder answeredYes, in place.",
+		);
+		expect(await read(made.id)).toMatchObject({
+			column: "working",
+			question: null,
+		});
+	});
+
+	it("moves a card by dropping it and from its panel, and edits, notes, and deletes it", async () => {
+		const { card, read, show, workspaceId } = await boot();
+		await card("Draft the plan");
+		show();
+
+		const dragged = await tile("To do", "Draft the plan");
+		const review = await column("In review");
+		fireEvent.dragStart(dragged);
+		fireEvent.dragOver(review);
+		expect(review.classList.contains("over")).toBe(true);
+		fireEvent.drop(review);
+		await tile("In review", "Draft the plan");
+		expect((await read("B-1")).column).toBe("in_review");
+
+		fireEvent.click(screen.getByRole("link", { name: "Draft the plan" }));
+		const panel = await screen.findByRole("complementary", {
+			name: "Card B-1",
+		});
+		// The same move without a pointer: the panel's Column field.
+		changeControl(await within(panel).findByLabelText("Column"), {
+			target: { value: "done" },
+		});
+		expect((await tile("Done", "Draft the plan")).textContent).toContain(
+			"Done just now",
+		);
+
+		fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+		fireEvent.change(within(panel).getByLabelText("Title"), {
+			target: { value: "Write the plan" },
+		});
+		fireEvent.change(within(panel).getByLabelText("Brief"), {
+			target: { value: "Two pages." },
+		});
+		fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+		await tile("Done", "Write the plan");
+		expect(await within(panel).findByText("Two pages.")).toBeTruthy();
+
+		fireEvent.change(within(panel).getByLabelText("Add a note"), {
+			target: { value: "Shared with the team." },
+		});
+		fireEvent.click(within(panel).getByRole("button", { name: "Add note" }));
+		expect(
+			await within(panel).findByText("Shared with the team."),
+		).toBeTruthy();
+		await waitFor(() =>
+			expect(
+				(within(panel).getByLabelText("Add a note") as HTMLTextAreaElement)
+					.value,
+			).toBe(""),
+		);
+
+		fireEvent.click(within(panel).getByRole("button", { name: "Delete card" }));
+		expect(within(panel).getByText(/This can't be undone/)).toBeTruthy();
+		fireEvent.click(
+			within(panel).getByRole("button", { name: "Confirm delete" }),
+		);
+		await waitFor(() =>
+			expect(screen.queryByRole("link", { name: "Write the plan" })).toBeNull(),
+		);
+		expect(
+			screen.queryByRole("complementary", { name: "Card B-1" }),
+		).toBeNull();
+		expect(window.location.hash).toBe(boardHash(workspaceId));
+		expect(await screen.findByText(/No cards yet\. Create one/)).toBeTruthy();
+	});
+
+	it("says so when a change is refused, and shows the card as it is", async () => {
+		const { agent, card, tool, show } = await boot();
+		const scout = await agent("Scout");
+		const made = await card("Taken", {
+			assignee: { kind: "agent", id: scout.id },
+		});
+		setBoardRefreshMs(60_000);
+		show(made.id);
+		const panel = await screen.findByRole("complementary", {
+			name: "Card B-1",
+		});
+		await within(panel).findByRole("heading", { name: "Taken" });
+		// The agent takes the card after this page read it.
+		await tool(scout.secret, "board_claim", { card: made.id });
+		changeControl(within(panel).getByLabelText("Column"), {
+			target: { value: "done" },
+		});
+		expect((await within(panel).findByRole("alert")).textContent).toBe(
+			"This card changed. Read it again and retry.",
+		);
+		expect(await within(panel).findByText(/Held by Scout since/)).toBeTruthy();
+	});
+});
+
+describe("board helpers", () => {
+	const now = Date.parse("2026-11-28T12:00:00.000Z");
+	const at = (minutes: number) =>
+		new Date(now - minutes * 60_000).toISOString();
+	const scout = { kind: "agent" as const, id: "a1", name: "Scout" };
+	const base = {
+		id: "B-1",
+		number: 1,
+		title: "Card",
+		preview: "",
+		column: "todo" as const,
+		assignee: null,
+		claim: null,
+		question: null,
+		createdBy: { kind: "user" as const, id: "u1", name: "Founder" },
+		createdAt: at(120),
+		updatedAt: at(5),
+		movedAt: at(5),
+		revision: 1,
+	};
+
+	it("says where a card stands", () => {
+		expect(cardStatus(base, now)).toBe("Added 2 hours ago");
+		expect(cardStatus({ ...base, assignee: scout }, now)).toBe(
+			"Assigned, not claimed yet",
+		);
+		const claim = { by: scout, at: at(4), expiresAt: at(-26) };
+		expect(
+			cardStatus({ ...base, column: "working", assignee: scout, claim }, now),
+		).toBe("Claimed 4 minutes ago");
+		expect(
+			cardStatus(
+				{
+					...base,
+					column: "working",
+					assignee: scout,
+					claim: { by: scout, at: at(50), expiresAt: at(20) },
+				},
+				now,
+			),
+		).toBe("Hold lapsed 20 minutes ago");
+		expect(cardStatus({ ...base, column: "working" }, now)).toBe(
+			"Working since 5 minutes ago",
+		);
+		expect(
+			cardStatus(
+				{
+					...base,
+					column: "needs_you",
+					question: { text: "?", by: scout, at: at(12) },
+				},
+				now,
+			),
+		).toBe("Asked 12 minutes ago");
+		expect(cardStatus({ ...base, column: "needs_you" }, now)).toBe(
+			"Waiting since 5 minutes ago",
+		);
+		expect(cardStatus({ ...base, column: "in_review" }, now)).toBe(
+			"In review since 5 minutes ago",
+		);
+		expect(cardStatus({ ...base, column: "done" }, now)).toBe(
+			"Done 5 minutes ago",
+		);
+	});
+
+	it("reads the open card from the address", () => {
+		expect(boardRouteCard("")).toBeNull();
+		expect(boardRouteCard("/B-12")).toBe("B-12");
+		expect(boardRouteCard("/b-12/extra")).toBe("B-12");
+		expect(boardRouteCard("/B-0")).toBeNull();
+		expect(boardRouteCard("/%E0%A4%A")).toBeNull();
+		expect(boardHash("w 1", "B-3")).toBe("#/w/w%201/board/B-3");
+		expect(boardHash("w1")).toBe("#/w/w1/board");
+	});
+});

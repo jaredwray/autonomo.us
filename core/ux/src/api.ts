@@ -13,12 +13,16 @@ import type {
 	AgentWebhookSecret,
 	AgentWebhookTestResult,
 	AnalyticsQuery,
+	AnswerBoardCardRequest,
 	ApiToken,
 	ApiTokenSecret,
 	ApiTokenSettings,
 	ApproveOAuthSignInRequest,
 	AuthSession,
 	AuthStatus,
+	Board,
+	BoardAssignees,
+	BoardCard,
 	BotActivity,
 	BotDetails,
 	BotList,
@@ -38,6 +42,7 @@ import type {
 	CreateAgentTokenRequest,
 	CreateAgentWebhookRequest,
 	CreateApiTokenRequest,
+	CreateBoardCardRequest,
 	CreateBotRequest,
 	CreateChannelRequest,
 	CreateProxyRequest,
@@ -55,6 +60,7 @@ import type {
 	GatewayResponse,
 	InvitePreview,
 	ModelInfo,
+	MoveBoardCardRequest,
 	OAuthSignIn,
 	OAuthSignInDecision,
 	ProviderSettings,
@@ -109,6 +115,7 @@ import type {
 	UpdateAgentTokenRequest,
 	UpdateAgentWebhookRequest,
 	UpdateApiTokenRequest,
+	UpdateBoardCardRequest,
 	UpdateBotRequest,
 	UpdateBudgetPolicyRequest,
 	UpdateChannelRequest,
@@ -1350,6 +1357,54 @@ export function organizationRequest<T>(
 	options?: Parameters<typeof apiRequest>[1],
 ): Promise<T> {
 	return apiRequest(ws(`/organization${path}`, workspaceId), options);
+}
+
+const boardPath = (path = "") => ws(`/board${path}`);
+const cardPath = (id: string, path = "") =>
+	boardPath(`/cards/${encodeURIComponent(id)}${path}`);
+export function fetchBoard(signal?: AbortSignal): Promise<Board> {
+	return apiRequest(boardPath(), { signal });
+}
+export function fetchBoardAssignees(): Promise<BoardAssignees> {
+	return apiRequest(boardPath("/assignees"));
+}
+export function fetchBoardCard(
+	id: string,
+	signal?: AbortSignal,
+): Promise<BoardCard> {
+	return apiRequest(cardPath(id), { signal });
+}
+export function createBoardCard(
+	input: CreateBoardCardRequest,
+): Promise<BoardCard> {
+	return apiRequest(boardPath("/cards"), { method: "POST", body: input });
+}
+export function updateBoardCard(
+	id: string,
+	input: UpdateBoardCardRequest,
+): Promise<BoardCard> {
+	return apiRequest(cardPath(id), { method: "PATCH", body: input });
+}
+export function moveBoardCard(
+	id: string,
+	input: MoveBoardCardRequest,
+): Promise<BoardCard> {
+	return apiRequest(cardPath(id, "/move"), { method: "POST", body: input });
+}
+export function answerBoardCard(
+	id: string,
+	input: AnswerBoardCardRequest,
+): Promise<BoardCard> {
+	return apiRequest(cardPath(id, "/answer"), { method: "POST", body: input });
+}
+export function noteBoardCard(id: string, text: string): Promise<BoardCard> {
+	return apiRequest(cardPath(id, "/notes"), {
+		method: "POST",
+		body: { text },
+	});
+}
+export function deleteBoardCard(id: string): Promise<void> {
+	return apiRequest(cardPath(id), { method: "DELETE" });
 }
 
 export function loopsRequest<T>(

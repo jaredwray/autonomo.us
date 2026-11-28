@@ -7,6 +7,7 @@ import {
 	type AgentWakePayload,
 	type AgentWebhookHeader,
 	agentWebhookUrlProblem,
+	BOARD_COLUMNS,
 } from "@autonomo.us/common";
 import type { FetchLike } from "../web/types.js";
 import {
@@ -83,6 +84,8 @@ const MODELS_CHANGE = {
 /** What to do about the events of one kind, said once below the list. */
 const NEXT = {
 	loops: "Call loops_assignments to retrieve your current loop assignments.",
+	board:
+		"Read each card above with board_read. Take a card with board_claim before you work on it.",
 	organization:
 		"Use organization_read_case with the case ID. Consume a work outcome once using its stable outcome ID.",
 	channels:
@@ -191,6 +194,24 @@ export function wakeText(
 				next.add("loops");
 				lines.push(
 					`- A workflow step is ready in loop run ${line(event.runId)}.`,
+				);
+				break;
+			case "card.assigned":
+				next.add("board");
+				lines.push(
+					`- ${who(event.by)} assigned you card ${line(event.cardId)}, "${line(event.title)}".`,
+				);
+				break;
+			case "card.answered":
+				next.add("board");
+				lines.push(
+					`- ${who(event.by)} answered your question on card ${line(event.cardId)}, "${line(event.title)}".`,
+				);
+				break;
+			case "card.returned":
+				next.add("board");
+				lines.push(
+					`- ${who(event.by)} sent card ${line(event.cardId)}, "${line(event.title)}", back to ${BOARD_COLUMNS[event.column]}.`,
 				);
 				break;
 			case "decision.assigned":

@@ -25,6 +25,9 @@ export { API_TOKEN_TTLS as AGENT_TOKEN_TTLS } from "./api-tokens.js";
  * Synapse: it reads every flag filed there, not only its own, answers them
  * with proposals, and resolves or dismisses them. It still changes the
  * shared notes only through proposals a person approves.
+ * `board:read` lets an agent read every card on its workspace's board.
+ * `board:act` lets it be given cards and work them: read the cards assigned
+ * to it, claim, move, and create cards, and add notes.
  */
 export const AGENT_TOKEN_PERMISSIONS = {
 	"mcp:read": "MCP: Read",
@@ -36,6 +39,8 @@ export const AGENT_TOKEN_PERMISSIONS = {
 	"loops:read": "Loops: Read",
 	"loops:report": "Loops: Report observations",
 	"loops:act": "Loops: Perform assigned steps",
+	"board:read": "Board: Read",
+	"board:act": "Board: Work cards",
 	"organization:decide": "Organization: Decide assigned cases",
 	"synapse:curate": "Synapse: Curate flags",
 } as const;
@@ -43,6 +48,10 @@ export const LOOP_AGENT_PERMISSIONS = [
 	"loops:read",
 	"loops:report",
 	"loops:act",
+] as const satisfies readonly (keyof typeof AGENT_TOKEN_PERMISSIONS)[];
+export const BOARD_AGENT_PERMISSIONS = [
+	"board:read",
+	"board:act",
 ] as const satisfies readonly (keyof typeof AGENT_TOKEN_PERMISSIONS)[];
 export type AgentTokenPermission = keyof typeof AGENT_TOKEN_PERMISSIONS;
 export const DEFAULT_AGENT_TOKEN_PERMISSIONS: readonly AgentTokenPermission[] =

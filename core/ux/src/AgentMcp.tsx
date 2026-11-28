@@ -7,6 +7,7 @@ import {
 	type AgentTokenAction,
 	type AgentTokenPermission,
 	type AgentTokenSecret,
+	BOARD_AGENT_PERMISSIONS,
 } from "@autonomo.us/common";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AgentWebhookCard } from "./AgentWebhook.js";
@@ -50,6 +51,12 @@ export const agentTokenConfig: TokenViewConfig<AgentTokenPermission> = {
 			label: "Loops",
 			choices: ["loops:read", "loops:report", "loops:act"],
 			hint: "Read loop activity, report measurements, or act on assigned workflow steps.",
+		},
+		{
+			resource: "board",
+			label: "Board",
+			choices: [...BOARD_AGENT_PERMISSIONS],
+			hint: "Read lets this agent see every card on the workspace's board. Work cards lets it be given cards, and claim, move, create, and note them; without Read it sees only the cards assigned to it.",
 		},
 		{
 			resource: "channels",

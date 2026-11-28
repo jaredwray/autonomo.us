@@ -1,6 +1,10 @@
 import type { SetupInventory } from "@autonomo.us/common";
 import { MongoClient } from "mongodb";
 import { AGENT_WEBHOOKS_COLLECTION } from "./agent-webhooks/repository.js";
+import {
+	BOARD_CARDS_COLLECTION,
+	BOARD_COUNTERS_COLLECTION,
+} from "./board/repository.js";
 import { BOT_RUNS_COLLECTION, BOTS_COLLECTION } from "./bots/repository.js";
 import {
 	BUDGET_POLICIES_COLLECTION,
@@ -81,6 +85,8 @@ export const GATEWAY_COLLECTIONS = [
 	LOOP_COLLECTION,
 	LOOP_OBSERVATIONS_COLLECTION,
 	LOOP_RUNS_COLLECTION,
+	BOARD_CARDS_COLLECTION,
+	BOARD_COUNTERS_COLLECTION,
 	"gateway_instance",
 	SYNAPSE_NOTES_COLLECTION,
 	SYNAPSE_SPACES_COLLECTION,
