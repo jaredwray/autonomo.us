@@ -257,6 +257,8 @@ describe("OAuth sign-in to the MCP endpoint", () => {
 					"loops:read",
 					"loops:report",
 					"loops:act",
+					"board:read",
+					"board:act",
 					"organization:decide",
 					"synapse:curate",
 				],

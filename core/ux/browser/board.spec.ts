@@ -1,0 +1,94 @@
+import { expect, test } from "@playwright/test";
+import { createServer } from "../../server/src/server.js";
+
+const owner = {
+	email: "founder@board.example",
+	name: "Founder",
+	password: "correct horse battery",
+};
+
+test("a card is dragged between columns, and the board fits a phone", async ({
+	page,
+}) => {
+	const gateway = createServer({
+		config: { providers: [], corsOrigins: [] },
+		logger: false,
+	});
+	try {
+		const setup = await gateway.inject({
+			method: "POST",
+			url: "/v1/setup",
+			payload: owner,
+		});
+		expect(setup.statusCode, setup.body).toBe(201);
+		const authorization = `Bearer ${setup.json().token}`;
+		const workspaces = await gateway.inject({
+			url: "/v1/workspaces",
+			headers: { authorization },
+		});
+		const workspaceId = workspaces.json().workspaces[0].id as string;
+		for (const title of ["Draft the plan", "Review the budget"]) {
+			const made = await gateway.inject({
+				method: "POST",
+				url: `/v1/${workspaceId}/board/cards`,
+				headers: { authorization },
+				payload: { title, brief: "A long enough brief to wrap on a card." },
+			});
+			expect(made.statusCode, made.body).toBe(201);
+		}
+		const api = await gateway.listen({ host: "127.0.0.1", port: 0 });
+		// Vite serves the actual dashboard. Forward its same-origin API requests to the fixture gateway.
+		await page.route("**/v1/**", async (route) => {
+			const url = new URL(route.request().url());
+			const response = await route.fetch({
+				url: api + url.pathname + url.search,
+			});
+			await route.fulfill({ response });
+		});
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`/#/w/${workspaceId}/board`);
+		await page.getByLabel("Email", { exact: true }).fill(owner.email);
+		await page.getByLabel("Password", { exact: true }).fill(owner.password);
+		await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+		const column = (name: string) => page.getByRole("region", { name });
+		const card = column("To do").locator("article", {
+			hasText: "Draft the plan",
+		});
+		await expect(card).toBeVisible();
+		await card.dragTo(column("In review"));
+		await expect(
+			column("In review").getByRole("link", { name: "Draft the plan" }),
+		).toBeVisible();
+		await expect(column("To do").locator("article")).toHaveCount(1);
+		const moved = await gateway.inject({
+			url: `/v1/${workspaceId}/board/cards/B-1`,
+			headers: { authorization },
+		});
+		expect(moved.json().column).toBe("in_review");
+
+		// Five columns do not fit a phone: they scroll inside the board, and the
+		// page itself stays as wide as the screen, with a card open or not.
+		await page.setViewportSize({ width: 390, height: 844 });
+		const fits = () =>
+			page.evaluate(
+				() => document.documentElement.scrollWidth <= window.innerWidth,
+			);
+		await expect(column("To do")).toBeVisible();
+		// The sidebar takes a moment to fold away after the resize.
+		await expect.poll(fits).toBe(true);
+		// The open sidebar lies over the first column at this width, so the
+		// card is opened by its address, as a shared link opens it.
+		await page.goto(`/#/w/${workspaceId}/board/B-2`);
+		const panel = page.getByRole("complementary", { name: "Card B-2" });
+		await expect(
+			panel.getByRole("heading", { name: "Review the budget" }),
+		).toBeFocused();
+		await expect.poll(fits).toBe(true);
+		await page.keyboard.press("Escape");
+		await expect(panel).toBeHidden();
+	} finally {
+		gateway.server.closeAllConnections();
+		await gateway.close();
+	}
+});

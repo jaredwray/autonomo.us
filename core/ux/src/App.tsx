@@ -28,6 +28,7 @@ import {
 	setCurrentWorkspace,
 	signOut,
 } from "./api.js";
+import { BoardView } from "./BoardView.js";
 import { ChannelsView } from "./ChannelsView.js";
 import { channelAttention, useChannelList } from "./channels-list.js";
 import { Dashboard } from "./Dashboard.js";
@@ -53,6 +54,7 @@ const workspaceViews = {
 	proxies: "Proxies",
 	synapse: "Synapse",
 	channels: "Channels",
+	board: "Board",
 	agents: "Agents",
 	organization: "Organization",
 	loops: "Loops",
@@ -710,6 +712,8 @@ export function App() {
 							<ApiTokensView workspace={selected} />
 						) : shown === "organization" ? (
 							<OrganizationView workspace={selected} route={route.rest} />
+						) : shown === "board" ? (
+							<BoardView user={user} workspace={selected} route={route.rest} />
 						) : shown === "loops" ? (
 							<LoopsView
 								workspace={selected}

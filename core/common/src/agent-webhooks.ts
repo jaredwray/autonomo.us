@@ -9,6 +9,7 @@
  * a notice. It says what happened and where, and holds no message text or
  * note body: the agent reads those over MCP with its own credential.
  */
+import type { BoardColumn } from "./board.js";
 import type { ChannelActor, ChannelAgentAccess } from "./channels.js";
 import type { SynapseActor, SynapseProposalAction } from "./synapse.js";
 
@@ -69,6 +70,12 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 		label: "Loop assignments",
 		hint: "A loop workflow step is ready for this agent to perform or verify.",
 		types: ["loop.assigned"],
+	},
+	board: {
+		area: "workspace",
+		label: "Board cards",
+		hint: "A card is assigned to this agent, a person answers its question, or a person sends its card back for more work. Only an agent with the Board: Work cards grant is woken.",
+		types: ["card.assigned", "card.answered", "card.returned"],
 	},
 	proposals: {
 		area: "synapse",
@@ -200,6 +207,10 @@ export function agentWakeEventGroup(
 			return "channels";
 		case "loop.assigned":
 			return "loops";
+		case "card.assigned":
+		case "card.answered":
+		case "card.returned":
+			return "board";
 		case "decision.assigned":
 		case "decision.outcome":
 			return "organization";
@@ -504,6 +515,23 @@ export type AgentWakeEvent =
 			loopId: string;
 			runId: string;
 			stepIndex: number;
+	  }
+	| {
+			/**
+			 * `card.assigned`: the card was given to the agent.
+			 * `card.answered`: a person answered the question the agent asked.
+			 * `card.returned`: a person sent the agent's card back to To do or
+			 * Working, from a review or from Done.
+			 */
+			type: "card.assigned" | "card.answered" | "card.returned";
+			at: string;
+			/** `B-12`, as `board_read` takes it. */
+			cardId: string;
+			title: string;
+			column: BoardColumn;
+			/** The card's revision after the change. */
+			revision: number;
+			by: AgentWakeActor;
 	  }
 	| {
 			type: "decision.assigned" | "decision.outcome";

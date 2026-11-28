@@ -58,7 +58,9 @@ export type WorkspaceAction =
 	| "channels:manage"
 	| "channels:moderate"
 	| "agents:read"
-	| "agents:manage";
+	| "agents:manage"
+	| "board:read"
+	| "board:edit";
 
 type RouteRule =
 	| { scope: "public" }
@@ -282,6 +284,18 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	...synapseRoutes("/v1/:workspace/synapse"),
 	...channelRoutes("/v1/:workspace/channels"),
 	...organizationRoutes("/v1/:workspace/organization"),
+	// The board. Dashboard only: no token holds these actions. Agents reach it
+	// over MCP with their own grants.
+	["GET /v1/:workspace/board", workspace("board:read")],
+	["GET /v1/:workspace/board/assignees", workspace("board:read")],
+	["POST /v1/:workspace/board/cards", workspace("board:edit")],
+	["GET /v1/:workspace/board/cards/:card", workspace("board:read")],
+	["PATCH /v1/:workspace/board/cards/:card", workspace("board:edit")],
+	// The card's creator, or a workspace admin for anyone's (board/service.ts).
+	["DELETE /v1/:workspace/board/cards/:card", workspace("board:edit")],
+	["POST /v1/:workspace/board/cards/:card/move", workspace("board:edit")],
+	["POST /v1/:workspace/board/cards/:card/answer", workspace("board:edit")],
+	["POST /v1/:workspace/board/cards/:card/notes", workspace("board:edit")],
 	["GET /v1/:workspace/loops", workspace("workspace:read")],
 	["POST /v1/:workspace/loops", workspace("workspace:update")],
 	["POST /v1/:workspace/loops/preview", workspace("workspace:update")],
@@ -356,6 +370,9 @@ const MEMBER_ACTIONS = new Set<WorkspaceAction>([
 	// Any member creates and manages channels and their agents.
 	"channels:manage",
 	"agents:read",
+	// Any member makes, moves, and answers cards.
+	"board:read",
+	"board:edit",
 	"proxies:read",
 	"video:read",
 	"budgets:read",
@@ -416,6 +433,8 @@ const ACTION_LABELS: Record<WorkspaceAction, string> = {
 	"channels:moderate": "Channels: Moderate",
 	"agents:read": "Agents: Read",
 	"agents:manage": "Agents: Manage",
+	"board:read": "Board: Read",
+	"board:edit": "Board: Edit",
 };
 
 /**

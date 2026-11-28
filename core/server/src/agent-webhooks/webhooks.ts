@@ -76,6 +76,15 @@ export type AgentWebhooksOptions = {
 		agentId: string,
 		event: Extract<AgentWakeEvent, { type: "loop.assigned" }>,
 	): Promise<boolean>;
+	/** Whether a notice about a card still holds when its POST is made up. */
+	mayDeliverCard?(
+		workspaceId: string,
+		agentId: string,
+		event: Extract<
+			AgentWakeEvent,
+			{ type: "card.assigned" | "card.answered" | "card.returned" }
+		>,
+	): Promise<boolean>;
 	mayDeliverDecision?(
 		workspaceId: string,
 		agentId: string,
@@ -458,6 +467,11 @@ export class AgentWebhooks {
 		return this.targetedNotice(workspaceId, agentId, notice);
 	}
 
+	/** A card was given to the agent, answered for it, or sent back to it. */
+	onBoardNotice(workspaceId: string, agentId: string, notice: AgentNotice) {
+		return this.targetedNotice(workspaceId, agentId, notice);
+	}
+
 	/** Called after a workspace admin decides a proposal: its author follows up. */
 	async onProposalDecided(
 		workspaceId: string,
@@ -670,6 +684,20 @@ export class AgentWebhooks {
 						false)
 				);
 			}
+			if (
+				event.type === "card.assigned" ||
+				event.type === "card.answered" ||
+				event.type === "card.returned"
+			)
+				return (
+					mayHear(event, permissions) &&
+					(this.options.mayDeliverCard?.(
+						webhook.workspaceId,
+						webhook.agentId,
+						event,
+					) ??
+						false)
+				);
 			if (
 				event.type !== "decision.assigned" &&
 				event.type !== "decision.outcome"

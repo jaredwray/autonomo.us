@@ -22,6 +22,13 @@ import {
 import { AccountStore } from "./auth/accounts.js";
 import { AgentTokenStore } from "./auth/agent-tokens.js";
 import { ApiTokenStore } from "./auth/tokens.js";
+import { boardDirectory } from "./board/directory.js";
+import { boardToolSet } from "./board/mcp.js";
+import {
+	MemoryBoardRepository,
+	MongoBoardRepository,
+} from "./board/repository.js";
+import { BoardService } from "./board/service.js";
 import { BotService } from "./bots/bots.js";
 import { MemoryBotRepository, MongoBotRepository } from "./bots/repository.js";
 import { BotRunner } from "./bots/runner.js";
@@ -77,6 +84,7 @@ import { agentWebhookRoutes } from "./routes/agent-webhooks.js";
 import { agentRoutes, oauthSignInRoutes } from "./routes/agents.js";
 import { apiTokenRoutes } from "./routes/api-tokens.js";
 import { authRoutes } from "./routes/auth.js";
+import { boardRoutes } from "./routes/board.js";
 import { botRoutes } from "./routes/bots.js";
 import { budgetRoutes } from "./routes/budgets.js";
 import { channelRoutes } from "./routes/channels.js";
@@ -152,6 +160,8 @@ const initializers = new WeakMap<
 export type CreateServerOptions = {
 	/** Clock for organization response deadlines and loop measurements. */
 	organizationNow?: () => number;
+	/** The board's clock, which decides when a claim on a card lapses. */
+	boardNow?: () => number;
 	/** Enables dedicated-token internal maintenance routes on this server. */
 	maintenanceToken?: string;
 	/** Containers use durable platform invocations instead of detached interval sweeps. */
@@ -337,6 +347,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			!!(await directory.resolve(w, { kind: "agent", id }))?.loopAct &&
 			assignments.mayNotify(w, id, event),
 		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),
+		mayDeliverCard: (w, id, event) => board.mayNotify(w, id, event),
 		repository: agentWebhookRepository,
 		agents: webhookAgents,
 		workspaces,
@@ -642,9 +653,18 @@ export function createServer(options: CreateServerOptions = {}) {
 			});
 		return orgSweep;
 	};
+	const board: BoardService = new BoardService(
+		mongo ? new MongoBoardRepository(mongo) : new MemoryBoardRepository(),
+		boardDirectory(workspaces, accounts, agentTokens),
+		{
+			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
+			now: options.boardNow,
+		},
+	);
 	const toolSets = [
 		organizationToolSet(organization),
 		loopsToolSet(loops, assignments),
+		boardToolSet(board),
 		synapseToolSet(synapse, {
 			features: knowledge,
 			// A capture that names a page reads it as `web_fetch` would.
@@ -872,6 +892,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			scoped.register(channelRoutes, { channels });
 			scoped.register(organizationRoutes, { organization });
 			scoped.register(loopsRoutes, { loops, organization, assignments });
+			scoped.register(boardRoutes, { board });
 			scoped.register(botRoutes, { bots, webRequests: botWebRequests });
 			scoped.register(webRoutes, {
 				store: proxies,

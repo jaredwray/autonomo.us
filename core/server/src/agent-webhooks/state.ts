@@ -71,6 +71,7 @@ const GROUP_GRANTS: Partial<Record<AgentWebhookEventGroup, readonly string[]>> =
 	{
 		organization: MCP_GRANTS,
 		loops: [...MCP_GRANTS, "loops:act"],
+		board: [...MCP_GRANTS, "board:act"],
 		"message-changes": MCP_GRANTS,
 		membership: MCP_GRANTS,
 		channels: MCP_GRANTS,

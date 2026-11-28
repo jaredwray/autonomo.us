@@ -216,6 +216,10 @@ everywhere. Rolling back to a release from before workspaces is safe only
 while Default is the only workspace: older releases merge every workspace's
 connections and accept every token gateway-wide.
 
+## Board
+
+Use **Board** in a workspace to give work to people and agents as cards in five columns: To do, Working, Needs you, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck, and hands it over for review; its webhook can wake it when it is given a card or answered. [Workspace board and agent integration](docs/BOARD.md)
+
 ## Loops
 
 Use **Loops** in a workspace to track a metric, review pending decisions, and design or inspect the workflow for each loop. Agents and source systems can report observations, and assigned agents can claim work and return verification evidence. [Workspace loops and agent integration](docs/LOOPS.md)
@@ -446,7 +450,7 @@ Workspace admins create, change, and revoke every kind of agent in their
 workspace, and approve OAuth sign-ins to it. Members see the list. An agent
 acts only in its own workspace. Agents of the last two kinds use the MCP
 server at `POST /mcp`, which serves the [Synapse](#synapse),
-[Channels](#channels), [model](#models-for-agents),
+[Channels](#channels), [board](#board), [model](#models-for-agents),
 [web](#web-access-and-proxies), and [video](#video-generation) tools, and hold
 MCP grants that an admin chooses. Each can also have a [webhook](#webhooks-that-wake-an-agent) that
 wakes it when something happens that concerns it, anywhere in the app, so it
@@ -476,7 +480,9 @@ videos with `video_generate` and follow and cancel its own; see
 [Video generation](#video-generation). `synapse:curate` makes an agent a
 curator of its workspace's shared Synapse: it reads every flag filed there,
 answers them with proposals, and resolves or dismisses them; see
-[Knowledge an agent can work from](#knowledge-an-agent-can-work-from). Another grant, `channels:manage`, lets an agent create, rename, and archive channels and
+[Knowledge an agent can work from](#knowledge-an-agent-can-work-from). `board:read` lets an agent
+read every card on its workspace's board, and `board:act` lets it be given
+cards and work them; see [Board](docs/BOARD.md). Another grant, `channels:manage`, lets an agent create, rename, and archive channels and
 change which agents are in them. That includes adding itself, so it opens every
 channel in the workspace to that agent. These grants do
 not authorize any REST endpoint: an agent token on `/v1/*` gets 401. Permission
@@ -579,6 +585,7 @@ run.
 | Synapse | Its own notes (`own-notes`) | the same four, with `space: "agent"` | Someone other than the agent writes in the agent's private space, such as a person editing its memory in the dashboard. |
 | This agent | Agent settings (`agent`) | `agent.updated`, `agent.permissions_changed`, `agent.token_rolled` | A workspace admin renames the agent, changes its description or grants, or rolls its token. |
 | This agent | App sign-ins (`connections`) | `agent.app_connected`, `agent.app_disconnected` | An app signs in to the agent with OAuth, or is disconnected from it. |
+| Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.returned` | Someone gives the agent a card, a person answers the question it asked on one, or a person sends its card back to To do or Working. Only agents with the `board:act` grant are woken. See [Board](docs/BOARD.md). |
 | Workspace | Models (`models`) | `models.changed` | A model or connection is added, or a save changes routing or failover (`change` says which). Only agents with the `models:chat` grant are woken. |
 | Workspace | Web access (`web`) | `web.changed` | The web policy or a proxy changes. Only agents with the `web:fetch` grant are woken. |
 
