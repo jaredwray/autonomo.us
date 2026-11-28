@@ -135,7 +135,8 @@ describe("the board in the dashboard", () => {
 		fireEvent.click(screen.getByRole("button", { name: "New card" }));
 		const form = await screen.findByRole("region", { name: "New card" });
 		const title = within(form).getByLabelText("Title");
-		expect(document.activeElement).toBe(title);
+		// Focus moves in an effect, which can run after the form is found.
+		await waitFor(() => expect(document.activeElement).toBe(title));
 		fireEvent.change(title, { target: { value: "Fix the invite 500" } });
 		fireEvent.change(within(form).getByLabelText("Brief"), {
 			target: { value: "It should return 404." },
@@ -209,7 +210,7 @@ describe("the board in the dashboard", () => {
 		const heading = await within(panel).findByRole("heading", {
 			name: "Rename the collections",
 		});
-		expect(document.activeElement).toBe(heading);
+		await waitFor(() => expect(document.activeElement).toBe(heading));
 		expect(within(panel).getByText("Use the gateway_ prefix.")).toBeTruthy();
 		expect(
 			within(panel).getByText(/Held by Scout .* The hold is paused/),
@@ -302,6 +303,48 @@ describe("the board in the dashboard", () => {
 		).toBeNull();
 		expect(window.location.hash).toBe(boardHash(workspaceId));
 		expect(await screen.findByText(/No cards yet\. Create one/)).toBeTruthy();
+	});
+
+	it("does not replace what someone else wrote while a draft was open", async () => {
+		const { card, read, show, workspaceId } = await boot();
+		const made = await card("Plan", { brief: "First draft." });
+		show(made.id);
+		const panel = await screen.findByRole("complementary", {
+			name: "Card B-1",
+		});
+		fireEvent.click(await within(panel).findByRole("button", { name: "Edit" }));
+		fireEvent.change(within(panel).getByLabelText("Brief"), {
+			target: { value: "My rewrite." },
+		});
+		// Someone else saves the brief meanwhile, and the open panel reads it.
+		await fetch(
+			`${import.meta.env.VITE_API_URL}/v1/${workspaceId}/board/cards/${made.id}`,
+			{
+				method: "PATCH",
+				headers: {
+					authorization: `Bearer ${window.localStorage.getItem("autonomous.session")}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ expectedRevision: 1, brief: "Their rewrite." }),
+			},
+		);
+		expect(
+			await within(panel).findByText("edited the brief", { exact: false }),
+		).toBeTruthy();
+
+		fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+		expect((await within(panel).findByRole("alert")).textContent).toContain(
+			"Someone changed this card's title or brief while you were editing.",
+		);
+		// Nothing was sent: theirs stands, and the draft is still here.
+		expect((await read(made.id)).brief).toBe("Their rewrite.");
+		expect(
+			(within(panel).getByLabelText("Brief") as HTMLTextAreaElement).value,
+		).toBe("My rewrite.");
+		// Saving again is the decision to replace it.
+		fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+		expect(await within(panel).findByText("My rewrite.")).toBeTruthy();
+		expect((await read(made.id)).brief).toBe("My rewrite.");
 	});
 
 	it("says so when a change is refused, and shows the card as it is", async () => {

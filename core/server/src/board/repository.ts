@@ -70,25 +70,28 @@ export class MemoryBoardRepository implements BoardRepository {
 	async delete(workspaceId: string, number: number) {
 		return this.cards.delete(key(workspaceId, number));
 	}
+	private stored(workspaceId: string, done: boolean) {
+		return [...this.cards.values()].filter(
+			(card) =>
+				card.workspaceId === workspaceId && (card.column === "done") === done,
+		);
+	}
 	private in(workspaceId: string, done: boolean) {
-		return [...this.cards.values()]
-			.filter(
-				(card) =>
-					card.workspaceId === workspaceId && (card.column === "done") === done,
-			)
-			.map((card) => structuredClone(summary(card)));
+		return this.stored(workspaceId, done).map((card) =>
+			structuredClone(summary(card)),
+		);
 	}
 	async open(workspaceId: string) {
 		return this.in(workspaceId, false).sort(byNumber);
 	}
 	async countOpen(workspaceId: string) {
-		return this.in(workspaceId, false).length;
+		return this.stored(workspaceId, false).length;
 	}
 	async done(workspaceId: string, limit: number) {
 		return this.in(workspaceId, true).sort(latestMoved).slice(0, limit);
 	}
 	async countDone(workspaceId: string) {
-		return this.in(workspaceId, true).length;
+		return this.stored(workspaceId, true).length;
 	}
 	async assigned(workspaceId: string, assignee: BoardAssigneeRef) {
 		return (await this.open(workspaceId)).filter(

@@ -101,6 +101,12 @@ export function BoardCardPanel({
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [editing, setEditing] = useState(false);
+	/**
+	 * The title and brief an open draft started from. The card is read again
+	 * while a draft is open, so this is what tells that someone else changed
+	 * them meanwhile.
+	 */
+	const [draftOf, setDraftOf] = useState({ title: "", brief: "" });
 	const [title, setTitle] = useState("");
 	const [brief, setBrief] = useState("");
 	const [answer, setAnswer] = useState("");
@@ -146,7 +152,7 @@ export function BoardCardPanel({
 		} catch (cause) {
 			setError(errorText(cause, fallback));
 			// Someone else changed it meanwhile: show what is there now.
-			fetchBoardCard(id)
+			await fetchBoardCard(id)
 				.then(setCard)
 				.catch(() => {});
 			return false;
@@ -202,6 +208,18 @@ export function BoardCardPanel({
 						<form
 							className="board-form"
 							onSubmit={submit(async () => {
+								// Saving would replace what someone else wrote while this
+								// draft was open: say so first, and let a second save decide.
+								if (
+									card.title !== draftOf.title ||
+									card.brief !== draftOf.brief
+								) {
+									setDraftOf({ title: card.title, brief: card.brief });
+									setError(
+										"Someone changed this card's title or brief while you were editing. Cancel to see theirs, or save again to replace it with yours.",
+									);
+									return;
+								}
 								if (
 									await run(
 										(current) =>
@@ -241,7 +259,10 @@ export function BoardCardPanel({
 									type="button"
 									className="button"
 									disabled={busy}
-									onClick={() => setEditing(false)}
+									onClick={() => {
+										setEditing(false);
+										setError("");
+									}}
 								>
 									Cancel
 								</button>
@@ -329,6 +350,7 @@ export function BoardCardPanel({
 										onClick={() => {
 											setTitle(card.title);
 											setBrief(card.brief);
+											setDraftOf({ title: card.title, brief: card.brief });
 											setEditing(true);
 										}}
 									>

@@ -13,6 +13,8 @@ import type {
 	WebhookResponse,
 	WebhookTransport,
 } from "../src/agent-webhooks/delivery.js";
+import { MemoryBoardRepository } from "../src/board/repository.js";
+import { BoardService } from "../src/board/service.js";
 import { settleBackgroundWork } from "../src/server.js";
 import { startChannels } from "./channel-helpers.js";
 
@@ -710,7 +712,7 @@ describe("board notices to an agent's webhook", () => {
 	});
 
 	it("sends nothing that stopped being true, or that the agent caused", async () => {
-		const { agent, tool, create, ok, base, listen, woken } = await start();
+		const { agent, tool, create, act, ok, base, listen, woken } = await start();
 		const scout = await agent("Scout", WORKER);
 		const captain = await agent("Captain", READER);
 		await listen(scout.id);
@@ -743,6 +745,22 @@ describe("board notices to an agent's webhook", () => {
 			},
 		]);
 
+		// A card given to an agent while it waits in review is news to it too.
+		const reviewed = await create({ title: "Look this over" });
+		await act(reviewed.id, "move", {
+			expectedRevision: 1,
+			column: "in_review",
+		});
+		await ok("PATCH", `${base}/cards/${reviewed.id}`, {
+			body: {
+				expectedRevision: 2,
+				assignee: { kind: "agent", id: scout.id },
+			},
+		});
+		expect(await woken()).toMatchObject([
+			{ type: "card.assigned", cardId: "B-4", column: "in_review" },
+		]);
+
 		// Without the grant to work cards, an agent is told nothing about them.
 		await ok("PATCH", `/v1/agent-tokens/${scout.id}`, {
 			body: {
@@ -758,5 +776,45 @@ describe("board notices to an agent's webhook", () => {
 			body: { expectedRevision: 2, column: "todo" },
 		});
 		expect(await woken()).toEqual([]);
+	});
+});
+
+describe("the board's limit", () => {
+	it("counts a card that leaves Done against the limit again", async () => {
+		const service = new BoardService(new MemoryBoardRepository(), {
+			find: async () => null,
+			list: async () => [],
+		});
+		const caller = {
+			workspaceId: "w1",
+			actor: { kind: "user" as const, id: "u1", name: "Founder" },
+		};
+		const finished = await service.create(caller, { title: "Finished" });
+		await service.move(caller, finished.id, {
+			expectedRevision: 1,
+			column: "done",
+		});
+		for (let made = 0; made < BOARD_LIMITS.openCards; made++)
+			await service.create(caller, { title: `Card ${made}` });
+		const full = {
+			statusCode: 409,
+			message: `A board holds ${BOARD_LIMITS.openCards} cards outside Done. Finish or delete some first.`,
+		};
+		await expect(
+			service.create(caller, { title: "One more" }),
+		).rejects.toMatchObject(full);
+		// Reopening a done card would be one more as well.
+		const reopen = () =>
+			service.move(caller, finished.id, {
+				expectedRevision: 2,
+				column: "todo",
+			});
+		await expect(reopen()).rejects.toMatchObject(full);
+		expect((await service.board(caller)).cards).toHaveLength(
+			BOARD_LIMITS.openCards + 1,
+		);
+		// Finishing a card makes room for it.
+		await service.move(caller, "B-2", { expectedRevision: 1, column: "done" });
+		expect((await reopen()).column).toBe("todo");
 	});
 });

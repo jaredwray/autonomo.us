@@ -107,6 +107,17 @@ export class BoardService {
 		this.now = options.now ?? Date.now;
 	}
 
+	/** Refuses one more card outside Done on a board that is full. */
+	private async room(workspaceId: string) {
+		if (
+			(await this.repository.countOpen(workspaceId)) >= BOARD_LIMITS.openCards
+		)
+			throw new ServiceError(
+				`A board holds ${BOARD_LIMITS.openCards} cards outside Done. Finish or delete some first.`,
+				409,
+			);
+	}
+
 	private lease() {
 		return iso(this.now() + BOARD_LIMITS.claimMinutes * 60_000);
 	}
@@ -264,13 +275,7 @@ export class BoardService {
 		const assignee = input.assignee
 			? await this.assignable(workspaceId, input.assignee)
 			: null;
-		if (
-			(await this.repository.countOpen(workspaceId)) >= BOARD_LIMITS.openCards
-		)
-			throw new ServiceError(
-				`A board holds ${BOARD_LIMITS.openCards} cards outside Done. Finish or delete some first.`,
-				409,
-			);
+		await this.room(workspaceId);
 		const number = await this.repository.nextNumber(workspaceId);
 		const at = iso(this.now());
 		const card: StoredCard = {
@@ -381,35 +386,42 @@ export class BoardService {
 			throw new ServiceError(
 				"A question goes with an agent's move to Needs you.",
 			);
-		return this.change(workspaceId, id, input.expectedRevision, (card) => {
-			const from = card.column;
-			if (agent) return this.agentMove(card, actor, to, note, question);
-			if (from === to)
-				throw new ServiceError(
-					`This card is already in ${BOARD_COLUMNS[to]}.`,
-					409,
-				);
-			this.enter(card, to);
-			if (from === "needs_you") card.question = null;
-			if (to === "todo" || to === "done") card.claim = null;
-			else if (card.claim)
-				card.claim.expiresAt = to === "working" ? this.lease() : null;
-			this.log(card, actor, {
-				type: "moved",
-				from,
-				to,
-				...(note ? { text: note } : {}),
-			});
-			// Its card is back in its hands: the agent picks it up again.
-			const returned =
-				card.assignee?.kind === "agent" &&
-				(to === "todo" || to === "working") &&
-				from !== "todo" &&
-				from !== "working";
-			return returned && card.assignee
-				? [{ agentId: card.assignee.id, type: "card.returned" }]
-				: [];
-		});
+		return this.change(
+			workspaceId,
+			id,
+			input.expectedRevision,
+			async (card) => {
+				const from = card.column;
+				if (agent) return this.agentMove(card, actor, to, note, question);
+				if (from === to)
+					throw new ServiceError(
+						`This card is already in ${BOARD_COLUMNS[to]}.`,
+						409,
+					);
+				// A card that leaves Done counts against the board's limit again.
+				if (from === "done") await this.room(workspaceId);
+				this.enter(card, to);
+				if (from === "needs_you") card.question = null;
+				if (to === "todo" || to === "done") card.claim = null;
+				else if (card.claim)
+					card.claim.expiresAt = to === "working" ? this.lease() : null;
+				this.log(card, actor, {
+					type: "moved",
+					from,
+					to,
+					...(note ? { text: note } : {}),
+				});
+				// Its card is back in its hands: the agent picks it up again.
+				const returned =
+					card.assignee?.kind === "agent" &&
+					(to === "todo" || to === "working") &&
+					from !== "todo" &&
+					from !== "working";
+				return returned && card.assignee
+					? [{ agentId: card.assignee.id, type: "card.returned" }]
+					: [];
+			},
+		);
 	}
 
 	/** An agent moves the card it is assigned. It wakes nobody. */
@@ -603,7 +615,14 @@ export class BoardService {
 			return false;
 		if (event.type === "card.answered")
 			return card.column === "working" && card.question === null;
-		if (card.column !== "todo" && card.column !== "working") return false;
+		// A card can be given to an agent in any column but Done; one that was
+		// sent back is news only while it is still back.
+		if (
+			event.type === "card.returned"
+				? card.column !== "todo" && card.column !== "working"
+				: card.column === "done"
+		)
+			return false;
 		// A card the agent has taken since needs no notice that it is waiting.
 		return !(
 			card.claim !== null &&
