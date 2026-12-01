@@ -32,6 +32,11 @@ overrides:
   # still allows 3.1.4 and leaves the 2.x line. No parent release requires
   # 2.7.3. Published 2026-10-23, outside the 7-day minimumReleaseAge.
   "set-cookie-parser@<2.7.3": "2.7.3"
+  # ws 8.21.0 memory-exhaustion DoS via unbounded automatic pong responses
+  # (GHSA-37g9-w4hg-h9qr / CVE-2026-140009). miniflare pins ws 8.21.0 exactly,
+  # and no published miniflare release requests 8.23.0. 8.23.0 published
+  # 2026-11-12, outside the 7-day minimumReleaseAge.
+  "miniflare>ws": ">=8.23.0 <9"
 
 # Approved dependency build scripts. Changes to this list are security
 # exceptions and require code review — never `pnpm approve-builds` in CI.
