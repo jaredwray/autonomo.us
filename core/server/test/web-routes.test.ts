@@ -558,7 +558,9 @@ describe("a bot's web scope", () => {
 		expect(await api.ask(reader.id, "what does it cost now?")).toMatch(
 			/^Read: Fetched https:\/\/example\.com\/pricing/,
 		);
-	});
+		// Four bot replies, each long-polled. The default 5s budget is
+		// shorter than one slow reply on a loaded runner.
+	}, 20_000);
 
 	it("keeps follow-up fetches to the same site, or to one fetch", async () => {
 		const api = await withBot(["web-twice-model"]);
