@@ -30,7 +30,7 @@ async function prepareServer() {
 		const server = createServer({
 			config: configFromEnv({
 				...env,
-				CORS_ORIGIN: env.CORS_ORIGIN ?? "https://dev.autonomo.us",
+				CORS_ORIGIN: env.CORS_ORIGIN ?? "https://work.autonomo.us",
 			}),
 			modelCatalog,
 			// Wrangler's Pino shim lacks the symbols Fastify requires. Emit

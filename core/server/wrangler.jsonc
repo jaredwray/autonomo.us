@@ -34,8 +34,8 @@
 		]
 	},
 	"vars": {
-		"CORS_ORIGIN": "https://dev.autonomo.us",
-		"PUBLIC_URL": "https://dev.autonomo.us"
+		"CORS_ORIGIN": "https://work.autonomo.us",
+		"PUBLIC_URL": "https://work.autonomo.us"
 	},
 	"triggers": { "crons": ["* * * * *"] },
 	"containers": [{
@@ -47,7 +47,7 @@
 	"exports": { "GatewayContainer": { "type": "durable-object", "storage": "sqlite" } },
 	"routes": [
 		{
-			"pattern": "dev.autonomo.us",
+			"pattern": "work.autonomo.us",
 			"custom_domain": true
 		}
 	]

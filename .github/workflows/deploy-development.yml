@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: development
-      url: https://dev.autonomo.us
+      url: https://work.autonomo.us
     permissions:
       contents: read
     steps:

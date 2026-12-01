@@ -20,7 +20,7 @@ import {
 
 const bindings = {
 	MONGODB_URI: "mongodb://synthetic.invalid/test",
-	PUBLIC_URL: "https://dev.autonomo.us",
+	PUBLIC_URL: "https://work.autonomo.us",
 	CONTAINER_CONTROL_TOKEN: "test-only-".repeat(8),
 };
 function fixture() {
@@ -74,7 +74,7 @@ describe("Container deployment boundary", () => {
 		expect(() =>
 			containerEnvironment({
 				...bindings,
-				PUBLIC_URL: "http://dev.autonomo.us",
+				PUBLIC_URL: "http://work.autonomo.us",
 			}),
 		).toThrow();
 		const env = containerEnvironment({
@@ -91,7 +91,7 @@ describe("Container deployment boundary", () => {
 	});
 	it("shares cold startup and forwards exact API body, cookies and auth with a fixed HTTPS origin", async () => {
 		const f = fixture();
-		const request = new Request("https://dev.autonomo.us/oauth/token?x=1", {
+		const request = new Request("https://work.autonomo.us/oauth/token?x=1", {
 			method: "POST",
 			body: "exact=bytes",
 			headers: {
@@ -102,7 +102,7 @@ describe("Container deployment boundary", () => {
 		});
 		await Promise.all([
 			f.instance.fetch(request),
-			f.instance.fetch(new Request("https://dev.autonomo.us/health")),
+			f.instance.fetch(new Request("https://work.autonomo.us/health")),
 		]);
 		expect(f.container.start).toHaveBeenCalledTimes(1);
 		expect(f.container.start).toHaveBeenCalledWith(
@@ -169,13 +169,13 @@ describe("Container deployment boundary", () => {
 			return new Response("ok");
 		});
 		await f.instance.fetch(
-			new Request("https://dev.autonomo.us/mcp", { method: "POST" }),
+			new Request("https://work.autonomo.us/mcp", { method: "POST" }),
 		);
 		expect(f.ctx.storage.setAlarm).toHaveBeenCalledTimes(2);
 	});
 	it("does not arm background work from public health requests or scan queues in request alarms", async () => {
 		const f = fixture();
-		await f.instance.fetch(new Request("https://dev.autonomo.us/healthz"));
+		await f.instance.fetch(new Request("https://work.autonomo.us/healthz"));
 		expect(f.ctx.storage.setAlarm).not.toHaveBeenCalled();
 		await f.instance.alarm();
 		expect(f.control.fetch).toHaveBeenLastCalledWith(
@@ -195,7 +195,7 @@ describe("Container deployment boundary", () => {
 			.mockRejectedValueOnce(new Error("synthetic storage failure"));
 		f.app.fetch.mockResolvedValue(new Response("committed", { status: 201 }));
 		const response = await f.instance.fetch(
-			new Request("https://dev.autonomo.us/v1/messages", {
+			new Request("https://work.autonomo.us/v1/messages", {
 				method: "POST",
 				body: "synthetic",
 			}),
@@ -222,7 +222,7 @@ describe("Container deployment boundary", () => {
 		f.app.fetch.mockRejectedValue(new Error("sensitive internal failure"));
 		const env = { GATEWAY: { getByName: () => f.instance } };
 		const response = await worker.fetch(
-			new Request("https://dev.autonomo.us/mcp", {
+			new Request("https://work.autonomo.us/mcp", {
 				method: "POST",
 				body: "{}",
 			}),
@@ -285,7 +285,7 @@ it("blocks public normalized/encoded maintenance attempts even with a valid toke
 			"/%5finternal\\maintenance\\sweep",
 		]) {
 			const response = await f.instance.fetch(
-				new Request(`https://dev.autonomo.us${path}`, {
+				new Request(`https://work.autonomo.us${path}`, {
 					method: "POST",
 					headers: {
 						authorization: `Bearer ${bindings.CONTAINER_CONTROL_TOKEN}`,
