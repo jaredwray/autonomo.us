@@ -13,8 +13,11 @@ permissions:
 jobs:
   test:
     # Branch protection must require test (26), replacing test (22)/(24).
+    # A healthy run finishes in about 5 minutes. The job limit is the backstop;
+    # the test step limit below is what stops a hung Vitest process.
     name: test (26)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       mongo:
         image: mongo:8
@@ -64,12 +67,17 @@ jobs:
         run: pnpm exec wrangler deploy -c core/server/wrangler.legacy.jsonc --dry-run --outdir "$RUNNER_TEMP/legacy"
       # Suites that need MongoDB default to the service above. Leaving
       # MONGODB_URI unset keeps createServer() in-memory for the other tests.
-      - run: pnpm test:ci
+      # test:ci normally takes about 3 minutes; the Workers check about 20 seconds.
+      - name: Run tests
+        timeout-minutes: 10
+        run: pnpm test:ci
       - name: Exercise the API in the Workers runtime
+        timeout-minutes: 5
         run: pnpm test:worker
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       mongo:
         image: mongo:8
@@ -115,6 +123,7 @@ jobs:
 
   dropdown-browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
