@@ -255,6 +255,7 @@ export function TokenAgent({
 	secret,
 	startEditing = false,
 	onSecret,
+	onBusyChange,
 	onChanged,
 }: {
 	token: AgentToken;
@@ -264,6 +265,8 @@ export function TokenAgent({
 	/** Opens with the edit form showing, for someone who chose Edit. */
 	startEditing?: boolean;
 	onSecret(value: AgentTokenSecret | null): void;
+	/** Told while a save or roll runs, so the drawer cannot close under it. */
+	onBusyChange?(busy: boolean): void;
 	/** Something was saved: read the agents again and say so. */
 	onChanged(message: string): void;
 }) {
@@ -289,6 +292,7 @@ export function TokenAgent({
 					config={agentTokenConfig}
 					key={`${panel.kind}-${token.id}`}
 					panel={panel}
+					onBusyChange={onBusyChange}
 					onClose={() => setPanel(null)}
 					onSaved={(message, value) => {
 						setPanel(null);

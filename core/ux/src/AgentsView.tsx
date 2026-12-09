@@ -201,6 +201,11 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 	 */
 	const [fresh, setFresh] = useState<AgentTokenSecret | null>(null);
 	const [secret, setSecret] = useState<AgentTokenSecret | null>(null);
+	/**
+	 * A token request is running. Closing then would lose the value it
+	 * returns, though the token is made or rolled all the same.
+	 */
+	const [saving, setSaving] = useState(false);
 	/** The agent whose Edit was chosen, so it opens with its form showing. */
 	const [editing, setEditing] = useState<string | null>(null);
 	const [route, setRoute] = useState(() =>
@@ -523,7 +528,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 				// A click outside closes only the first step, where nothing is typed.
 				dismissible={creating === "choose"}
 				// The token value is shown once, so only its own button moves on.
-				locked={fresh !== null}
+				locked={fresh !== null || saving}
 				initialFocus={firstChoice}
 				onBack={
 					!fresh && creating && creating !== "choose"
@@ -579,6 +584,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 							embedded
 							config={agentTokenConfig}
 							panel={{ kind: "create" }}
+							onBusyChange={setSaving}
 							onClose={closeCreating}
 							onSaved={(_message, value) => {
 								if (!value) return;
@@ -600,7 +606,8 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 				// Its forms hold typing, so a stray click outside must not close it.
 				dismissible={false}
 				// A rolled token's value is shown once, until its own button is used.
-				locked={rolled !== null}
+				// So is it while a roll runs, or the value would arrive to nobody.
+				locked={rolled !== null || saving}
 				onClose={closeAgent}
 			>
 				{agent && (
@@ -627,6 +634,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 								secret={rolled}
 								startEditing={editing === agent.id}
 								onSecret={setSecret}
+								onBusyChange={setSaving}
 								onChanged={changed}
 							/>
 						) : token?.auth === "oauth" ? (

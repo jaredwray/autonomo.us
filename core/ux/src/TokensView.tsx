@@ -137,6 +137,7 @@ export function TokenForm<Permission extends string>({
 	config,
 	panel,
 	embedded = false,
+	onBusyChange,
 	onClose,
 	onSaved,
 }: {
@@ -144,6 +145,8 @@ export function TokenForm<Permission extends string>({
 	panel: TokenPanel<Permission>;
 	/** Inside a dialog that has the title and the close button itself. */
 	embedded?: boolean;
+	/** Told while a request runs, so whatever holds the form can stay open. */
+	onBusyChange?(busy: boolean): void;
 	onClose(): void;
 	onSaved(message: string, secret?: ApiTokenSecret<Permission>): void;
 }) {
@@ -158,6 +161,10 @@ export function TokenForm<Permission extends string>({
 	const [customHours, setCustomHours] = useState(24);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	useEffect(() => {
+		onBusyChange?.(busy);
+		return () => onBusyChange?.(false);
+	}, [busy, onBusyChange]);
 	const heading = useRef<HTMLHeadingElement>(null);
 	useEffect(() => {
 		heading.current?.focus();
