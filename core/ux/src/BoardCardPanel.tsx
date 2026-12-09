@@ -1,5 +1,4 @@
 import {
-	BOARD_COLUMN_ORDER,
 	BOARD_COLUMNS,
 	BOARD_LIMITS,
 	type BoardActivity,
@@ -23,6 +22,11 @@ import {
 	assigneeValue,
 	Who,
 } from "./BoardWho.js";
+import {
+	BOARD_VIEW_COLUMNS,
+	needsAttention,
+	shownColumn,
+} from "./board-columns.js";
 import { Dropdown } from "./Dropdown.js";
 import { ago, dateTime } from "./dashboard-format.js";
 import { Icon } from "./Icons.js";
@@ -51,6 +55,11 @@ function did(entry: BoardActivity): string {
 		case "claimed":
 			return "claimed the card";
 		case "moved":
+			// Waiting on a person is a mark on a card in Working, not a column.
+			if (entry.to === "needs_you")
+				return "marked the card as needing attention";
+			if (entry.from === "needs_you" && entry.to === "working")
+				return "sent the card back to work";
 			return `moved the card to ${entry.to ? BOARD_COLUMNS[entry.to] : "another column"}`;
 		case "note":
 			return "added a note";
@@ -179,11 +188,12 @@ export function BoardCardPanel({
 				<div className="board-panel-id">
 					<span className="board-card-id">{id}</span>
 					{card && (
-						<span
-							className={`board-pill${card.column === "needs_you" ? " attention" : ""}`}
-						>
-							{BOARD_COLUMNS[card.column]}
+						<span className="board-pill">
+							{BOARD_COLUMNS[shownColumn(card)]}
 						</span>
+					)}
+					{card && needsAttention(card) && (
+						<span className="board-pill attention">Needs attention</span>
 					)}
 				</div>
 				<button
@@ -285,7 +295,7 @@ export function BoardCardPanel({
 									<label htmlFor="board-move">Column</label>
 									<Dropdown
 										id="board-move"
-										value={card.column}
+										value={shownColumn(card)}
 										disabled={busy}
 										onValueChange={(column) =>
 											void run(
@@ -298,7 +308,7 @@ export function BoardCardPanel({
 											)
 										}
 									>
-										{BOARD_COLUMN_ORDER.map((column) => (
+										{BOARD_VIEW_COLUMNS.map((column) => (
 											<option key={column} value={column}>
 												{BOARD_COLUMNS[column]}
 											</option>

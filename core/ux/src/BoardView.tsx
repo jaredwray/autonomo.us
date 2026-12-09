@@ -1,5 +1,4 @@
 import {
-	BOARD_COLUMN_ORDER,
 	BOARD_COLUMNS,
 	BOARD_LIMITS,
 	type Board,
@@ -25,6 +24,11 @@ import {
 	assigneeValue,
 	Who,
 } from "./BoardWho.js";
+import {
+	BOARD_VIEW_COLUMNS,
+	needsAttention,
+	shownColumn,
+} from "./board-columns.js";
 import { boardHash, boardRouteCard } from "./board-route.js";
 import { Dropdown } from "./Dropdown.js";
 import { ago } from "./dashboard-format.js";
@@ -50,7 +54,7 @@ const summaryOf = ({
 /** Open cards by number; Done by when it was reached, latest first. */
 const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 	cards
-		.filter((card) => card.column === column)
+		.filter((card) => shownColumn(card) === column)
 		.sort((a, b) =>
 			column === "done"
 				? b.movedAt.localeCompare(a.movedAt) || b.number - a.number
@@ -59,7 +63,7 @@ const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 
 /** Where a card stands, in the line under its assignee. */
 export function cardStatus(card: BoardCardSummary, now: number): string {
-	if (card.column === "needs_you")
+	if (needsAttention(card))
 		return card.question
 			? `Asked ${ago(card.question.at, now)}`
 			: `Waiting since ${ago(card.movedAt, now)}`;
@@ -207,6 +211,7 @@ export function BoardView({
 	const [assignees, setAssignees] = useState<BoardAssignee[]>([]);
 	const [creating, setCreating] = useState(false);
 	const [filter, setFilter] = useState("all");
+	const [attentionOnly, setAttentionOnly] = useState(false);
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [over, setOver] = useState<BoardColumn | null>(null);
 	const openId = boardRouteCard(route);
@@ -288,9 +293,11 @@ export function BoardView({
 			holders.set(assigneeValue(card.assignee), card.assignee.name);
 	// Whoever the filter named may hold no card any more: then it shows all.
 	const active = filter === "" || holders.has(filter) ? filter : "all";
-	const shown = cards.filter(
+	const assigned = cards.filter(
 		(card) => active === "all" || assigneeValue(card.assignee) === active,
 	);
+	const waiting = assigned.filter(needsAttention).length;
+	const shown = attentionOnly ? assigned.filter(needsAttention) : assigned;
 	const now = Date.now();
 	const openCard = openId
 		? (cards.find((card) => card.id === openId) ?? null)
@@ -323,6 +330,20 @@ export function BoardView({
 								</option>
 							))}
 					</Dropdown>
+					<button
+						className={`button board-attention${attentionOnly ? " on" : ""}`}
+						type="button"
+						aria-pressed={attentionOnly}
+						onClick={() => setAttentionOnly((on) => !on)}
+					>
+						Needs attention
+						<span className={`board-count${waiting ? " attention" : ""}`}>
+							{waiting}
+							<span className="visually-hidden">
+								{waiting === 1 ? " card" : " cards"}
+							</span>
+						</span>
+					</button>
 					<button
 						className="button primary"
 						type="button"
@@ -363,13 +384,21 @@ export function BoardView({
 			) : (
 				<div className={`board-layout${openId ? " with-panel" : ""}`}>
 					<div className="board-scroll">
-						{cards.length === 0 && (
+						{cards.length === 0 ? (
 							<p className="card-note">
 								No cards yet. Create one and give it to a person or an agent.
 							</p>
+						) : (
+							attentionOnly &&
+							shown.length === 0 && (
+								<p className="card-note">
+									Nothing needs attention. A card shows here when its agent asks
+									a question.
+								</p>
+							)
 						)}
 						<div className="board-columns">
-							{BOARD_COLUMN_ORDER.map((column) => {
+							{BOARD_VIEW_COLUMNS.map((column) => {
 								const list = inColumn(shown, column);
 								return (
 									<section
@@ -386,7 +415,7 @@ export function BoardView({
 											const card = cards.find((item) => item.id === dragging);
 											setDragging(null);
 											setOver(null);
-											if (card && card.column !== column)
+											if (card && shownColumn(card) !== column)
 												void move(card, column);
 										}}
 									>
@@ -394,9 +423,7 @@ export function BoardView({
 											<h2 id={`board-column-${column}`}>
 												{BOARD_COLUMNS[column]}
 											</h2>
-											<span
-												className={`board-count${column === "needs_you" && list.length ? " attention" : ""}`}
-											>
+											<span className="board-count">
 												{list.length}
 												<span className="visually-hidden">
 													{list.length === 1 ? " card" : " cards"}

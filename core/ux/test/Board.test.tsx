@@ -125,8 +125,10 @@ describe("the board in the dashboard", () => {
 		expect(first.textContent).toContain("B-1");
 		expect(first.textContent).toContain("From the analytics table.");
 		expect(first.textContent).toContain("Unassigned");
-		for (const name of ["Working", "Needs you", "In review", "Done"])
+		for (const name of ["Working", "In review", "Done"])
 			expect(within(await column(name)).queryByRole("article")).toBeNull();
+		// Waiting on a person is a toggle, not a column.
+		expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
 		// The count says what it counts to a screen reader.
 		expect(
 			(await column("To do")).querySelector(".board-count")?.textContent,
@@ -197,12 +199,18 @@ describe("the board in the dashboard", () => {
 			column: "needs_you",
 			question: "Migrate in place?",
 		});
-		const waiting = await tile("Needs you", "Rename the collections");
-		expect(waiting.textContent).toContain("Question");
-		expect(waiting.textContent).toContain("Migrate in place?");
+		// A card that waits on a person stays in Working, marked by its question.
+		const waiting = await within(await column("Working")).findByText(
+			"Migrate in place?",
+		);
+		const tileWaiting = waiting.closest("article") as HTMLElement;
+		expect(tileWaiting.textContent).toContain("Question");
+		expect(tileWaiting.textContent).toContain("Asked just now");
 
 		fireEvent.click(
-			within(waiting).getByRole("link", { name: "Rename the collections" }),
+			within(tileWaiting).getByRole("link", {
+				name: "Rename the collections",
+			}),
 		);
 		const panel = await screen.findByRole("complementary", {
 			name: "Card B-1",
@@ -212,6 +220,13 @@ describe("the board in the dashboard", () => {
 		});
 		await waitFor(() => expect(document.activeElement).toBe(heading));
 		expect(within(panel).getByText("Use the gateway_ prefix.")).toBeTruthy();
+		expect(within(panel).getByText("Needs attention")).toBeTruthy();
+		// The Column field offers the board's columns, with the card in Working.
+		expect(
+			dropdownOptions(within(panel).getByLabelText("Column")).map(
+				(option) => option.textContent,
+			),
+		).toEqual(["To do", "Working", "In review", "Done"]);
 		expect(
 			within(panel).getByText(/Held by Scout .* The hold is paused/),
 		).toBeTruthy();
@@ -237,6 +252,60 @@ describe("the board in the dashboard", () => {
 			column: "working",
 			question: null,
 		});
+	});
+
+	it("narrows the board to the cards that need attention", async () => {
+		const { agent, card, tool, show } = await boot();
+		const scout = await agent("Scout");
+		await card("Export CSV");
+		const asked = await card("Rename the collections", {
+			assignee: { kind: "agent", id: scout.id },
+		});
+		const claimed = await tool(scout.secret, "board_claim", {
+			card: asked.id,
+		});
+		await tool(scout.secret, "board_move", {
+			card: asked.id,
+			expectedRevision: claimed.revision,
+			column: "needs_you",
+			question: "Migrate in place?",
+		});
+		show();
+		await tile("To do", "Export CSV");
+		await tile("Working", "Rename the collections");
+
+		const toggle = screen.getByRole("button", { name: /Needs attention/ });
+		expect(toggle.getAttribute("aria-pressed")).toBe("false");
+		expect(toggle.querySelector(".board-count")?.textContent).toBe("1 card");
+		fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-pressed")).toBe("true");
+		await waitFor(() =>
+			expect(screen.queryByRole("link", { name: "Export CSV" })).toBeNull(),
+		);
+		await tile("Working", "Rename the collections");
+
+		// Once it is answered, nothing needs attention.
+		fireEvent.click(
+			screen.getByRole("link", { name: "Rename the collections" }),
+		);
+		const panel = await screen.findByRole("complementary", {
+			name: "Card B-2",
+		});
+		const question = await within(panel).findByRole("form", {
+			name: "Scout asks",
+		});
+		fireEvent.change(within(question).getByLabelText("Your answer"), {
+			target: { value: "Yes." },
+		});
+		fireEvent.click(
+			within(question).getByRole("button", { name: "Answer and send back" }),
+		);
+		await screen.findByText(/Nothing needs attention/);
+		expect(toggle.querySelector(".board-count")?.textContent).toBe("0 cards");
+
+		fireEvent.click(toggle);
+		await tile("To do", "Export CSV");
+		await tile("Working", "Rename the collections");
 	});
 
 	it("moves a card by dropping it and from its panel, and edits, notes, and deletes it", async () => {
