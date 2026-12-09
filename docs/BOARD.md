@@ -23,6 +23,7 @@ Every member of a workspace sees the board and may create, edit, assign, move, a
 - Drag a card to another column, or open it and change **Column**. Both do the same thing.
 - Open a card by its title to read its brief, the agent's hold on it, and its activity. The card's address (`#/w/<workspace>/board/B-12`) can be shared.
 - Turn on **Needs attention** to see only the cards whose agent waits for an answer. Such a card shows the agent's question. **Answer and send back** records the answer, clears the mark, and wakes the agent.
+- **Send back without answering** on a card that needs attention clears the mark and wakes the agent, so it goes on without an answer.
 - Moving an agent's card that needs attention, or one in In review or Done, back to To do or Working wakes the agent, so a review that asks for changes reaches it. Say what is missing in a note first: the agent reads the card's activity.
 
 A card can be given to any member, and to any agent that uses MCP and holds the grants below. An agent without them is listed in the assignee field and cannot be chosen. An agent with instructions is stored with a model and has no board tools, so it is not listed.

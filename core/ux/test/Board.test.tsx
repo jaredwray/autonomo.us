@@ -308,6 +308,43 @@ describe("the board in the dashboard", () => {
 		await tile("Working", "Rename the collections");
 	});
 
+	it("sends a waiting card back to work without an answer", async () => {
+		const { agent, card, read, tool, show } = await boot();
+		const scout = await agent("Scout");
+		const asked = await card("Rename the collections", {
+			assignee: { kind: "agent", id: scout.id },
+		});
+		const claimed = await tool(scout.secret, "board_claim", {
+			card: asked.id,
+		});
+		await tool(scout.secret, "board_move", {
+			card: asked.id,
+			expectedRevision: claimed.revision,
+			column: "needs_you",
+			question: "Migrate in place?",
+		});
+		show(asked.id);
+		const panel = await screen.findByRole("complementary", {
+			name: "Card B-1",
+		});
+		const question = await within(panel).findByRole("form", {
+			name: "Scout asks",
+		});
+		fireEvent.click(
+			within(question).getByRole("button", {
+				name: "Send back without answering",
+			}),
+		);
+		await waitFor(() =>
+			expect(within(panel).queryByText("Needs attention")).toBeNull(),
+		);
+		expect(within(panel).getByText("sent the card back to work")).toBeTruthy();
+		expect(await read(asked.id)).toMatchObject({
+			column: "working",
+			question: null,
+		});
+	});
+
 	it("moves a card by dropping it and from its panel, and edits, notes, and deletes it", async () => {
 		const { card, read, show, workspaceId } = await boot();
 		await card("Draft the plan");

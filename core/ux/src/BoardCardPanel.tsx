@@ -175,6 +175,27 @@ export function BoardCardPanel({
 			void action();
 		};
 	const now = Date.now();
+	// The board shows a waiting card in Working, so the Column field cannot
+	// send it there: this does, and wakes its agent, without an answer.
+	const sendBack = (
+		<button
+			type="button"
+			className="button"
+			disabled={busy}
+			onClick={() =>
+				void run(
+					(current) =>
+						moveBoardCard(id, {
+							expectedRevision: current.revision,
+							column: "working",
+						}),
+					"Could not send the card back.",
+				)
+			}
+		>
+			Send back without answering
+		</button>
+	);
 
 	return (
 		<aside
@@ -375,6 +396,14 @@ export function BoardCardPanel({
 							</section>
 						</>
 					)}
+					{!card.question && needsAttention(card) && (
+						<div className="board-question">
+							<p className="card-note">
+								This card waits on a person. Its agent asked no question.
+							</p>
+							<div className="form-actions">{sendBack}</div>
+						</div>
+					)}
 					{card.question && (
 						<form
 							className="board-question"
@@ -421,6 +450,7 @@ export function BoardCardPanel({
 								</span>
 							</div>
 							<div className="form-actions">
+								{sendBack}
 								<button
 									type="submit"
 									className="button primary"
