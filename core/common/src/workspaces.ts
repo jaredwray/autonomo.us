@@ -3,6 +3,14 @@ import type { TeamRole } from "./team.js";
 export const WORKSPACE_ROLES = { admin: "Admin", member: "Member" } as const;
 export type WorkspaceRole = keyof typeof WORKSPACE_ROLES;
 
+/**
+ * What a workspace has turned on. `loops`: measured outcomes that open
+ * decisions and put their steps on the board as cards. Off for a new
+ * workspace; a workspace admin turns it on in Board → Loops.
+ */
+export type WorkspaceFeatures = { loops: boolean };
+export type UpdateWorkspaceFeaturesRequest = { loops: boolean };
+
 /** An isolation unit: its own connections, routing, tokens, and telemetry. */
 export type Workspace = {
 	/** Server-generated UUID, including for the default workspace. The `:workspace` path segment. */
@@ -15,6 +23,8 @@ export type Workspace = {
 	createdBy: string | null;
 	updatedAt: string;
 	archivedAt: string | null;
+	/** What the workspace has turned on. Missing reads as everything off. */
+	features?: WorkspaceFeatures;
 };
 
 export type WorkspaceMembership = { workspaceId: string; role: WorkspaceRole };
@@ -28,7 +38,13 @@ export type WorkspaceAccess = Workspace & {
 
 export type WorkspaceAction = {
 	id: string;
-	action: "created" | "updated" | "archived" | "unarchived";
+	action:
+		| "created"
+		| "updated"
+		| "archived"
+		| "unarchived"
+		| "feature_enabled"
+		| "feature_disabled";
 	timestamp: string;
 	actorName: string | null;
 	detail: string;

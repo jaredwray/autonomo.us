@@ -25,7 +25,11 @@ export { API_TOKEN_TTLS as AGENT_TOKEN_TTLS } from "./api-tokens.js";
  * shared notes only through proposals a person approves.
  * `board:read` lets an agent read every card on its workspace's board.
  * `board:act` lets it be given cards and work them: read the cards assigned
- * to it, claim, move, and create cards, and add notes.
+ * to it, claim, move, and create cards, and add notes. It also performs the
+ * loop steps assigned to it, from the cards that follow loop runs.
+ * `board:talk` lets it talk in the board's threads: open them, post, and be
+ * mentioned by people and other agents. Without `board:read` it sees only
+ * the threads it is in and those on cards assigned to it.
  */
 export const AGENT_TOKEN_PERMISSIONS = {
 	"mcp:read": "MCP: Read",
@@ -38,6 +42,7 @@ export const AGENT_TOKEN_PERMISSIONS = {
 	"loops:act": "Loops: Perform assigned steps",
 	"board:read": "Board: Read",
 	"board:act": "Board: Work cards",
+	"board:talk": "Board: Talk in threads",
 	"organization:decide": "Organization: Decide assigned cases",
 	"synapse:curate": "Synapse: Curate flags",
 } as const;
@@ -49,6 +54,7 @@ export const LOOP_AGENT_PERMISSIONS = [
 export const BOARD_AGENT_PERMISSIONS = [
 	"board:read",
 	"board:act",
+	"board:talk",
 ] as const satisfies readonly (keyof typeof AGENT_TOKEN_PERMISSIONS)[];
 export type AgentTokenPermission = keyof typeof AGENT_TOKEN_PERMISSIONS;
 export const DEFAULT_AGENT_TOKEN_PERMISSIONS: readonly AgentTokenPermission[] =

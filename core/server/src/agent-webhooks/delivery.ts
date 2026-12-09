@@ -74,9 +74,12 @@ const MODELS_CHANGE = {
 
 /** What to do about the events of one kind, said once below the list. */
 const NEXT = {
-	loops: "Call loops_assignments to retrieve your current loop assignments.",
+	loops:
+		"Call board_assignments (or loops_assignments) to retrieve your current loop steps.",
 	board:
 		"Read each card above with board_read. Take a card with board_claim before you work on it.",
+	threads:
+		"Read each thread above with board_thread_read. Reply with board_thread_post only when you have something to add.",
 	organization:
 		"Use organization_read_case with the case ID. Consume a work outcome once using its stable outcome ID.",
 	proposals:
@@ -124,6 +127,12 @@ export function wakeText(
 				next.add("board");
 				lines.push(
 					`- ${who(event.by)} sent card ${line(event.cardId)}, "${line(event.title)}", back to ${BOARD_COLUMNS[event.column]}.`,
+				);
+				break;
+			case "thread.mentioned":
+				next.add("threads");
+				lines.push(
+					`- ${who(event.by)} mentioned you in thread ${line(event.threadId)}, "${line(event.subject)}"${event.cardId ? ` on card ${line(event.cardId)}` : ""}.`,
 				);
 				break;
 			case "decision.assigned":

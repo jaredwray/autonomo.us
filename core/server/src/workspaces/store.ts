@@ -4,6 +4,7 @@ import type {
 	UpdateWorkspaceRequest,
 	Workspace,
 	WorkspaceAction,
+	WorkspaceFeatures,
 } from "@autonomo.us/common";
 import {
 	controlPlaneConnection,
@@ -51,8 +52,10 @@ export class WorkspaceError extends Error {
 	}
 }
 
-type WorkspaceRecord = Omit<Workspace, "id"> & {
+type WorkspaceRecord = Omit<Workspace, "id" | "features"> & {
 	_id: string;
+	/** A missing `loops` has not been decided yet (a workspace from before features). */
+	features?: Partial<WorkspaceFeatures>;
 	revision: number;
 	actions: WorkspaceAction[];
 };
@@ -75,6 +78,7 @@ export function publicWorkspace(record: WorkspaceRecord): Workspace {
 		createdBy: record.createdBy,
 		updatedAt: record.updatedAt,
 		archivedAt: record.archivedAt,
+		features: { loops: record.features?.loops === true },
 	};
 }
 

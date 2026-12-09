@@ -11,6 +11,7 @@ import {
 	type BoardCard,
 	type BoardCardSummary,
 	type BoardColumn,
+	type BoardMember,
 	boardCardId,
 	boardCardNumber,
 	boardClaimHeld,
@@ -31,7 +32,7 @@ import type {
 /** Who is acting on the board: a signed-in member, or an agent over MCP. */
 export type BoardCaller = {
 	workspaceId: string;
-	actor: BoardActor;
+	actor: BoardMember;
 	/** A person who administers the workspace: may delete anyone's card. */
 	admin?: boolean;
 };
@@ -56,8 +57,8 @@ const conflict = () =>
 	new ServiceError("This card changed. Read it again and retry.", 409);
 const notFound = () =>
 	new ServiceError("No such card on this workspace's board.", 404);
-const same = (a: BoardAssigneeRef | null, b: BoardAssigneeRef | null) =>
-	a?.kind === b?.kind && a?.id === b?.id;
+type Ref = { kind: string; id: string } | null | undefined;
+const same = (a: Ref, b: Ref) => a?.kind === b?.kind && a?.id === b?.id;
 const isColumn = (value: unknown): value is BoardColumn =>
 	typeof value === "string" && Object.hasOwn(BOARD_COLUMNS, value);
 
@@ -134,7 +135,7 @@ export class BoardService {
 	private async assignable(
 		workspaceId: string,
 		ref: BoardAssigneeRef,
-	): Promise<BoardActor> {
+	): Promise<BoardMember> {
 		if (
 			!ref ||
 			(ref.kind !== "user" && ref.kind !== "agent") ||
@@ -427,7 +428,7 @@ export class BoardService {
 	/** An agent moves the card it is assigned. It wakes nobody. */
 	private agentMove(
 		card: StoredCard,
-		actor: BoardActor,
+		actor: BoardMember,
 		to: BoardColumn,
 		note: string,
 		question: string,

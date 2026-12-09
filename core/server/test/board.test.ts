@@ -257,15 +257,34 @@ describe("the board for people", () => {
 		const idle = await agent("Idle", ["mcp:read", "mcp:call"]);
 		const { assignees } = await ok<BoardAssignees>("GET", `${base}/assignees`);
 		expect(assignees).toEqual([
-			{ kind: "user", id: owner.user.id, name: "Founder", canAct: true },
+			{
+				kind: "user",
+				id: owner.user.id,
+				name: "Founder",
+				canAct: true,
+				canTalk: true,
+			},
 			{
 				kind: "user",
 				id: member.user.id,
 				name: expect.any(String),
 				canAct: true,
+				canTalk: true,
 			},
-			{ kind: "agent", id: idle.id, name: "Idle", canAct: false },
-			{ kind: "agent", id: scout.id, name: "Scout", canAct: true },
+			{
+				kind: "agent",
+				id: idle.id,
+				name: "Idle",
+				canAct: false,
+				canTalk: false,
+			},
+			{
+				kind: "agent",
+				id: scout.id,
+				name: "Scout",
+				canAct: true,
+				canTalk: false,
+			},
 		]);
 		expect(
 			await refused("POST", `${base}/cards`, {
