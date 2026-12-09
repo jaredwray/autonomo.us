@@ -90,6 +90,12 @@ export type AgentWebhooksOptions = {
 			{ type: "decision.assigned" | "decision.outcome" }
 		>,
 	): Promise<boolean>;
+	/** Whether a mention in a board thread is still unread when its POST is made up. */
+	mayDeliverThread?(
+		workspaceId: string,
+		agentId: string,
+		event: Extract<AgentWakeEvent, { type: "thread.mentioned" }>,
+	): Promise<boolean>;
 	repository: AgentWebhookRepository;
 	/** An agent by id, or null when it is unknown or revoked. */
 	agents: { find(agentId: string): Promise<WebhookAgent | null> };
@@ -378,7 +384,10 @@ export class AgentWebhooks {
 		return this.targetedNotice(workspaceId, agentId, notice);
 	}
 
-	/** A card was given to the agent, answered for it, or sent back to it. */
+	/**
+	 * A card was given to the agent, answered for it, or sent back to it, or
+	 * someone mentioned it in a board thread.
+	 */
 	onBoardNotice(workspaceId: string, agentId: string, notice: AgentNotice) {
 		return this.targetedNotice(workspaceId, agentId, notice);
 	}
@@ -601,6 +610,16 @@ export class AgentWebhooks {
 				return (
 					mayHear(event, permissions) &&
 					(this.options.mayDeliverCard?.(
+						webhook.workspaceId,
+						webhook.agentId,
+						event,
+					) ??
+						false)
+				);
+			if (event.type === "thread.mentioned")
+				return (
+					mayHear(event, permissions) &&
+					(this.options.mayDeliverThread?.(
 						webhook.workspaceId,
 						webhook.agentId,
 						event,

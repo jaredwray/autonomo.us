@@ -3,7 +3,7 @@ import type {
 	LoopSummary,
 	WorkspaceAccess,
 } from "@autonomo.us/common";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { DecisionInbox } from "./DecisionInbox.js";
 import { LoopActivity, LoopRuns } from "./LoopActivity.js";
 import { LoopDesigner, WorkflowSteps } from "./LoopDesigner.js";
@@ -239,7 +239,10 @@ function Detail({
 	);
 }
 
-type IndexResult = { loops: LoopSummary[]; pendingDecisions: number };
+export type LoopsIndexResult = {
+	loops: LoopSummary[];
+	pendingDecisions: number;
+};
 function attentionOrder(a: LoopSummary, b: LoopSummary) {
 	const rank = { stale: 0, off_target: 1, no_data: 2, on_target: 3 };
 	return (
@@ -250,42 +253,32 @@ function attentionOrder(a: LoopSummary, b: LoopSummary) {
 		a.id.localeCompare(b.id)
 	);
 }
-function Index({
+
+/** The board's Loops tab: every loop, and a new one. */
+function LoopsIndex({
 	workspace,
-	route,
+	index,
+	error,
+	creating,
+	setCreating,
+	settings,
 }: {
 	workspace: WorkspaceAccess;
-	route: string;
+	index: LoopsIndexResult | undefined;
+	error: string | undefined;
+	creating: boolean;
+	setCreating(next: boolean): void;
+	/** The admin's loop settings, beside New loop. */
+	settings?: ReactNode;
 }) {
-	const [revision, setRevision] = useState(0);
-	const [creating, setCreating] = useState(false);
-	const result = useLoopRead<IndexResult>(
-		workspace.id,
-		"",
-		revision,
-		!creating,
-	);
-	const decisions = route === "/decisions" || route.startsWith("/decisions/");
-	const tab = decisions ? "decisions" : "loops";
-	const refresh = () => setRevision((v) => v + 1);
-	const nav = (next: "loops" | "decisions") => {
-		setCreating(false);
-		window.location.hash = loopLink(
-			workspace.id,
-			...(next === "decisions" ? ["decisions"] : []),
-		);
-	};
 	return (
-		<div className="dashboard loops">
-			<header className="dashboard-header">
-				<div>
-					<p className="eyebrow">{workspace.name}</p>
-					<h1>Loops</h1>
-					<p className="loop-muted">
-						Track outcomes and review decisions across your loops.
-					</p>
-				</div>
-				{!decisions && !creating && workspace.role === "admin" && (
+		<>
+			<div className="board-toolbar">
+				<p className="loop-muted">
+					Each loop tracks a metric against a target and puts a card on the
+					board when observations call for work.
+				</p>
+				{!creating && workspace.role === "admin" && (
 					<button
 						type="button"
 						className="button primary"
@@ -294,78 +287,71 @@ function Index({
 						New loop
 					</button>
 				)}
-			</header>
-			<PageTabs<"loops" | "decisions">
-				label="Loops index"
-				idPrefix="loops-index"
-				tabs={[
-					{ id: "loops", label: "Loops" },
-					{
-						id: "decisions",
-						label: result.data
-							? `Decisions (${result.data.pendingDecisions})`
-							: "Decisions",
-					},
-				]}
-				selected={tab}
-				onSelect={nav}
-			/>
-			<div
-				id="loops-index-panel"
-				role="tabpanel"
-				aria-labelledby={`loops-index-tab-${tab}`}
-			>
-				{result.error && <p role="alert">{result.error}</p>}
-				{decisions ? (
-					<DecisionInbox
-						workspace={workspace}
-						route={route.slice("/decisions".length)}
-						onChange={refresh}
-					/>
-				) : creating && workspace.role === "admin" ? (
-					<LoopDesigner
-						workspace={workspace.id}
-						cancel={() => setCreating(false)}
-						onSaved={(loop) => {
-							setCreating(false);
-							window.location.hash = loopLink(workspace.id, loop.id);
-						}}
-					/>
-				) : result.data ? (
-					result.data.loops.length ? (
-						<div className="loop-grid">
-							{result.data.loops.toSorted(attentionOrder).map((l) => (
-								<LoopCard workspace={workspace.id} loop={l} key={l.id} />
-							))}
-						</div>
-					) : (
-						<div className="card">
-							<h2>No loops yet</h2>
-							<p>
-								Each loop tracks a metric against a target and starts a workflow
-								when observations meet its trigger.
-							</p>
-						</div>
-					)
-				) : (
-					!result.error && <p role="status">Loading loops…</p>
-				)}
 			</div>
-		</div>
+			{settings}
+			{error && <p role="alert">{error}</p>}
+			{creating && workspace.role === "admin" ? (
+				<LoopDesigner
+					workspace={workspace.id}
+					cancel={() => setCreating(false)}
+					onSaved={(loop) => {
+						setCreating(false);
+						window.location.hash = loopLink(workspace.id, loop.id);
+					}}
+				/>
+			) : index ? (
+				index.loops.length ? (
+					<div className="loop-grid">
+						{index.loops.toSorted(attentionOrder).map((l) => (
+							<LoopCard workspace={workspace.id} loop={l} key={l.id} />
+						))}
+					</div>
+				) : (
+					<div className="card">
+						<h2>No loops yet</h2>
+						<p>
+							Each loop tracks a metric against a target and starts a workflow
+							when observations meet its trigger.
+						</p>
+					</div>
+				)
+			) : (
+				!error && <p role="status">Loading loops…</p>
+			)}
+		</>
 	);
 }
 
+/**
+ * Loops and decisions as the board shows them. `route` is what follows the
+ * tab's name: a loop's id opens that loop on its own page.
+ */
 export function LoopsView({
 	workspace,
+	tab,
 	route,
 	userId,
+	index,
+	error,
+	onChange,
+	settings,
 }: {
 	workspace: WorkspaceAccess;
+	tab: "loops" | "decisions";
 	route: string;
 	userId: string;
+	index: LoopsIndexResult | undefined;
+	error: string | undefined;
+	onChange(): void;
+	settings?: ReactNode;
 }) {
+	const [creating, setCreating] = useState(false);
+	if (tab === "decisions")
+		return (
+			<DecisionInbox workspace={workspace} route={route} onChange={onChange} />
+		);
 	const [first, ...segments] = route.split("/").filter(Boolean).map(decode);
-	if (first && first !== "decisions")
+	if (first)
 		return (
 			<Detail
 				key={`${workspace.id}/${first}`}
@@ -375,5 +361,19 @@ export function LoopsView({
 				segments={segments}
 			/>
 		);
-	return <Index key={workspace.id} workspace={workspace} route={route} />;
+	return (
+		<LoopsIndex
+			workspace={workspace}
+			index={index}
+			error={error}
+			creating={creating}
+			setCreating={setCreating}
+			settings={settings}
+		/>
+	);
+}
+
+/** Whether a Loops route opens one loop on its own page. */
+export function opensLoop(route: string) {
+	return route.split("/").filter(Boolean).length > 0;
 }

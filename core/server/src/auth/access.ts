@@ -195,6 +195,8 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	["GET /v1/models/catalog", { scope: "instance", token: "models:read" }],
 	["GET /v1/workspaces/:workspace", workspace("workspace:read", true)],
 	["PATCH /v1/workspaces/:workspace", workspace("workspace:update")],
+	// What a workspace has turned on, such as loops.
+	["PUT /v1/workspaces/:workspace/features", workspace("workspace:update")],
 	["POST /v1/workspaces/:workspace/archive", workspace("workspace:lifecycle")],
 	[
 		"POST /v1/workspaces/:workspace/unarchive",
@@ -269,6 +271,25 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	["POST /v1/:workspace/board/cards/:card/move", workspace("board:edit")],
 	["POST /v1/:workspace/board/cards/:card/answer", workspace("board:edit")],
 	["POST /v1/:workspace/board/cards/:card/notes", workspace("board:edit")],
+	// Threads: people and agents talking on the board.
+	["GET /v1/:workspace/board/threads", workspace("board:read")],
+	["POST /v1/:workspace/board/threads", workspace("board:edit")],
+	["GET /v1/:workspace/board/threads/:thread", workspace("board:read")],
+	[
+		"POST /v1/:workspace/board/threads/:thread/messages",
+		workspace("board:edit"),
+	],
+	// Marking a thread read changes nothing anyone else sees.
+	["POST /v1/:workspace/board/threads/:thread/read", workspace("board:read")],
+	[
+		"POST /v1/:workspace/board/threads/:thread/resolve",
+		workspace("board:edit"),
+	],
+	["POST /v1/:workspace/board/threads/:thread/reopen", workspace("board:edit")],
+	[
+		"POST /v1/:workspace/board/threads/:thread/continue",
+		workspace("board:edit"),
+	],
 	["GET /v1/:workspace/loops", workspace("workspace:read")],
 	["POST /v1/:workspace/loops", workspace("workspace:update")],
 	["POST /v1/:workspace/loops/preview", workspace("workspace:update")],

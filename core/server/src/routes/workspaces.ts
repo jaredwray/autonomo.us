@@ -2,6 +2,7 @@ import {
 	type CreateWorkspaceRequest,
 	type SetWorkspaceMemberRequest,
 	type TeamMember,
+	type UpdateWorkspaceFeaturesRequest,
 	type UpdateWorkspaceRequest,
 	WORKSPACE_ROLES,
 	type WorkspaceAccess,
@@ -118,6 +119,29 @@ export async function workspaceRoutes(
 			const updated = await workspaces.update(
 				requestWorkspace(request).id,
 				request.body,
+				actorName(signedInMember(request)),
+			);
+			return detail(access(updated, request));
+		},
+	);
+
+	server.put<{ Body: UpdateWorkspaceFeaturesRequest }>(
+		"/v1/workspaces/:workspace/features",
+		{
+			schema: {
+				body: {
+					type: "object",
+					additionalProperties: false,
+					required: ["loops"],
+					properties: { loops: { type: "boolean" } },
+				},
+			},
+		},
+		async (request) => {
+			const updated = await workspaces.setFeature(
+				requestWorkspace(request).id,
+				"loops",
+				request.body.loops,
 				actorName(signedInMember(request)),
 			);
 			return detail(access(updated, request));

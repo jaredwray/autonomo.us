@@ -46,3 +46,6 @@
 .loop-totals a, .loop-back, .loop-runs a, .loop-activity > a { color:var(--series-1); }
 .loop-comparison .improving { color:var(--success-text); }
 .loop-comparison .declining { color:var(--status-warning); }
+.loop-advanced {margin:4px 0;padding:10px 0;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
+.loop-advanced > summary {cursor:pointer;font-weight:600}
+.loop-advanced[open] > summary {margin-bottom:12px}

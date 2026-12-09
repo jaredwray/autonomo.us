@@ -22,13 +22,19 @@ import {
 import { AccountStore } from "./auth/accounts.js";
 import { AgentTokenStore } from "./auth/agent-tokens.js";
 import { ApiTokenStore } from "./auth/tokens.js";
-import { boardDirectory } from "./board/directory.js";
+import { BOARD_WORK_GRANTS, boardDirectory } from "./board/directory.js";
+import { LoopCards } from "./board/loop-cards.js";
 import { boardToolSet } from "./board/mcp.js";
 import {
 	MemoryBoardRepository,
 	MongoBoardRepository,
 } from "./board/repository.js";
 import { BoardService } from "./board/service.js";
+import {
+	MemoryBoardThreadRepository,
+	MongoBoardThreadRepository,
+} from "./board/thread-repository.js";
+import { BoardThreadsService } from "./board/threads.js";
 import { BotService } from "./bots/bots.js";
 import { MemoryBotRepository, MongoBotRepository } from "./bots/repository.js";
 import { BotWebRequestStore } from "./bots/web-requests.js";
@@ -39,6 +45,7 @@ import { registerDashboard } from "./dashboard.js";
 import { FailoverPolicyStore } from "./failover.js";
 import { GatewayData } from "./gateway-data.js";
 import { LoopsAssignments } from "./loops/assignments.js";
+import { LoopsFeature } from "./loops/feature.js";
 import { loopsToolSet } from "./loops/mcp.js";
 import {
 	MemoryLoopRepository,
@@ -326,12 +333,27 @@ export function createServer(options: CreateServerOptions = {}) {
 			);
 		},
 	};
+	/** Whether an agent is woken about its board cards. */
+	const hearsCards = async (workspaceId: string, agentId: string) => {
+		const permissions = (await agentTokens.find(agentId))?.permissions ?? [];
+		return (
+			BOARD_WORK_GRANTS.every((grant) => permissions.includes(grant)) &&
+			(await agentWebhookRepository.active(workspaceId, [agentId])).some(
+				(webhook) => webhook.events.includes("board"),
+			)
+		);
+	};
 	const agentWebhooks: AgentWebhooks = new AgentWebhooks({
+		// An agent that is woken about its cards hears of its loop steps as
+		// card.assigned. One whose webhook did not choose Board cards still
+		// gets loop.assigned, so a webhook set up before loop cards keeps waking.
 		mayDeliverLoopAssignment: async (w, id, event) =>
+			!(await hearsCards(w, id)) &&
 			!!(await directory.resolve(w, { kind: "agent", id }))?.loopAct &&
 			assignments.mayNotify(w, id, event),
 		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),
 		mayDeliverCard: (w, id, event) => board.mayNotify(w, id, event),
+		mayDeliverThread: (w, id, event) => threads.mayNotify(w, id, event),
 		repository: agentWebhookRepository,
 		agents: webhookAgents,
 		workspaces,
@@ -521,12 +543,20 @@ export function createServer(options: CreateServerOptions = {}) {
 	const loopRepo = mongo
 		? new MongoLoopRepository(mongo)
 		: new MemoryLoopRepository();
-	const loops = new LoopsService(
+	const loopsFeature = new LoopsFeature(workspaces, loopRepo);
+	const loops: LoopsService = new LoopsService(
 		loopRepo,
 		organization,
 		directory,
 		orgRepository,
 		options.organizationNow,
+		// Each run has a board card that follows it.
+		{
+			onRunSaved: async (record) => {
+				await loopCards.project(record);
+				await loopRepo.acknowledgeAssignment(record, "boardSyncAt");
+			},
+		},
 	);
 	const assignments: LoopsAssignments = new LoopsAssignments(
 		loopRepo,
@@ -534,6 +564,9 @@ export function createServer(options: CreateServerOptions = {}) {
 		eventRepository && webhookTransport.pinsAddress
 			? (w, id, notice) => agentWebhooks.onLoopAssignment(w, id, notice)
 			: undefined,
+		undefined,
+		(row) => loopCards.project(row),
+		(workspaceId) => loopsFeature.enabled(workspaceId),
 	);
 	let orgSweep: Promise<void> | undefined;
 	let nextOrgSweep = 0;
@@ -546,18 +579,38 @@ export function createServer(options: CreateServerOptions = {}) {
 			});
 		return orgSweep;
 	};
+	const boardPeople = boardDirectory(workspaces, accounts, agentTokens);
 	const board: BoardService = new BoardService(
 		mongo ? new MongoBoardRepository(mongo) : new MemoryBoardRepository(),
-		boardDirectory(workspaces, accounts, agentTokens),
+		boardPeople,
 		{
 			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
 			now: options.boardNow,
 		},
 	);
+	const threads: BoardThreadsService = new BoardThreadsService(
+		mongo
+			? new MongoBoardThreadRepository(mongo)
+			: new MemoryBoardThreadRepository(),
+		board,
+		boardPeople,
+		{
+			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
+			now: options.boardNow,
+		},
+	);
+	board.useThreads(threads);
+	const loopCards: LoopCards = new LoopCards(
+		loopRepo,
+		board,
+		directory,
+		(caller, id, runId, input) => loops.command(caller, id, runId, input),
+	);
+	board.useLoopSteps(loopCards);
 	const toolSets = [
 		organizationToolSet(organization),
-		loopsToolSet(loops, assignments),
-		boardToolSet(board),
+		loopsToolSet(loops, assignments, loopsFeature),
+		boardToolSet(board, threads),
 		synapseToolSet(synapse, {
 			features: knowledge,
 			// A capture that names a page reads it as `web_fetch` would.
@@ -744,8 +797,13 @@ export function createServer(options: CreateServerOptions = {}) {
 					agentWebhooks.onProposalDecided(workspaceId, proposal),
 			});
 			scoped.register(organizationRoutes, { organization });
-			scoped.register(loopsRoutes, { loops, organization, assignments });
-			scoped.register(boardRoutes, { board });
+			scoped.register(loopsRoutes, {
+				loops,
+				organization,
+				assignments,
+				feature: loopsFeature,
+			});
+			scoped.register(boardRoutes, { board, threads });
 			scoped.register(botRoutes, { bots, webRequests: botWebRequests });
 			scoped.register(webRoutes, {
 				store: proxies,

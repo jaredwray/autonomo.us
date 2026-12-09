@@ -147,7 +147,7 @@ function CaseDetail({
 	async function act(record: DecisionCase, kind: DecisionAction) {
 		window.location.hash = orgLink(
 			workspace,
-			"loops/decisions",
+			"board/decisions",
 			"cases",
 			record.id,
 		);
@@ -422,7 +422,7 @@ export function DecisionInbox({
 						setCursor(null);
 						window.location.hash = orgLink(
 							workspace.id,
-							"loops/decisions",
+							"board/decisions",
 							"cases",
 							c.id,
 						);
@@ -438,7 +438,7 @@ export function DecisionInbox({
 				onSelect={(next) => {
 					setView(next);
 					setCursor(null);
-					window.location.hash = orgLink(workspace.id, "loops/decisions");
+					window.location.hash = orgLink(workspace.id, "board/decisions");
 				}}
 			/>
 			<div
@@ -466,7 +466,7 @@ export function DecisionInbox({
 										aria-current={focus === c.id ? "true" : undefined}
 										href={orgLink(
 											workspace.id,
-											"loops/decisions",
+											"board/decisions",
 											"cases",
 											c.id,
 										)}

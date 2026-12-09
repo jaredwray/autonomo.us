@@ -68,6 +68,44 @@ describe("workspace stores (memory mode)", () => {
 		).toEqual(["archived", "created"]);
 	});
 
+	it("starts a new workspace with loops off and logs turning them on and off", async () => {
+		const store = new WorkspaceStore();
+		const created = await store.create({ name: "Studio" }, "Founder");
+		expect(created.features).toEqual({ loops: false });
+		expect(await store.features(created.id)).toEqual({ loops: false });
+		expect(await store.features("missing")).toBeNull();
+		const on = await store.setFeature(created.id, "loops", true, "Founder");
+		expect(on.features).toEqual({ loops: true });
+		// The same value again changes and logs nothing.
+		await store.setFeature(created.id, "loops", true, "Founder");
+		// An edit leaves the setting alone.
+		const renamed = await store.update(
+			created.id,
+			{ name: "Studio B", description: "" },
+			"Founder",
+		);
+		expect(renamed.features).toEqual({ loops: true });
+		expect(
+			(await store.list()).find((w) => w.id === created.id)?.features,
+		).toEqual({ loops: true });
+		// A default never undoes a choice someone already made.
+		await store.setFeature(created.id, "loops", false, "Gateway", {
+			undecided: true,
+		});
+		expect((await store.get(created.id))?.features).toEqual({ loops: true });
+		await store.setFeature(created.id, "loops", false, "Gateway", {
+			quiet: true,
+		});
+		expect((await store.get(created.id))?.features).toEqual({ loops: false });
+		expect(
+			(await store.actions(created.id)).map((a) => [a.action, a.detail]),
+		).toEqual([
+			["updated", 'Renamed from "Studio" to "Studio B".'],
+			["feature_enabled", "Loops turned on."],
+			["created", 'Workspace "Studio" created.'],
+		]);
+	});
+
 	it("keeps balancing state separate per workspace", async () => {
 		const router = new ModelRouter(new TelemetryService());
 		const pools = [

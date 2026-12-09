@@ -219,17 +219,17 @@ connections and accept every token gateway-wide.
 
 ## Board
 
-Use **Board** in a workspace to give work to people and agents as cards in five columns: To do, Working, Needs you, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck, and hands it over for review; its webhook can wake it when it is given a card or answered. [Workspace board and agent integration](docs/BOARD.md)
+Use **Board** in a workspace to give work to people and agents as cards in five columns: To do, Working, Needs you, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck, and hands it over for review; its webhook can wake it when it is given a card or answered. People and agents talk to each other in threads on the board, several at once, and a mention wakes the agent it names. [Workspace board and agent integration](docs/BOARD.md)
 
 ## Loops
 
-Use **Loops** in a workspace to track a metric, review pending decisions, and design or inspect the workflow for each loop. Agents and source systems can report observations, and assigned agents can claim work and return verification evidence. [Workspace loops and agent integration](docs/LOOPS.md)
+Loops are an option a workspace admin turns on from the board's **Loops** tab. A loop tracks a metric, opens a decision when enough observations qualify, and runs the approved change as a card on the board, from the work to its independent verification. Setting one up takes six answers; the rest has defaults. Agents and source systems report observations, and assigned agents work the steps from the board. [Workspace loops and agent integration](docs/LOOPS.md)
 
 ## Gateway
 
 The dashboard has a collapsible sidebar with a workspace switcher and
 **Dashboard**, **Gateway**, **Proxies**, **Synapse**, **Board**,
-**Organization**, **Loops**, and **Admin** views. Each shows the selected
+**Organization**, and **Admin** views. Each shows the selected
 workspace, and its URL names it (`#/w/<workspace id>/models`).
 **Admin** gathers who and what can act on the gateway in four tabs:
 **Agents** (`#/w/<workspace id>/admin/agents`) and **Service Accounts**
@@ -239,6 +239,9 @@ the same in every workspace. Members do not get the Service Accounts tab.
 Links from when these were sidebar views (`#/team`, `#/workspaces`,
 `#/w/<workspace id>/agents/<agent id>`, `#/w/<workspace id>/api-tokens`,
 `#/channels`) open the matching tab, and a channel address opens the dashboard.
+**Board** holds cards, threads, loops, and decisions in four tabs; the former
+**Loops** view's addresses (`#/w/<workspace id>/loops…`) open its Loops and
+Decisions tabs.
 **Models** has four tabs, each with its main action, such as **Add model**, at
 the right of the counts at its top: **LLM** (`#/w/<workspace id>/models`),
 the language models and a chart of their usage; **Video** (`/models/video`),
@@ -491,8 +494,10 @@ videos with `video_generate` and follow and cancel its own; see
 curator of its workspace's shared Synapse: it reads every flag filed there,
 answers them with proposals, and resolves or dismisses them; see
 [Knowledge an agent can work from](#knowledge-an-agent-can-work-from). `board:read` lets an agent
-read every card on its workspace's board, and `board:act` lets it be given
-cards and work them; see [Board](docs/BOARD.md). These grants do
+read every card on its workspace's board, `board:act` lets it be given
+cards and work them, loop steps included, and `board:talk` lets it read and talk
+in the board's threads: those it is in and those on its own cards, or every
+thread when it also holds `board:read`; see [Board](docs/BOARD.md). These grants do
 not authorize any REST endpoint: an agent token on `/v1/*` gets 401. Permission
 edits apply to all overlapping values, and rolling preserves grants. An agent's
 token ID names its private Synapse space (`agent-<id>`), so rolling a credential
@@ -589,7 +594,8 @@ run.
 | Synapse | Its own notes (`own-notes`) | the same four, with `space: "agent"` | Someone other than the agent writes in the agent's private space, such as a person editing its memory in the dashboard. |
 | This agent | Agent settings (`agent`) | `agent.updated`, `agent.permissions_changed`, `agent.token_rolled` | A workspace admin renames the agent, changes its description or grants, or rolls its token. |
 | This agent | App sign-ins (`connections`) | `agent.app_connected`, `agent.app_disconnected` | An app signs in to the agent with OAuth, or is disconnected from it. |
-| Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.returned` | Someone gives the agent a card, a person answers the question it asked on one, or a person sends its card back to To do or Working. Only agents with the `board:act` grant are woken. See [Board](docs/BOARD.md). |
+| Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.returned` | Someone gives the agent a card, a loop step is ready for it, a person answers the question it asked on one, or a person sends its card back to To do or Working. Only agents with the `mcp:read`, `mcp:call`, and `board:act` grants are woken. See [Board](docs/BOARD.md). |
+| Workspace | Board threads (`threads`) | `thread.mentioned` | Someone mentions the agent in a board thread. The event carries no message text. Only agents with the `mcp:read`, `mcp:call`, and `board:talk` grants are woken. |
 | Workspace | Models (`models`) | `models.changed` | A model or connection is added, or a save changes routing or failover (`change` says which). Only agents with the `models:chat` grant are woken. |
 | Workspace | Web access (`web`) | `web.changed` | The web policy or a proxy changes. Only agents with the `web:fetch` grant are woken. |
 

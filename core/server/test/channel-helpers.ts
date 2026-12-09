@@ -24,7 +24,13 @@ type CallOptions = { token?: string; body?: unknown };
 export async function startChannels(
 	cleanups: Array<() => Promise<unknown>>,
 	config: Partial<ApiConfig> = {},
-	options: Omit<CreateServerOptions, "config"> = {},
+	{
+		loops = true,
+		...options
+	}: Omit<CreateServerOptions, "config"> & {
+		/** Whether the workspace has loops on. A new workspace has them off. */
+		loops?: boolean;
+	} = {},
 ) {
 	const server = createServer({
 		config: { providers: [], corsOrigins: ["*"], ...config },
@@ -40,6 +46,20 @@ export async function startChannels(
 		? await signIn(server, "founder@example.com")
 		: await completeSetup(server);
 	const workspaceId = await defaultWorkspaceId(server, owner.token);
+	if (loops) {
+		const turnedOn = await fetch(
+			`${origin}/v1/workspaces/${workspaceId}/features`,
+			{
+				method: "PUT",
+				headers: {
+					authorization: `Bearer ${owner.token}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ loops: true }),
+			},
+		);
+		expect(turnedOn.status).toBe(200);
+	}
 
 	const call = (
 		method: string,

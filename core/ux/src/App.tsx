@@ -36,7 +36,6 @@ import { BoardView } from "./BoardView.js";
 import { Dashboard } from "./Dashboard.js";
 import { Icon } from "./Icons.js";
 import { LoadingBanner } from "./LoadingBanner.js";
-import { LoopsView } from "./LoopsView.js";
 import { ModelsView } from "./ModelsView.js";
 import { OrganizationView } from "./OrganizationView.js";
 import { overviewBadges } from "./overview-items.js";
@@ -60,7 +59,6 @@ const workspaceViews = {
 	synapse: "Synapse",
 	board: "Board",
 	organization: "Organization",
-	loops: "Loops",
 	admin: "Admin",
 };
 /**
@@ -126,8 +124,14 @@ function currentRoute(): Route {
 	};
 }
 function formerView(name: string, tail: string) {
+	// Loops and the decision inbox are tabs of the board.
 	if (name === "decision-inbox")
-		return { view: "loops" as const, rest: `/decisions${tail}` };
+		return { view: "board" as const, rest: `/decisions${tail}` };
+	if (name === "loops")
+		return {
+			view: "board" as const,
+			rest: tail.startsWith("/decisions") ? tail : `/loops${tail}`,
+		};
 	if (name === "agents" || name === "bots")
 		return { view: "admin" as const, rest: `/agents${tail}` };
 	return Object.hasOwn(formerViews, name) ? formerViews[name] : undefined;
@@ -738,12 +742,28 @@ export function App() {
 						{shown === "organization" ? (
 							<OrganizationView workspace={selected} route={route.rest} />
 						) : shown === "board" ? (
-							<BoardView user={user} workspace={selected} route={route.rest} />
-						) : shown === "loops" ? (
-							<LoopsView
+							<BoardView
+								user={user}
 								workspace={selected}
 								route={route.rest}
-								userId={user.id}
+								onWorkspace={(updated) =>
+									setGate((current) =>
+										current.state === "ready"
+											? {
+													...current,
+													session: {
+														...current.session,
+														workspaces: current.session.workspaces.map(
+															(item) =>
+																item.id === updated.id
+																	? { ...item, features: updated.features }
+																	: item,
+														),
+													},
+												}
+											: current,
+									)
+								}
 							/>
 						) : shown === "models" ? (
 							<ModelsView workspace={selected} />

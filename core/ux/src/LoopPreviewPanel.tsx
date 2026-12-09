@@ -1,4 +1,8 @@
-import type { LoopPreview, LoopWorkflow } from "@autonomo.us/common";
+import {
+	LOOP_DEFAULTS,
+	type LoopPreview,
+	type LoopWorkflowInput,
+} from "@autonomo.us/common";
 import { useState } from "react";
 import { loopsRequest } from "./api.js";
 
@@ -8,10 +12,12 @@ export function LoopPreviewPanel({
 	workflow,
 }: {
 	workspace: string;
+	/** Empty for the caller's own position. */
 	ownerPositionId: string;
-	workflow: LoopWorkflow;
+	workflow: LoopWorkflowInput;
 }) {
-	const [input, setInput] = useState(String(workflow.triggerCount));
+	const triggerCount = workflow.triggerCount ?? LOOP_DEFAULTS.triggerCount;
+	const [input, setInput] = useState(String(triggerCount));
 	const count = /^\d{1,3}$/.test(input) ? Number(input) : NaN;
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
@@ -34,7 +40,11 @@ export function LoopPreviewPanel({
 			}));
 			const value = await loopsRequest<LoopPreview>(workspace, "/preview", {
 				method: "POST",
-				body: { ownerPositionId, workflow, observations },
+				body: {
+					...(ownerPositionId ? { ownerPositionId } : {}),
+					workflow,
+					observations,
+				},
 			});
 			setResult({ key, value });
 		} catch (e) {
@@ -64,13 +74,7 @@ export function LoopPreviewPanel({
 				className="button"
 				type="button"
 				onClick={() => void test()}
-				disabled={
-					busy ||
-					!ownerPositionId ||
-					!Number.isInteger(count) ||
-					count < 0 ||
-					count > 100
-				}
+				disabled={busy || !Number.isInteger(count) || count < 0 || count > 100}
 			>
 				{busy ? "Testing…" : "Run preview"}
 			</button>
@@ -82,7 +86,7 @@ export function LoopPreviewPanel({
 							? "One workflow would start."
 							: "The workflow would keep watching."}{" "}
 						{preview.distinctEvents} distinct observations · trigger at{" "}
-						{workflow.triggerCount}.
+						{triggerCount}.
 					</p>
 					{preview.matched.length > 0 && (
 						<>

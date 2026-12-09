@@ -257,15 +257,34 @@ describe("the board for people", () => {
 		const idle = await agent("Idle", ["mcp:read", "mcp:call"]);
 		const { assignees } = await ok<BoardAssignees>("GET", `${base}/assignees`);
 		expect(assignees).toEqual([
-			{ kind: "user", id: owner.user.id, name: "Founder", canAct: true },
+			{
+				kind: "user",
+				id: owner.user.id,
+				name: "Founder",
+				canAct: true,
+				canTalk: true,
+			},
 			{
 				kind: "user",
 				id: member.user.id,
 				name: expect.any(String),
 				canAct: true,
+				canTalk: true,
 			},
-			{ kind: "agent", id: idle.id, name: "Idle", canAct: false },
-			{ kind: "agent", id: scout.id, name: "Scout", canAct: true },
+			{
+				kind: "agent",
+				id: idle.id,
+				name: "Idle",
+				canAct: false,
+				canTalk: false,
+			},
+			{
+				kind: "agent",
+				id: scout.id,
+				name: "Scout",
+				canAct: true,
+				canTalk: false,
+			},
 		]);
 		expect(
 			await refused("POST", `${base}/cards`, {
@@ -330,8 +349,15 @@ describe("the board for agents over MCP", () => {
 			"board_assignees",
 			"board_claim",
 			"board_move",
+			"board_verify",
 			"board_note",
 			"board_create",
+			"board_inbox",
+			"board_thread_list",
+			"board_thread_read",
+			"board_thread_open",
+			"board_thread_post",
+			"board_thread_resolve",
 		]);
 		const { instructions } = (await rpc(scout.secret, "initialize", {}))
 			.result as { instructions: string };
@@ -587,12 +613,14 @@ describe("the board for agents over MCP", () => {
 			kind: "agent",
 			name: "Scout",
 			canAct: true,
+			canTalk: false,
 		});
 		expect(people.data.assignees).toContainEqual({
 			assignee: `user:${owner.user.id}`,
 			kind: "user",
 			name: "Founder",
 			canAct: true,
+			canTalk: true,
 		});
 		const made = await tool<BoardCard>(captain.secret, "board_create", {
 			title: "Split out the exporter",

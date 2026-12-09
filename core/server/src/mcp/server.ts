@@ -124,6 +124,12 @@ export type McpToolSet = {
 	 * may still do afterwards.
 	 */
 	outside?: (name: string, result: unknown) => boolean;
+	/**
+	 * Whether the set is offered to this agent. A set that says no is left
+	 * out of `initialize` and `tools/list`; `tools/call` still reaches its
+	 * handlers, which answer for themselves.
+	 */
+	available?: (agent: McpAgent) => boolean | Promise<boolean>;
 };
 
 /** Why `args` do not satisfy `schema`, or null when they do. */
@@ -245,9 +251,15 @@ export async function mcpRoutes(
 	options: McpRouteOptions,
 ) {
 	const definitions = options.toolSets.flatMap((set) => set.tools);
-	const instructions = options.toolSets
-		.map((set) => set.instructions)
-		.join("\n");
+	/** The tool sets offered to this agent. */
+	const offered = async (agent: McpAgent) => {
+		const shown = await Promise.all(
+			options.toolSets.map(
+				async (set) => !set.available || (await set.available(agent)),
+			),
+		);
+		return options.toolSets.filter((_, index) => shown[index]);
+	};
 	const owners = new Map<string, McpToolSet>();
 	for (const set of options.toolSets)
 		for (const tool of set.tools) {
@@ -333,7 +345,9 @@ export async function mcpRoutes(
 						...(options.events ? { events: {} } : {}),
 					},
 					serverInfo: { name: "autonomo.us", version: options.version },
-					instructions,
+					instructions: (await offered(agent))
+						.map((set) => set.instructions)
+						.join("\n"),
 				};
 			}
 			case "events/list":
@@ -349,7 +363,9 @@ export async function mcpRoutes(
 				return {};
 			case "tools/list":
 				requireGrant(agent, "mcp:read");
-				return { tools: definitions };
+				return {
+					tools: (await offered(agent)).flatMap((set) => set.tools),
+				};
 			case "tools/call":
 				requireGrant(agent, "mcp:call");
 				return callTool(agent, params, context);

@@ -12,8 +12,13 @@ export interface BoardRepository {
 	readonly persistence: "mongodb" | "memory";
 	/** The next card number in a workspace: 1, 2, 3, and never one given before. */
 	nextNumber(workspaceId: string): Promise<number>;
-	/** False when a card with that number is already there. */
+	/**
+	 * False when a card with that number is already there, or a card already
+	 * follows the same loop run.
+	 */
 	insert(card: StoredCard): Promise<boolean>;
+	/** The card that follows a loop run, or null. */
+	byLoopRun(workspaceId: string, runId: string): Promise<StoredCard | null>;
 	get(workspaceId: string, number: number): Promise<StoredCard | null>;
 	/** Replaces the card while it still has revision `expected`. */
 	save(card: StoredCard, expected: number): Promise<boolean>;
@@ -55,11 +60,27 @@ export class MemoryBoardRepository implements BoardRepository {
 	async insert(card: StoredCard) {
 		const id = key(card.workspaceId, card.number);
 		if (this.cards.has(id)) return false;
+		// Checked with no await before the write: two projections of one run
+		// at once must not both get a card.
+		const runId = card.loop?.runId;
+		if (runId !== undefined)
+			for (const other of this.cards.values())
+				if (
+					other.workspaceId === card.workspaceId &&
+					other.loop?.runId === runId
+				)
+					return false;
 		this.cards.set(id, structuredClone(card));
 		return true;
 	}
 	async get(workspaceId: string, number: number) {
 		return structuredClone(this.cards.get(key(workspaceId, number)) ?? null);
+	}
+	async byLoopRun(workspaceId: string, runId: string) {
+		const found = [...this.cards.values()].find(
+			(card) => card.workspaceId === workspaceId && card.loop?.runId === runId,
+		);
+		return structuredClone(found ?? null);
 	}
 	async save(card: StoredCard, expected: number) {
 		const id = key(card.workspaceId, card.number);
@@ -133,6 +154,14 @@ export class MongoBoardRepository implements BoardRepository {
 				column: 1,
 				number: 1,
 			}),
+			// One card per loop run, whichever gateway projects it first.
+			this.cards().createIndex(
+				{ workspaceId: 1, "loop.runId": 1 },
+				{
+					unique: true,
+					partialFilterExpression: { "loop.runId": { $type: "string" } },
+				},
+			),
 		]).catch((error) => {
 			this.indexes = undefined;
 			throw error;
@@ -167,6 +196,13 @@ export class MongoBoardRepository implements BoardRepository {
 				_id: { $eq: key(workspaceId, number) },
 				workspaceId: { $eq: workspaceId },
 			},
+			{ projection: { _id: 0 } },
+		);
+	}
+	async byLoopRun(workspaceId: string, runId: string) {
+		await this.ready();
+		return this.cards().findOne(
+			{ workspaceId: { $eq: workspaceId }, "loop.runId": { $eq: runId } },
 			{ projection: { _id: 0 } },
 		);
 	}

@@ -19,6 +19,7 @@ import {
 } from "./AgentInstructions.js";
 import {
 	agentTokenConfig,
+	agentTokenConfigFor,
 	McpAgentFacts,
 	NewOAuthAgent,
 	OAuthAgent,
@@ -586,7 +587,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 					) : creating === "token" ? (
 						<TokenForm
 							embedded
-							config={agentTokenConfig}
+							config={agentTokenConfigFor(workspace.features?.loops === true)}
 							panel={{ kind: "create" }}
 							onBusyChange={setSaving}
 							onClose={closeCreating}
@@ -642,6 +643,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 								onBusyChange={setSaving}
 								onHoldChange={setHolding}
 								onChanged={changed}
+								loopsOn={workspace.features?.loops === true}
 							/>
 						) : token?.auth === "oauth" ? (
 							<OAuthAgent

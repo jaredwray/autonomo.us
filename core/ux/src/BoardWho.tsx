@@ -2,6 +2,7 @@ import type {
 	BoardActor,
 	BoardAssignee,
 	BoardAssigneeRef,
+	BoardMember,
 } from "@autonomo.us/common";
 
 /** A person or an agent by name. An agent's mark is square, and it is tagged. */
@@ -20,6 +21,7 @@ export function Who({ actor }: { actor: BoardActor | null }) {
 			</span>
 			<strong>{actor.name}</strong>
 			{actor.kind === "agent" && <span className="board-tag">agent</span>}
+			{actor.kind === "system" && <span className="board-tag">loop</span>}
 		</span>
 	);
 }
@@ -42,7 +44,7 @@ export function assigneeRef(value: string): BoardAssigneeRef | null {
  */
 export function assigneeOptions(
 	assignees: BoardAssignee[],
-	current: BoardActor | null = null,
+	current: BoardMember | null = null,
 ) {
 	const known =
 		!current ||

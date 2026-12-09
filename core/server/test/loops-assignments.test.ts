@@ -183,6 +183,69 @@ it("reconciles pending organization cases without opening the page and wakes the
 	).toHaveLength(1);
 });
 
+async function boardSync(repo: LoopRepository, raw?: () => Promise<void>) {
+	const row = run("card"),
+		ended = run("ended");
+	ended.run.status = "completed";
+	await repo.saveRun(row, 0);
+	await repo.saveRun(ended, 0);
+	let now = 1;
+	const project = vi
+		.fn<(record: RunRecord) => Promise<void>>()
+		.mockRejectedValueOnce(new Error("card write failed"))
+		.mockResolvedValue(undefined);
+	const assignments = new LoopsAssignments(
+		repo,
+		async () => {},
+		undefined,
+		() => now,
+		project,
+	);
+	// Every saved transition is due for its card; a failure is retried later.
+	await expect(assignments.sweep()).rejects.toThrow("card write failed");
+	expect(project).toHaveBeenCalledTimes(2);
+	await assignments.sweep();
+	expect(project).toHaveBeenCalledTimes(2);
+	now += 31_000;
+	await assignments.sweep();
+	expect(project).toHaveBeenCalledTimes(3);
+	// Acknowledged at the revision it projected: nothing more is due.
+	now += 31_000;
+	await assignments.sweep();
+	expect(project).toHaveBeenCalledTimes(3);
+	// A run stored before board cards, still active, is given one.
+	if (raw) {
+		await raw();
+		const later = new LoopsAssignments(
+			repo,
+			async () => {},
+			undefined,
+			() => now,
+			project,
+		);
+		await later.sweep();
+		expect(project.mock.calls.at(-1)?.[0].run.id).toBe("legacy");
+		expect(project).toHaveBeenCalledTimes(4);
+	}
+}
+
+it("projects every run transition onto the board, retrying a failed card write", async () => {
+	const repo = new MemoryLoopRepository();
+	await boardSync(repo, async () => {
+		const legacy = run("legacy");
+		await repo.saveRun(legacy, 0);
+		// As if stored before boardSyncAt existed.
+		const stored = (
+			repo as unknown as {
+				records: Map<string, { boardSyncAt?: number | null }>;
+			}
+		).records;
+		for (const record of stored.values())
+			if ((record as { run?: { id: string } }).run?.id === "legacy")
+				delete record.boardSyncAt;
+	});
+});
+
 describe.skipIf(!(await mongoAvailable()))("MongoDB assignments", () => {
 	it("sends workspace, assignee and revision values as explicit equality operands", async () => {
 		const uri = uniqueMongoUrl("lfilter");
@@ -239,6 +302,36 @@ describe.skipIf(!(await mongoAvailable()))("MongoDB assignments", () => {
 			await handoff(new MongoLoopRepository(conn));
 		} finally {
 			const client = new MongoClient(uri);
+			try {
+				await client.db().dropDatabase();
+			} finally {
+				await client.close();
+				await conn.close();
+			}
+		}
+	});
+
+	it("projects runs onto the board and backfills runs stored before cards", async () => {
+		const uri = uniqueMongoUrl("lsync"),
+			conn = new MongoConnection(uri, (u) => new MongoClient(u));
+		const client = new MongoClient(uri);
+		try {
+			await boardSync(new MongoLoopRepository(conn), async () => {
+				const legacy = run("legacy");
+				// Written as a gateway from before board cards wrote it.
+				await client
+					.db()
+					.collection("workspace_loop_runs")
+					.insertOne({
+						...legacy,
+						_id: JSON.stringify(["studio", "continuity", "legacy"]),
+						assignedId: performer.id,
+						assignedKind: performer.kind,
+						wakeAt: null,
+						decisionCheckAt: null,
+					} as never);
+			});
+		} finally {
 			try {
 				await client.db().dropDatabase();
 			} finally {
