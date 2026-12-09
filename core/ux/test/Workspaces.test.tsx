@@ -119,7 +119,7 @@ it("creates a workspace, switches to it, and scopes every view to it", async () 
 	await screen.findByRole("button", {
 		name: "Workspace: Default. Switch workspace",
 	});
-	fireEvent.click(screen.getByRole("link", { name: "Models" }));
+	fireEvent.click(screen.getByRole("link", { name: "Gateway" }));
 	expect(await screen.findByText("envstub/chat-model")).toBeDefined();
 	expect(window.location.hash).toBe(`#/w/${defaultId}/models`);
 });

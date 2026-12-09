@@ -341,7 +341,7 @@ it("marks unread channels bold with a mention count, and clears them once read",
 	// The sidebar carries the same count from any view.
 	const nav = screen.getByRole("link", { name: "Channels" });
 	expect(nav.textContent).toContain("1 unread mention");
-	fireEvent.click(screen.getByRole("link", { name: "Models" }));
+	fireEvent.click(screen.getByRole("link", { name: "Gateway" }));
 	await screen.findByRole("heading", { name: "Models" });
 	expect(screen.getByRole("link", { name: "Channels" }).textContent).toContain(
 		"1 unread mention",
