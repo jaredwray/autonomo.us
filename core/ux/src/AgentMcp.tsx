@@ -21,6 +21,7 @@ import {
 	rollAgentToken,
 	updateAgentToken,
 } from "./api.js";
+import { ConfirmDialog } from "./Dialogs.js";
 import {
 	NewSecret,
 	PermissionFields,
@@ -121,6 +122,49 @@ export function AgentChips({
 	);
 }
 
+/**
+ * Asks before revoking an agent that uses MCP, then revokes it. The gateway
+ * keeps a revoked agent in the list, so its history stays readable.
+ */
+export function RevokeAgentDialog({
+	agent,
+	open,
+	onClose,
+	onRevoked,
+}: {
+	agent: { id: string; name: string; kind: "oauth" | "token" };
+	open: boolean;
+	onClose(): void;
+	onRevoked(name: string): void;
+}) {
+	return (
+		<ConfirmDialog
+			open={open}
+			title={`Revoke ${agent.name}?`}
+			confirmLabel="Revoke agent"
+			busyLabel="Revoking…"
+			onClose={onClose}
+			onConfirm={async () => {
+				await revokeAgentToken(agent.id);
+				onRevoked(agent.name);
+			}}
+		>
+			{agent.kind === "oauth" ? (
+				<>
+					Every app signed in to <strong>{agent.name}</strong> is signed out at
+					once, and none can sign in to it again.
+				</>
+			) : (
+				<>
+					The token of <strong>{agent.name}</strong> and every previous value
+					stop working immediately.
+				</>
+			)}{" "}
+			This cannot be undone.
+		</ConfirmDialog>
+	);
+}
+
 /** An agent's history: what was done to it, and apps signing in and out. */
 function History({ actions }: { actions: AgentTokenAction[] }) {
 	const heading = useId();
@@ -209,6 +253,7 @@ export function TokenAgent({
 	token,
 	actions,
 	secret,
+	startEditing = false,
 	onSecret,
 	onChanged,
 }: {
@@ -216,13 +261,19 @@ export function TokenAgent({
 	actions: AgentTokenAction[];
 	/** The token value made in this visit, shown once. */
 	secret: AgentTokenSecret | null;
+	/** Opens with the edit form showing, for someone who chose Edit. */
+	startEditing?: boolean;
 	onSecret(value: AgentTokenSecret | null): void;
 	/** Something was saved: read the agents again and say so. */
 	onChanged(message: string): void;
 }) {
 	const [panel, setPanel] = useState<TokenPanel<AgentTokenPermission> | null>(
-		null,
+		() =>
+			startEditing && token.status !== "revoked"
+				? { kind: "edit", token }
+				: null,
 	);
+	const [revoking, setRevoking] = useState(false);
 	const busy = Boolean(panel || secret);
 	return (
 		<>
@@ -291,13 +342,23 @@ export function TokenAgent({
 								type="button"
 								disabled={busy || token.status === "revoked"}
 								aria-label={`${label} ${token.name}`}
-								onClick={() => setPanel({ kind, token })}
+								onClick={() =>
+									kind === "revoke"
+										? setRevoking(true)
+										: setPanel({ kind, token })
+								}
 							>
 								{label}
 							</button>
 						);
 					})}
 				</div>
+				<RevokeAgentDialog
+					agent={{ id: token.id, name: token.name, kind: "token" }}
+					open={revoking}
+					onClose={() => setRevoking(false)}
+					onRevoked={(name) => onChanged(`Revoked ${name}.`)}
+				/>
 			</section>
 			{token.status !== "revoked" && (
 				<AgentWebhookCard
@@ -484,7 +545,7 @@ function ConnectSteps({ agent }: { agent?: string }) {
  * an app. Nothing is made here. The agent is made, named, and given its
  * grants when a workspace admin approves the app's sign-in.
  */
-export function NewOAuthAgent({ onBack }: { onBack(): void }) {
+export function NewOAuthAgent({ onClose }: { onClose(): void }) {
 	return (
 		<>
 			<p className="card-note">
@@ -494,12 +555,12 @@ export function NewOAuthAgent({ onBack }: { onBack(): void }) {
 			<McpAddress />
 			<ConnectSteps />
 			<p className="analytics-notice">
-				Waiting for the app to sign in. This page opens the new agent once you
-				approve it.
+				Waiting for the app to sign in. This closes and the new agent joins the
+				list once you approve it.
 			</p>
 			<div className="form-actions">
-				<button className="button" type="button" onClick={onBack}>
-					Back
+				<button className="button" type="button" onClick={onClose}>
+					Close
 				</button>
 			</div>
 		</>
@@ -513,10 +574,13 @@ export function NewOAuthAgent({ onBack }: { onBack(): void }) {
 export function OAuthAgent({
 	token,
 	actions,
+	startEditing = false,
 	onChanged,
 }: {
 	token: AgentToken;
 	actions: AgentTokenAction[];
+	/** Opens with the edit form showing, for someone who chose Edit. */
+	startEditing?: boolean;
 	/** Something was saved: read the agents again and say so. */
 	onChanged(message: string): void;
 }) {
@@ -525,7 +589,7 @@ export function OAuthAgent({
 		null,
 	);
 	const [error, setError] = useState("");
-	const [editing, setEditing] = useState(false);
+	const [editing, setEditing] = useState(startEditing && active);
 	const [confirming, setConfirming] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const sequence = useRef(0);
@@ -596,68 +660,32 @@ export function OAuthAgent({
 								{token.description || "No description."}
 							</dd>
 						</dl>
-						{confirming ? (
-							<div className="synapse-inline-form">
-								<p>
-									Revoke <strong>{token.name}</strong>? Every app signed in to
-									it is signed out at once, and none can sign in to it again.
-									This cannot be undone.
-								</p>
-								<div className="form-actions">
-									<button
-										className="button"
-										type="button"
-										disabled={busy}
-										onClick={() => setConfirming(false)}
-									>
-										Cancel
-									</button>
-									<button
-										className="button danger"
-										type="button"
-										disabled={busy}
-										onClick={async () => {
-											setBusy(true);
-											setError("");
-											try {
-												await revokeAgentToken(token.id);
-												setConfirming(false);
-												onChanged(`Revoked ${token.name}.`);
-											} catch (cause) {
-												setError(
-													errorText(cause, "Could not revoke the agent."),
-												);
-											} finally {
-												setBusy(false);
-											}
-										}}
-									>
-										{busy ? "Revoking…" : "Revoke agent"}
-									</button>
-								</div>
+						{active && (
+							<div className="token-actions agent-actions">
+								<button
+									className="button"
+									type="button"
+									aria-label={`Edit ${token.name}`}
+									onClick={() => setEditing(true)}
+								>
+									Edit
+								</button>
+								<button
+									className="button danger"
+									type="button"
+									aria-label={`Revoke ${token.name}`}
+									onClick={() => setConfirming(true)}
+								>
+									Revoke
+								</button>
 							</div>
-						) : (
-							active && (
-								<div className="token-actions agent-actions">
-									<button
-										className="button"
-										type="button"
-										aria-label={`Edit ${token.name}`}
-										onClick={() => setEditing(true)}
-									>
-										Edit
-									</button>
-									<button
-										className="button danger"
-										type="button"
-										aria-label={`Revoke ${token.name}`}
-										onClick={() => setConfirming(true)}
-									>
-										Revoke
-									</button>
-								</div>
-							)
 						)}
+						<RevokeAgentDialog
+							agent={{ id: token.id, name: token.name, kind: "oauth" }}
+							open={confirming}
+							onClose={() => setConfirming(false)}
+							onRevoked={(name) => onChanged(`Revoked ${name}.`)}
+						/>
 					</>
 				)}
 			</section>

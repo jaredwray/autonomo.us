@@ -264,19 +264,60 @@ function renderAt(hash: string) {
 }
 const type = (element: HTMLElement, value: string) =>
 	changeControl(element, { target: { value } });
+// A dialog hides the page behind it from assistive tech, so what is looked up
+// behind an open dialog is looked up with `hidden`.
 const agentList = () =>
-	within(screen.getByRole("complementary", { name: "Agent list" }));
+	screen.getByRole("region", { name: "Agent list", hidden: true });
+/** What the list says of each agent: name, type, model or grants, status. */
+const listed = () =>
+	Array.from(agentList().querySelectorAll("tbody tr")).map((row) =>
+		Array.from(row.children)
+			.slice(0, 4)
+			.map((cell) => cell.textContent),
+	);
+const listedAgent = (name: string) =>
+	listed().find(([first]) => first?.startsWith(name));
 const checkbox = (scope: ReturnType<typeof within>, name: string) =>
 	scope.getByRole("checkbox", { name }) as HTMLInputElement;
-/** Opens the new-agent form for one of the three kinds. */
+/** Opens the new-agent dialog on the form for one of the three kinds. */
 const newAgent = async (
 	kind: "With instructions" | "OAuth sign-in" | "Token",
 ) => {
 	fireEvent.click(await screen.findByRole("button", { name: "New agent" }));
-	const chooser = within(screen.getByRole("region", { name: "New agent" }));
+	const dialog = await screen.findByRole("dialog", { name: "New agent" });
 	fireEvent.click(
-		chooser.getByRole("button", { name: new RegExp(`^${kind}`) }),
+		within(dialog).getByRole("button", { name: new RegExp(`^${kind}`) }),
 	);
+	return within(dialog);
+};
+/** Closes the open dialog with its own button and waits for the page. */
+const closeDialog = async () => {
+	fireEvent.click(screen.getByRole("button", { name: "Close" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+};
+/** The question a delete or a revoke asks first. */
+const question = async (name: string) =>
+	within(await screen.findByRole("alertdialog", { name }));
+/**
+ * A dropdown's options, read inside a dialog. It closes by choosing the
+ * selected option again, so no Escape reaches the dialog.
+ */
+const optionsIn = (element: HTMLElement) => {
+	fireEvent.click(element);
+	const options = screen.getAllByRole("option");
+	const read = options.map((option): [string | null, boolean] => [
+		option.textContent,
+		option.getAttribute("aria-disabled") === "true",
+	]);
+	const selected = options.find(
+		(option) =>
+			option.getAttribute("aria-selected") === "true" ||
+			option.hasAttribute("data-selected"),
+	);
+	if (!selected) throw new Error("No selected dropdown option");
+	fireEvent.pointerDown(selected, { pointerType: "mouse" });
+	fireEvent.click(selected);
+	return read;
 };
 /** The consent screen, once the sign-in it is about has loaded. */
 const consent = async () => {
@@ -291,13 +332,15 @@ const facts = (scope: ReturnType<typeof within>, term: string) =>
 const field = (scope: ReturnType<typeof within>, label: string) =>
 	scope.getByLabelText(label) as HTMLInputElement;
 
-it("creates an agent with instructions from the UI, edits and pauses it, and deletes it", async () => {
+it("creates an agent with instructions in a dialog, edits and pauses it, and deletes it", async () => {
 	const running = await boot();
 	// A link from when these were called bots lands on Agents.
 	renderAt("#/bots");
 	expect(await screen.findByRole("heading", { name: "Agents" })).toBeDefined();
 	expect(
-		screen.getByText(/An agent takes part in this workspace and has its own/),
+		screen.getByText(
+			"Agents take part in this workspace, each with its own Synapse space.",
+		),
 	).toBeDefined();
 	expect(
 		screen.getByRole("link", { name: "Admin" }).getAttribute("aria-current"),
@@ -308,24 +351,47 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
 	expect(screen.queryByRole("link", { name: "Bots" })).toBeNull();
 	expect(screen.queryByRole("link", { name: "Agent Tokens" })).toBeNull();
-	expect(await screen.findByText(/No agents yet\. Create one/)).toBeDefined();
+	// An empty workspace says so briefly, with the way to make the first one.
+	expect(await screen.findByText("No agents yet")).toBeDefined();
+	expect(
+		screen.getByText("Create one to work in this workspace."),
+	).toBeDefined();
+	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
 
-	// The three ways to make an agent, each in a sentence.
+	// The three ways to make an agent, each in a sentence, in a dialog.
 	fireEvent.click(screen.getByRole("button", { name: "New agent" }));
-	const chooser = within(screen.getByRole("region", { name: "New agent" }));
+	const dialog = await screen.findByRole("dialog", { name: "New agent" });
+	const chooser = within(dialog);
+	expect(
+		chooser.getByText(
+			"How is this agent made? This cannot be changed afterwards.",
+		),
+	).toBeDefined();
 	expect(
 		chooser.getAllByRole("button").map((button) => button.textContent),
 	).toEqual([
 		"",
-		"With instructionsThe gateway stores its instructions and a model from this workspace, and gives it a Synapse space.",
-		"OAuth sign-inYou add this gateway's address to an MCP app such as Claude or Cursor. When it signs in, you approve it, name the agent, and choose its permissions.",
+		"With instructionsThe gateway runs it from instructions you write and a model from this workspace.",
+		"OAuth sign-inAn MCP app such as Claude or Cursor signs in with this gateway's address, and you approve it.",
 		"TokenYou copy an agent token into an MCP app or a script.",
 	]);
-	fireEvent.click(chooser.getByRole("button", { name: /^With instructions/ }));
-	const form = within(
-		screen.getByRole("region", { name: "New agent: with instructions" }),
+	// Closing it makes nothing.
+	await closeDialog();
+	expect(await running.agents()).toEqual([]);
+	expect(screen.getByText("No agents yet")).toBeDefined();
+
+	// The empty list opens the same dialog. A kind's form has a way back.
+	fireEvent.click(
+		screen.getByRole("button", { name: "Create your first agent" }),
 	);
+	const form = within(await screen.findByRole("dialog", { name: "New agent" }));
+	fireEvent.click(form.getByRole("button", { name: /^With instructions/ }));
+	expect(
+		screen.getByRole("dialog", { name: "New agent: with instructions" }),
+	).toBeDefined();
+	fireEvent.click(form.getByRole("button", { name: "Back" }));
+	fireEvent.click(form.getByRole("button", { name: /^With instructions/ }));
 	type(field(form, "Name"), "Helper");
 	type(field(form, "Instructions"), "Answer briefly.");
 	expect(form.getByText("15 / 20,000 characters")).toBeDefined();
@@ -333,12 +399,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	await waitFor(() =>
 		expect(field(form, "Model").textContent).toBe("stub/chat-model"),
 	);
-	expect(
-		dropdownOptions(field(form, "Model")).map((option) => [
-			option.textContent,
-			option.getAttribute("aria-disabled") === "true",
-		]),
-	).toEqual([
+	expect(optionsIn(field(form, "Model"))).toEqual([
 		["stub/chat-model", false],
 		["stub/slow-model", false],
 		["stub/broken-model", false],
@@ -368,9 +429,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 		),
 	).toBeDefined();
 	expect(
-		dropdownOptions(field(form, "Agent-to-agent replies")).map(
-			(option) => option.textContent,
-		),
+		optionsIn(field(form, "Agent-to-agent replies")).map(([text]) => text),
 	).toEqual(["0", "1", "2", "3"]);
 	expect(
 		form.getByText(
@@ -383,7 +442,13 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	type(field(form, "Agent-to-agent replies"), "1");
 	fireEvent.click(form.getByRole("button", { name: "Create agent" }));
 
-	expect(await screen.findByText("Created Helper.")).toBeDefined();
+	// The dialog closes on the list, which has the new agent and says so.
+	expect(
+		await screen.findByText(
+			"Created Helper. It keeps notes in its own Synapse space.",
+		),
+	).toBeDefined();
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	const [created] = await running.bots();
 	expect(created).toMatchObject({
 		name: "Helper",
@@ -400,18 +465,21 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 		},
 		revision: 1,
 	});
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
+	expect(listed()).toEqual([
+		["Helper", "Instructions", "stub/chat-model", "Active"],
+	]);
+	expect(screen.queryByText("No agents yet")).toBeNull();
+
+	// Its row opens its settings in a drawer, at the agent's own address.
+	fireEvent.click(screen.getByRole("button", { name: "Edit Helper" }));
+	expect(
+		await screen.findByRole("dialog", { name: "Agent settings" }),
+	).toBeDefined();
+	const view = within(await screen.findByRole("region", { name: "Helper" }));
 	expect(window.location.hash).toBe(
 		`#/w/${running.workspaceId}/admin/agents/${created.id}`,
 	);
-	// What to do with a new agent, with the way there.
-	const view = within(await screen.findByRole("region", { name: "Helper" }));
-	expect(
-		view.getByText(
-			/This agent is ready\. It keeps notes in its own Synapse space\./,
-		),
-	).toBeDefined();
-	const item = () => agentList().getByRole("link", { name: /^Helper/ });
-	expect(item().textContent).toBe("HelperInstructionsstub/chat-model");
 	expect(
 		view.getByText(/0 \/ 30 replies this hour · 0 \/ 500,000 tokens today/),
 	).toBeDefined();
@@ -425,7 +493,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	expect(view.getByText("Paused.")).toBeDefined();
 	fireEvent.click(save());
 	expect(await screen.findByText("Saved Helper.")).toBeDefined();
-	await waitFor(() => expect(item().textContent).toContain("paused"));
+	await waitFor(() => expect(listedAgent("Helper")?.[3]).toBe("Paused"));
 	expect(view.getByText("Paused", { selector: ".bot-chip" })).toBeDefined();
 	expect(view.getByText(/0 \/ 5 replies this hour/)).toBeDefined();
 	expect((await running.bots())[0]).toMatchObject({
@@ -458,23 +526,43 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	);
 	expect(field(view, "Name").value).toBe("Helper");
 
-	// Deleting asks first.
+	// Deleting asks first, by name, and Cancel deletes nothing.
 	fireEvent.click(view.getByRole("button", { name: "Delete" }));
 	expect(
-		view.getByText(
+		(await question("Delete Helper?")).getByText(
 			/Its Synapse space stays until you remove that separately\./,
 		),
 	).toBeDefined();
-	fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+	fireEvent.click(
+		(await question("Delete Helper?")).getByRole("button", { name: "Cancel" }),
+	);
+	await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+	expect(await running.bots()).toHaveLength(2);
 	fireEvent.click(view.getByRole("button", { name: "Delete" }));
-	fireEvent.click(view.getByRole("button", { name: "Delete agent" }));
+	fireEvent.click(
+		(await question("Delete Helper?")).getByRole("button", {
+			name: "Delete agent",
+		}),
+	);
 	expect(await screen.findByText("Deleted Helper.")).toBeDefined();
+	// The drawer closes with the agent gone.
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
 	await waitFor(() =>
-		expect(agentList().queryByRole("link", { name: /^Helper/ })).toBeNull(),
+		expect(listed().map(([name]) => name)).toEqual(["Other"]),
 	);
-	expect(agentList().getByRole("link", { name: /^Other/ })).toBeDefined();
 	expect((await running.bots()).map((bot) => bot.name)).toEqual(["Other"]);
+
+	// A row deletes its agent too, after the same question.
+	fireEvent.click(await screen.findByRole("button", { name: "Delete Other" }));
+	fireEvent.click(
+		(await question("Delete Other?")).getByRole("button", {
+			name: "Delete agent",
+		}),
+	);
+	expect(await screen.findByText("Deleted Other.")).toBeDefined();
+	expect(await screen.findByText("No agents yet")).toBeDefined();
+	expect(await running.bots()).toEqual([]);
 });
 
 it("shows agents read-only to a member and reports a refused save", async () => {
@@ -520,11 +608,16 @@ it("shows agents read-only to a member and reports a refused save", async () => 
 	const readOnly = within(
 		await screen.findByRole("region", { name: "Helper" }),
 	);
+	expect(screen.getByRole("dialog", { name: "Agent details" })).toBeDefined();
 	expect(window.location.hash).toBe(
 		`#/w/${running.workspaceId}/admin/agents/${helper.id}`,
 	);
-	expect(screen.getByText(/A workspace admin manages agents\./)).toBeDefined();
-	expect(screen.queryByRole("button", { name: "New agent" })).toBeNull();
+	expect(
+		screen.getByText(/A workspace admin manages them; you can view them\./),
+	).toBeDefined();
+	expect(
+		screen.queryByRole("button", { name: "New agent", hidden: true }),
+	).toBeNull();
 	expect(readOnly.getByText("stub/chat-model")).toBeDefined();
 	expect(readOnly.getByText("Track the trailer.")).toBeDefined();
 	expect(readOnly.getByText("Active")).toBeDefined();
@@ -533,23 +626,34 @@ it("shows agents read-only to a member and reports a refused save", async () => 
 		expect(readOnly.queryByRole("button", { name })).toBeNull();
 	expect(readOnly.getByRole("button", { name: "Refresh" })).toBeDefined();
 
-	// Agents that use MCP show who they are, and nothing about credentials.
-	expect(
-		agentList()
-			.getAllByRole("link")
-			.map((link) => link.textContent),
-	).toEqual([
-		"HelperInstructionsstub/chat-model",
-		"KeyedTokenMCP: Read",
-		"Signed inOAuth sign-inMCP: Read, MCP: Call · 1 app signed in",
+	// The list says who each agent is, and offers her only a look.
+	await closeDialog();
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
+	expect(listed()).toEqual([
+		["Helper", "Instructions", "stub/chat-model", "Active"],
+		["Keyed", "Token", "MCP: Read", "Active"],
+		[
+			"Signed in",
+			"OAuth sign-in",
+			"MCP: ReadMCP: Call",
+			"Active1 app signed in",
+		],
 	]);
-	fireEvent.click(agentList().getByRole("link", { name: /^Keyed/ }));
+	expect(
+		within(agentList())
+			.getAllByRole("button")
+			.map((button) => button.getAttribute("aria-label")),
+	).toEqual(["View Helper", "View Keyed", "View Signed in"]);
+	// Agents that use MCP show who they are, and nothing about credentials.
+	fireEvent.click(screen.getByRole("button", { name: "View Keyed" }));
 	const token = within(await screen.findByRole("region", { name: "Keyed" }));
 	expect(facts(token, "Connects with")).toBe("An agent token");
 	expect(facts(token, "Grants")).toBe("MCP: Read");
 	expect(token.queryByRole("button")).toBeNull();
 	expect(screen.queryByText(keyed.token.prefix)).toBeNull();
-	fireEvent.click(agentList().getByRole("link", { name: /^Signed in/ }));
+	await closeDialog();
+	// An agent's name opens it as well.
+	fireEvent.click(screen.getByRole("link", { name: "Signed in" }));
 	const oauth = within(
 		await screen.findByRole("region", { name: "Signed in" }),
 	);
@@ -562,7 +666,7 @@ it("shows agents read-only to a member and reports a refused save", async () => 
 	expect(
 		asked.filter((url) => /\/agent-tokens|\/connections/.test(url)),
 	).toEqual([]);
-	expect(screen.queryByRole("alert")).toBeNull();
+	expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
 	expect(
 		(
 			await running.call(
@@ -575,6 +679,89 @@ it("shows agents read-only to a member and reports a refused save", async () => 
 	).toBe(403);
 });
 
+it("edits an agent from its row and revokes from the list after asking", async () => {
+	const running = await boot();
+	await running.oauthAgent("Signed in");
+	const keyed = await running.tokenAgent("Keyed", [
+		"mcp:read",
+		"mcp:call",
+		"loops:read",
+		"loops:report",
+		"synapse:curate",
+	]);
+	renderAt("#/agents");
+	// A row shows the first grants as chips and counts the rest.
+	await waitFor(() => expect(listed()).toHaveLength(2));
+	const grants = within(agentList()).getAllByRole("list", {
+		name: "Permissions",
+	});
+	expect(within(grants[0]).getAllByRole("listitem")).toHaveLength(5);
+	expect(grants[0].textContent).toContain("+1 more");
+	expect(listedAgent("Signed in")?.[2]).toBe("MCP: ReadMCP: Call");
+
+	// Edit opens the agent on its form, not on its facts.
+	fireEvent.click(screen.getByRole("button", { name: "Edit Signed in" }));
+	const view = within(
+		await screen.findByRole("region", { name: "Signed in" }),
+	);
+	type(field(view, "Name"), "Renamed");
+	fireEvent.click(view.getByRole("button", { name: "Save changes" }));
+	expect(await screen.findByText("Saved Renamed.")).toBeDefined();
+	await closeDialog();
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
+	await waitFor(() => expect(listedAgent("Renamed")).toBeDefined());
+	// The notice follows the person back to the list.
+	expect(screen.getByText("Saved Renamed.")).toBeDefined();
+
+	// Revoking from a row names the agent, and Cancel leaves it as it was.
+	fireEvent.click(screen.getByRole("button", { name: "Revoke Keyed" }));
+	expect(
+		(await question("Revoke Keyed?")).getByText(
+			/and every previous value stop working immediately\. This cannot be undone\./,
+		),
+	).toBeDefined();
+	fireEvent.click(
+		(await question("Revoke Keyed?")).getByRole("button", { name: "Cancel" }),
+	);
+	await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+	expect(
+		(await running.agents()).find((agent) => agent.id === keyed.token.id)
+			?.status,
+	).toBe("active");
+	fireEvent.click(screen.getByRole("button", { name: "Revoke Keyed" }));
+	fireEvent.click(
+		(await question("Revoke Keyed?")).getByRole("button", {
+			name: "Revoke agent",
+		}),
+	);
+	expect(await screen.findByText("Revoked Keyed.")).toBeDefined();
+	await waitFor(() => expect(listedAgent("Keyed")?.[3]).toBe("Revoked"));
+	expect(
+		(await running.agents()).find((agent) => agent.id === keyed.token.id)
+			?.status,
+	).toBe("revoked");
+	// A revoked agent stays in the list for its history, with nothing to change.
+	expect(
+		await screen.findByRole("button", { name: "View Keyed" }),
+	).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Revoke Keyed" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Edit Keyed" })).toBeNull();
+});
+
+it("says so when a link names an agent that is not there", async () => {
+	const running = await boot();
+	await running.bot({ name: "Helper" });
+	renderAt("#/agents/1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f");
+	expect(
+		await screen.findByText(
+			"That agent was not found. It may have been deleted.",
+		),
+	).toBeDefined();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(listed().map(([name]) => name)).toEqual(["Helper"]);
+	expect(await running.agents()).toHaveLength(1);
+});
+
 it("opens the agent list when a link names a workspace that cannot be opened", async () => {
 	const running = await boot();
 	await running.bot({ name: "Helper" });
@@ -583,12 +770,13 @@ it("opens the agent list when a link names a workspace that cannot be opened", a
 		"#/w/9b0a6d3e-58a1-4d0b-9d5a-0c1e2f3a4b5c/bots/1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
 	);
 	const list = within(
-		await screen.findByRole("complementary", { name: "Agent list" }, SOON),
+		await screen.findByRole("region", { name: "Agent list" }, SOON),
 	);
 	expect(await list.findByText("Helper", {}, SOON)).toBeDefined();
 	// The link lands in this workspace without the other workspace's agent.
 	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
-	expect(screen.queryByText("Agent not found")).toBeNull();
+	expect(screen.queryByText(/That agent was not found/)).toBeNull();
+	expect(screen.queryByRole("dialog")).toBeNull();
 	// And it still says the workspace in the link could not be opened.
 	expect(
 		screen.getByText("That workspace isn't available. Showing Default."),
@@ -652,10 +840,10 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	renderAt("#/agent-tokens");
 	expect(await screen.findByRole("heading", { name: "Agents" })).toBeDefined();
 	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
-	await newAgent("Token");
-	const form = within(
-		screen.getByRole("region", { name: "Create agent token" }),
-	);
+	const form = await newAgent("Token");
+	expect(
+		screen.getByRole("dialog", { name: "New agent: token" }),
+	).toBeDefined();
 	expect(form.queryByRole("checkbox", { name: "Models: Read" })).toBeNull();
 	for (const name of [
 		"MCP: Read",
@@ -686,30 +874,46 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	expect(first).toMatch(/^agt_/);
 	expect(JSON.stringify(window.localStorage)).not.toContain(first);
 	expect(JSON.stringify(window.sessionStorage)).not.toContain(first);
+	// The dialog keeps the value until its own button says it is saved.
+	const saved = within(
+		screen.getByRole("dialog", { name: "Created Research agent" }),
+	);
+	expect(saved.queryByRole("button", { name: "Close" })).toBeNull();
+	expect(saved.queryByRole("button", { name: "Back" })).toBeNull();
+	fireEvent.keyDown(screen.getByLabelText("New agent token"), {
+		key: "Escape",
+	});
+	expect(screen.getByLabelText("New agent token")).toBeDefined();
 	expect(await screen.findByText("Created Research agent.")).toBeDefined();
 	const [made] = await running.agents();
 	expect(made).toMatchObject({ kind: "token", name: "Research agent" });
-	expect(window.location.hash).toBe(
-		`#/w/${running.workspaceId}/admin/agents/${made.id}`,
-	);
 	fireEvent.click(
-		screen.getByRole("button", { name: "I’ve saved this token" }),
+		saved.getByRole("button", { name: "I’ve saved this token" }),
 	);
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	expect(screen.queryByLabelText("New agent token")).toBeNull();
-	const view = () => within(screen.getByRole("region", { name: /^Research/ }));
-	expect(facts(view(), "Grants")).toBe("MCP: Read, MCP: Call");
-	expect(facts(view(), "Expires")).toBe("Never");
-	expect(view().getByText(`${running.url}/mcp`)).toBeDefined();
-	expect(
-		agentList().getByRole("link", { name: /^Research agent/ }).textContent,
-	).toBe("Research agentTokenMCP: Read, MCP: Call");
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
+	expect(listedAgent("Research agent")).toEqual([
+		"Research agentWeekly research through MCP",
+		"Token",
+		"MCP: ReadMCP: Call",
+		"Active",
+	]);
 
+	// Its row's Edit opens it with the form showing, over its facts.
 	fireEvent.click(
 		await screen.findByRole("button", { name: "Edit Research agent" }),
 	);
 	const edit = within(
-		screen.getByRole("region", { name: "Edit Research agent" }),
+		await screen.findByRole("region", { name: "Edit Research agent" }),
 	);
+	expect(window.location.hash).toBe(
+		`#/w/${running.workspaceId}/admin/agents/${made.id}`,
+	);
+	const view = () => within(screen.getByRole("region", { name: /^Research/ }));
+	expect(facts(view(), "Grants")).toBe("MCP: Read, MCP: Call");
+	expect(facts(view(), "Expires")).toBe("Never");
+	expect(view().getByText(`${running.url}/mcp`)).toBeDefined();
 	for (const name of ["MCP: Read", "MCP: Call"])
 		expect(checkbox(edit, name).checked).toBe(true);
 	fireEvent.click(checkbox(edit, "MCP: Call"));
@@ -729,9 +933,12 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 		(await screen.findByLabelText("New agent token")) as HTMLTextAreaElement
 	).value;
 	expect(second).not.toBe(first);
+	// The drawer stays until the new value is saved, too.
+	expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
 	fireEvent.click(
 		screen.getByRole("button", { name: "I’ve saved this token" }),
 	);
+	expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
 	await waitFor(() => expect(facts(view(), "Token")).toContain("Previous"));
 	expect((await running.agentTokens()).tokens[0]).toMatchObject({
 		name: "Research assistant",
@@ -739,13 +946,16 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 		permissions: ["mcp:read"],
 		ttlDays: 7,
 	});
+	// Revoking asks first, by name.
 	fireEvent.click(
 		screen.getByRole("button", { name: "Revoke Research assistant" }),
 	);
 	fireEvent.click(
-		screen.getByRole("button", { name: "Revoke token", exact: true }),
+		(await question("Revoke Research assistant?")).getByRole("button", {
+			name: "Revoke agent",
+		}),
 	);
-	await screen.findByText("Token revoked.");
+	await screen.findByText("Revoked Research assistant.");
 	await waitFor(() =>
 		expect(
 			(
@@ -755,14 +965,17 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 			).disabled,
 		).toBe(true),
 	);
-	expect(
-		agentList().getByRole("link", { name: /^Research assistant/ }).textContent,
-	).toBe("Research assistantTokenrevokedMCP: Read");
+	expect(listedAgent("Research assistant")?.slice(1)).toEqual([
+		"Token",
+		"MCP: Read",
+		"Revoked",
+	]);
 	const log = screen.getByRole("region", { name: "History" });
 	for (const action of ["created", "updated", "rolled", "revoked"])
 		expect(within(log).getByText(action)).toBeDefined();
 	expect(log.textContent).not.toContain(first);
 	expect(log.textContent).not.toContain(second);
+	await closeDialog();
 	// Service accounts are a separate list with their own history.
 	await openAdmin("Service Accounts");
 	await screen.findByText(/No service accounts yet/);
@@ -772,52 +985,75 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 
 it("forgets an unsaved token value when the person goes elsewhere or signs out", async () => {
 	const running = await boot();
-	await running.bot({ name: "Helper" });
 	renderAt("#/agents");
+	const tokenValue = async () =>
+		((await screen.findByLabelText("New agent token")) as HTMLTextAreaElement)
+			.value;
 	const create = async (name: string) => {
-		await newAgent("Token");
-		type(screen.getByLabelText("Name"), name);
-		fireEvent.click(
-			within(
-				screen.getByRole("region", { name: "Create agent token" }),
-			).getByRole("button", { name: "Create token" }),
-		);
-		return (
-			(await screen.findByLabelText("New agent token")) as HTMLTextAreaElement
-		).value;
+		const form = await newAgent("Token");
+		type(form.getByLabelText("Name"), name);
+		fireEvent.click(form.getByRole("button", { name: "Create token" }));
+		return tokenValue();
 	};
-	// Another agent in the list.
+	// Once it is saved, opening the agent does not show it again.
 	const first = await create("Temporary agent");
-	fireEvent.click(agentList().getByRole("link", { name: /^Helper/ }));
-	await screen.findByRole("region", { name: "Helper" });
-	fireEvent.click(agentList().getByRole("link", { name: /^Temporary agent/ }));
-	await screen.findByRole("button", { name: "Edit Temporary agent" });
+	fireEvent.click(
+		screen.getByRole("button", { name: "I’ve saved this token" }),
+	);
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	fireEvent.click(screen.getByRole("link", { name: "Temporary agent" }));
+	await screen.findByRole("region", { name: "Temporary agent" });
 	expect(screen.queryByLabelText("New agent token")).toBeNull();
-	// Another tab.
-	const second = await create("Second agent");
-	fireEvent.click(screen.getByRole("tab", { name: "Service Accounts" }));
+	// A rolled value is gone after going back in the browser's history.
+	fireEvent.click(screen.getByRole("button", { name: "Roll Temporary agent" }));
+	fireEvent.click(
+		screen.getByRole("button", { name: "Roll token", exact: true }),
+	);
+	const second = await tokenValue();
+	const here = window.location.hash;
+	window.history.replaceState(
+		null,
+		"",
+		`#/w/${running.workspaceId}/admin/agents`,
+	);
+	fireEvent(window, new Event("hashchange"));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	window.history.replaceState(null, "", here);
+	fireEvent(window, new Event("hashchange"));
+	await screen.findByRole("region", { name: "Temporary agent" });
+	expect(screen.queryByLabelText("New agent token")).toBeNull();
+	await closeDialog();
+	// Another tab of Admin, reached while the value is still showing.
+	const third = await create("Second agent");
+	fireEvent.click(
+		screen.getByRole("tab", { name: "Service Accounts", hidden: true }),
+	);
 	await screen.findByText(/No service accounts yet/);
 	fireEvent.click(screen.getByRole("tab", { name: "Agents" }));
-	await screen.findByRole("complementary", { name: "Agent list" });
-	await agentList().findByRole("link", { name: /^Second agent/ });
+	await waitFor(() => expect(listedAgent("Second agent")).toBeDefined());
+	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(screen.queryByLabelText("New agent token")).toBeNull();
 	// Signing out.
-	const third = await create("Owner agent");
-	fireEvent.click(screen.getByRole("button", { name: /Account menu for/ }));
-	fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+	const fourth = await create("Owner agent");
+	fireEvent.click(
+		screen.getByRole("button", { name: /Account menu for/, hidden: true }),
+	);
+	fireEvent.click(
+		screen.getByRole("button", { name: "Sign out", hidden: true }),
+	);
 	await screen.findByRole("heading", { name: "Sign in" });
-	for (const secret of [first, second, third])
+	for (const secret of [first, second, third, fourth])
 		expect(document.body.textContent).not.toContain(secret);
 });
 
-it("starts an OAuth agent from its address alone, opens it once a sign-in makes it, and disconnects and revokes", async () => {
+it("starts an OAuth agent from its address alone, lists it once a sign-in makes it, and disconnects and revokes", async () => {
 	const running = await boot();
 	renderAt("#/agents");
-	await screen.findByText(/No agents yet\. Create one/);
-	await newAgent("OAuth sign-in");
-	const start = within(
-		screen.getByRole("region", { name: "New agent: oauth sign-in" }),
-	);
+	await screen.findByText("No agents yet");
+	const start = await newAgent("OAuth sign-in");
+	expect(
+		screen.getByRole("dialog", { name: "New agent: oauth sign-in" }),
+	).toBeDefined();
 	// Only the address: the agent is named and given its grants on approval.
 	expect(start.queryByLabelText("Name")).toBeNull();
 	expect(start.queryByRole("checkbox")).toBeNull();
@@ -854,9 +1090,10 @@ it("starts an OAuth agent from its address alone, opens it once a sign-in makes 
 		},
 	);
 	const desktop = await running.exchange(started, decision.redirectTo);
-	// Coming back to this tab opens the agent that approval made.
+	// Coming back to this tab closes the dialog on the agent that approval made.
 	fireEvent.focus(window);
 	expect(await screen.findByText("Created Claude.")).toBeDefined();
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	const [made] = await running.agents();
 	expect(made).toMatchObject({
 		kind: "oauth",
@@ -865,17 +1102,21 @@ it("starts an OAuth agent from its address alone, opens it once a sign-in makes 
 		permissions: ["mcp:read", "mcp:call"],
 		connections: 1,
 	});
+	expect(listedAgent("Claude")).toEqual([
+		"ClaudeDesktop app",
+		"OAuth sign-in",
+		"MCP: ReadMCP: Call",
+		"Active1 app signed in",
+	]);
+	// Its name opens it. No token exists, and another app connects the same way.
+	fireEvent.click(screen.getByRole("link", { name: "Claude" }));
 	expect(window.location.hash).toBe(
 		`#/w/${running.workspaceId}/admin/agents/${made.id}`,
 	);
-	expect(
-		screen.queryByRole("region", { name: "New agent: oauth sign-in" }),
-	).toBeNull();
-	// No token exists, and another app connects the same way.
-	expect(screen.queryByLabelText("New agent token")).toBeNull();
 	const connectPanel = within(
 		await screen.findByRole("region", { name: "Connect an app" }),
 	);
+	expect(screen.queryByLabelText("New agent token")).toBeNull();
 	expect(
 		(connectPanel.getByLabelText("MCP address") as HTMLInputElement).value,
 	).toBe(`${running.url}/mcp`);
@@ -919,9 +1160,7 @@ it("starts an OAuth agent from its address alone, opens it once a sign-in makes 
 			"The app chose this name.",
 		),
 	).toHaveLength(2);
-	expect(agentList().getByRole("link", { name: /^Claude/ }).textContent).toBe(
-		"ClaudeOAuth sign-inMCP: Read, MCP: Call · 2 apps signed in",
-	);
+	expect(listedAgent("Claude")?.[3]).toBe("Active2 apps signed in");
 	const log = () => within(screen.getByRole("region", { name: "History" }));
 	expect(log().getAllByText("connected")).toHaveLength(2);
 	expect(log().getByText("Cursor signed in at 127.0.0.1:7777.")).toBeDefined();
@@ -933,9 +1172,7 @@ it("starts an OAuth agent from its address alone, opens it once a sign-in makes 
 	expect(await running.mcpStatus(cursor.access_token)).toBe(401);
 	expect(await running.mcpStatus(desktop.access_token)).toBe(200);
 	await waitFor(() =>
-		expect(
-			agentList().getByRole("link", { name: /^Claude/ }).textContent,
-		).toContain("1 app signed in"),
+		expect(listedAgent("Claude")?.[3]).toBe("Active1 app signed in"),
 	);
 	await waitFor(() => expect(log().getByText("disconnected")).toBeDefined());
 
@@ -950,11 +1187,20 @@ it("starts an OAuth agent from its address alone, opens it once a sign-in makes 
 	// Revoking asks first, then signs every app out for good.
 	fireEvent.click(view().getByRole("button", { name: "Revoke Claude" }));
 	expect(
-		view().getByText(/Every app signed in to it is signed out at once/),
+		(await question("Revoke Claude?")).getByText(
+			/is signed out at once, and none can sign in to it again\./,
+		),
 	).toBeDefined();
-	fireEvent.click(view().getByRole("button", { name: "Cancel" }));
+	fireEvent.click(
+		(await question("Revoke Claude?")).getByRole("button", { name: "Cancel" }),
+	);
+	await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 	fireEvent.click(view().getByRole("button", { name: "Revoke Claude" }));
-	fireEvent.click(view().getByRole("button", { name: "Revoke agent" }));
+	fireEvent.click(
+		(await question("Revoke Claude?")).getByRole("button", {
+			name: "Revoke agent",
+		}),
+	);
 	expect(await screen.findByText("Revoked Claude.")).toBeDefined();
 	await waitFor(() => expect(facts(view(), "Status")).toBe("revoked"));
 	expect(await running.mcpStatus(desktop.access_token)).toBe(401);
@@ -963,6 +1209,7 @@ it("starts an OAuth agent from its address alone, opens it once a sign-in makes 
 		await apps().findByText("This agent is revoked. No app can sign in to it."),
 	).toBeDefined();
 	expect(view().queryByRole("button")).toBeNull();
+	expect(listedAgent("Claude")?.[3]).toBe("Revoked");
 	expect((await running.agents())[0]).toMatchObject({
 		status: "revoked",
 		connections: 0,

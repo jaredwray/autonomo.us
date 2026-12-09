@@ -136,11 +136,14 @@ export function PermissionFields<Permission extends string>({
 export function TokenForm<Permission extends string>({
 	config,
 	panel,
+	embedded = false,
 	onClose,
 	onSaved,
 }: {
 	config: TokenViewConfig<Permission>;
 	panel: TokenPanel<Permission>;
+	/** Inside a dialog that has the title and the close button itself. */
+	embedded?: boolean;
 	onClose(): void;
 	onSaved(message: string, secret?: ApiTokenSecret<Permission>): void;
 }) {
@@ -168,21 +171,27 @@ export function TokenForm<Permission extends string>({
 			: `${panel.kind === "edit" ? "Edit" : panel.kind === "roll" ? "Roll" : "Revoke"} ${token?.name}`;
 	const metadata = panel.kind === "create" || panel.kind === "edit";
 	return (
-		<section className="card token-form" aria-labelledby="token-form-title">
-			<div className="section-heading">
-				<h2 id="token-form-title" tabIndex={-1} ref={heading}>
-					{title}
-				</h2>
-				<button
-					type="button"
-					className="icon-button"
-					aria-label={`Close ${record} form`}
-					onClick={onClose}
-					disabled={busy}
-				>
-					<Icon name="close" />
-				</button>
-			</div>
+		<section
+			className={embedded ? "token-form" : "card token-form"}
+			aria-labelledby={embedded ? undefined : "token-form-title"}
+			aria-label={embedded ? title : undefined}
+		>
+			{!embedded && (
+				<div className="section-heading">
+					<h2 id="token-form-title" tabIndex={-1} ref={heading}>
+						{title}
+					</h2>
+					<button
+						type="button"
+						className="icon-button"
+						aria-label={`Close ${record} form`}
+						onClick={onClose}
+						disabled={busy}
+					>
+						<Icon name="close" />
+					</button>
+				</div>
+			)}
 			<form
 				onSubmit={async (event) => {
 					event.preventDefault();
