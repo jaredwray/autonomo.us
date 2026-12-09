@@ -547,7 +547,9 @@ describe("Video against the gateway", () => {
 		await screen.findByText("No video providers yet");
 		expect(screen.queryByRole("link", { name: "Video" })).toBeNull();
 		expect(
-			screen.getByRole("link", { name: "Models" }).getAttribute("aria-current"),
+			screen
+				.getByRole("link", { name: "Gateway" })
+				.getAttribute("aria-current"),
 		).toBe("page");
 		expect(
 			screen.getByRole("tab", { name: "Video", selected: true }),

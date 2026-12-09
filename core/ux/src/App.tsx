@@ -48,7 +48,7 @@ const logoMark = new URL("./assets/logo-mark.svg", import.meta.url).href;
 /** Views of one workspace's data, at `#/w/<workspace id>/<view>`. */
 const workspaceViews = {
 	dashboard: "Dashboard",
-	models: "Models",
+	models: "Gateway",
 	proxies: "Proxies",
 	synapse: "Synapse",
 	board: "Board",
