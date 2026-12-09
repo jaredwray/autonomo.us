@@ -271,7 +271,7 @@ describe("App", () => {
 				.getAttribute("aria-expanded"),
 		).toBe("false");
 		expect(
-			screen.getByRole("link", { name: "Models" }).querySelector("svg"),
+			screen.getByRole("link", { name: "Gateway" }).querySelector("svg"),
 		).not.toBeNull();
 		expect(window.localStorage.getItem("autonomous.sidebar.collapsed")).toBe(
 			"true",
@@ -281,12 +281,14 @@ describe("App", () => {
 		expect(
 			await screen.findByRole("button", { name: "Expand sidebar" }),
 		).toBeDefined();
-		fireEvent.click(screen.getByRole("link", { name: "Models" }));
+		fireEvent.click(screen.getByRole("link", { name: "Gateway" }));
 		expect(
 			await screen.findByRole("heading", { name: "Models" }),
 		).toBeDefined();
 		expect(
-			screen.getByRole("link", { name: "Models" }).getAttribute("aria-current"),
+			screen
+				.getByRole("link", { name: "Gateway" })
+				.getAttribute("aria-current"),
 		).toBe("page");
 		fireEvent.click(screen.getByRole("link", { name: "Dashboard" }));
 		expect(

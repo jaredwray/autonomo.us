@@ -149,7 +149,7 @@ it("creates a workspace, switches to it, and scopes every view to it", async () 
 			.getAttribute("aria-selected"),
 	).toBe("true");
 
-	fireEvent.click(screen.getByRole("link", { name: "Models" }));
+	fireEvent.click(screen.getByRole("link", { name: "Gateway" }));
 	expect(await screen.findByText("envstub/chat-model")).toBeDefined();
 	expect(window.location.hash).toBe(`#/w/${defaultId}/models`);
 });
@@ -325,7 +325,7 @@ it("opens each former address on its Admin tab, and keeps the tab when the works
 	}
 	expect(screen.queryByText("Agent not found")).toBeNull();
 	// Navigating via the sidebar clears the unavailable-workspace banner.
-	fireEvent.click(screen.getByRole("link", { name: "Models", exact: true }));
+	fireEvent.click(screen.getByRole("link", { name: "Gateway", exact: true }));
 	await waitFor(() =>
 		expect(window.location.hash).toBe(`#/w/${defaultId}/models`),
 	);

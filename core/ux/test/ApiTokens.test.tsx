@@ -201,7 +201,7 @@ it("creates, edits, rolls with custom overlap, and revokes a token with a bottom
 		screen.getByRole("region", { name: "Service account action log" })
 			.textContent,
 	).not.toContain(first);
-	fireEvent.click(screen.getByRole("link", { name: "Models", exact: true }));
+	fireEvent.click(screen.getByRole("link", { name: "Gateway", exact: true }));
 	await openAdmin("Service Accounts");
 	await screen.findByRole("button", { name: "Roll Production app" });
 	expect(screen.queryByLabelText("New service account token")).toBeNull();
@@ -222,7 +222,7 @@ it("requires sign-in, keeps passwords out of storage, and clears access on sign 
 	expect(screen.queryByText(/Authentication is disabled/)).toBeNull();
 	for (const storage of [window.localStorage, window.sessionStorage])
 		expect(JSON.stringify(storage)).not.toContain(PASSWORD);
-	fireEvent.click(screen.getByRole("link", { name: "Models", exact: true }));
+	fireEvent.click(screen.getByRole("link", { name: "Gateway", exact: true }));
 	fireEvent.click(await screen.findByRole("tab", { name: "Routing" }));
 	await screen.findByLabelText("Enable Auto routing");
 	fireEvent.click(screen.getByRole("button", { name: /Account menu for/ }));
@@ -318,7 +318,7 @@ it("saves and edits resource permissions and enforces them on the issued credent
 	expect(
 		(await server.inject({ url: "/v1/telemetry/summary", headers })).statusCode,
 	).toBe(403);
-	fireEvent.click(screen.getByRole("link", { name: "Models", exact: true }));
+	fireEvent.click(screen.getByRole("link", { name: "Gateway", exact: true }));
 	await openAdmin("Service Accounts");
 	await screen.findByText("Routing: Edit");
 	fireEvent.click(screen.getByRole("button", { name: "Edit Observer" }));

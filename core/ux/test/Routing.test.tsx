@@ -91,7 +91,7 @@ function change(label: string, value: string) {
 it("saves a weighted account pool, uses it for a real request, and restores it when navigating back", async () => {
 	const server = await start();
 	expect(
-		screen.getByRole("link", { name: "Models" }).getAttribute("aria-current"),
+		screen.getByRole("link", { name: "Gateway" }).getAttribute("aria-current"),
 	).toBe("page");
 	expect(
 		screen.getByRole("tab", { name: "Routing", selected: true }),
