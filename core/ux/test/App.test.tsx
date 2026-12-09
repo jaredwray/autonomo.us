@@ -285,7 +285,9 @@ describe("App", () => {
 			await screen.findByRole("heading", { name: "Models" }),
 		).toBeDefined();
 		expect(
-			screen.getByRole("link", { name: "Gateway" }).getAttribute("aria-current"),
+			screen
+				.getByRole("link", { name: "Gateway" })
+				.getAttribute("aria-current"),
 		).toBe("page");
 		fireEvent.click(screen.getByRole("link", { name: "Dashboard" }));
 		expect(
