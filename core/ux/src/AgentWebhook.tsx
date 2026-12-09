@@ -3,16 +3,19 @@ import {
 	AGENT_WEBHOOK_EVENT_HINTS,
 	AGENT_WEBHOOK_EVENTS,
 	AGENT_WEBHOOK_LIMITS,
+	AGENT_WEBHOOK_SIGNATURE_STYLES,
 	type AgentWebhook,
 	type AgentWebhookArea,
 	type AgentWebhookEventGroup,
 	type AgentWebhookHeader,
 	type AgentWebhookSecret,
+	type AgentWebhookSignatureStyle,
 	type AgentWebhookTestResult,
 	agentWebhookGroupsIn,
 	agentWebhookUrlProblem,
 	CLAUDE_ROUTINE_HEADER,
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
+	DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
 	isClaudeRoutineUrl,
 	orderedAgentWebhookGroups,
 	type UpdateAgentWebhookRequest,
@@ -26,12 +29,16 @@ import {
 	testAgentWebhook,
 	updateAgentWebhook,
 } from "./api.js";
+import { Dropdown } from "./Dropdown.js";
 
 const date = (value: string | null) =>
 	value ? new Date(value).toLocaleString() : "Never";
 const errorText = (cause: unknown, fallback: string) =>
 	cause instanceof Error ? cause.message : fallback;
 const AREAS = Object.keys(AGENT_WEBHOOK_AREAS) as AgentWebhookArea[];
+const STYLES = Object.keys(
+	AGENT_WEBHOOK_SIGNATURE_STYLES,
+) as AgentWebhookSignatureStyle[];
 
 /** What a delivery failure code means. */
 export function failureText(code: string): string {
@@ -83,6 +90,7 @@ function WebhookSecret({
 	const id = useId();
 	const input = useRef<HTMLTextAreaElement>(null);
 	const [notice, setNotice] = useState("");
+	const style = AGENT_WEBHOOK_SIGNATURE_STYLES[value.webhook.signatureStyle];
 	useEffect(() => {
 		input.current?.focus();
 		input.current?.select();
@@ -92,8 +100,8 @@ function WebhookSecret({
 			<p id={id}>
 				<strong>Save the signing secret.</strong> This is the only time it is
 				shown. Your receiver uses it to check that each POST came from this
-				gateway (Standard Webhooks, <code>webhook-signature</code>). A Claude
-				Code routine does not need it.
+				gateway ({style.label}, <code>{style.header}</code>). {style.hint} A
+				Claude Code routine does not need it.
 			</p>
 			<div className="form-field">
 				<label htmlFor={`${id}-secret`}>Signing secret</label>
@@ -156,6 +164,9 @@ function WebhookForm({
 	const [events, setEvents] = useState<AgentWebhookEventGroup[]>(
 		webhook?.events ?? [...DEFAULT_AGENT_WEBHOOK_EVENTS],
 	);
+	const [style, setStyle] = useState<AgentWebhookSignatureStyle>(
+		webhook?.signatureStyle ?? DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
+	);
 	const [authKey, setAuthKey] = useState("");
 	const [removeKey, setRemoveKey] = useState(false);
 	// Saved header values are never shown, so a change replaces the list.
@@ -199,6 +210,7 @@ function WebhookForm({
 						const input: UpdateAgentWebhookRequest = {};
 						if (url.trim() !== webhook.url) input.url = url.trim();
 						if (events.join() !== webhook.events.join()) input.events = events;
+						if (style !== webhook.signatureStyle) input.signatureStyle = style;
 						if (removeKey) input.authKey = null;
 						else if (authKey) input.authKey = authKey;
 						if (replaceHeaders) input.headers = list.length ? list : null;
@@ -212,6 +224,7 @@ function WebhookForm({
 							await createAgentWebhook(agentId, {
 								url: url.trim(),
 								events,
+								signatureStyle: style,
 								...(authKey ? { authKey } : {}),
 								...(list.length ? { headers: list } : {}),
 							}),
@@ -276,6 +289,30 @@ function WebhookForm({
 							))}
 					</p>
 				)}
+				<div className="form-field">
+					<label htmlFor={`${id}-style`}>Signature style</label>
+					<Dropdown
+						id={`${id}-style`}
+						value={style}
+						onValueChange={(value) =>
+							setStyle(value as AgentWebhookSignatureStyle)
+						}
+					>
+						{STYLES.map((key) => (
+							<option key={key} value={key}>
+								{AGENT_WEBHOOK_SIGNATURE_STYLES[key].label}
+							</option>
+						))}
+					</Dropdown>
+					<span className="field-hint">
+						{AGENT_WEBHOOK_SIGNATURE_STYLES[style].hint}
+						{routine &&
+							" A Claude Code routine does not check signatures, so any style works."}
+						{webhook &&
+							style !== webhook.signatureStyle &&
+							" The signing secret stays the same. From the next POST the receiver must check this header instead."}
+					</span>
+				</div>
 				<div className="form-field">
 					<label htmlFor={`${id}-key`}>Auth key</label>
 					<input
@@ -619,6 +656,14 @@ export function AgentWebhookCard({
 						</dd>
 						<dt>Headers</dt>
 						<dd>{webhook.headerNames.join(", ") || "None"}</dd>
+						<dt>Signature</dt>
+						<dd>
+							{AGENT_WEBHOOK_SIGNATURE_STYLES[webhook.signatureStyle].label} (
+							<code>
+								{AGENT_WEBHOOK_SIGNATURE_STYLES[webhook.signatureStyle].header}
+							</code>
+							)
+						</dd>
 						<dt>Signing secret</dt>
 						<dd>
 							<code>{webhook.secretPrefix}</code>

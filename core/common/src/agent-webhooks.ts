@@ -226,6 +226,59 @@ export const CLAUDE_ROUTINE_HEADER = {
 	value: "2023-06-01",
 } as const;
 
+/**
+ * How each POST is signed with the webhook's secret, in the order the
+ * dashboard lists them. Every style signs the same body and sends
+ * `webhook-id` and `webhook-timestamp`; only the signature header differs.
+ * Standard Webhooks keys the HMAC with the bytes of the base64 after
+ * `whsec_`. GitHub and Stripe key it with the whole secret as text, as their
+ * libraries do, so the secret is pasted into them as shown.
+ */
+export const AGENT_WEBHOOK_SIGNATURE_STYLES = {
+	standard: {
+		label: "Standard Webhooks",
+		header: "webhook-signature",
+		hint: "Sends webhook-signature: v1,<base64> over <webhook-id>.<webhook-timestamp>.<body>, keyed by the bytes of the base64 after whsec_. Standard Webhooks and Svix libraries verify it.",
+	},
+	github: {
+		label: "GitHub",
+		header: "X-Hub-Signature-256",
+		hint: "Sends X-Hub-Signature-256: sha256=<hex> over the raw body, keyed by the whole secret as text, whsec_ included. GitHub webhook libraries verify it. Only the body is signed: no timestamp, and not the delivery id, so a captured POST can be sent again. Choose Stripe or Standard Webhooks when replays matter.",
+	},
+	stripe: {
+		label: "Stripe",
+		header: "Stripe-Signature",
+		hint: "Sends Stripe-Signature: t=<seconds>,v1=<hex> over <t>.<body>, keyed by the whole secret as text, whsec_ included. Stripe's constructEvent verifies it.",
+	},
+} as const satisfies Record<
+	string,
+	{ label: string; header: string; hint: string }
+>;
+export type AgentWebhookSignatureStyle =
+	keyof typeof AGENT_WEBHOOK_SIGNATURE_STYLES;
+/** The style of a new webhook, and of one from before styles existed. */
+export const DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE: AgentWebhookSignatureStyle =
+	"standard";
+
+/** Whether a value names a signature style. */
+export function isAgentWebhookSignatureStyle(
+	value: unknown,
+): value is AgentWebhookSignatureStyle {
+	return (
+		typeof value === "string" &&
+		Object.hasOwn(AGENT_WEBHOOK_SIGNATURE_STYLES, value)
+	);
+}
+
+/** The style a stored value names; anything else, or none, is the default. */
+export function agentWebhookSignatureStyle(
+	value: unknown,
+): AgentWebhookSignatureStyle {
+	return isAgentWebhookSignatureStyle(value)
+		? value
+		: DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE;
+}
+
 /** Whether a URL is a Claude Code routine's API trigger (`…/routines/trig_…/fire`). */
 export function isClaudeRoutineUrl(value: string): boolean {
 	try {
@@ -257,6 +310,7 @@ export const AGENT_WEBHOOK_RESERVED_HEADERS = [
 	"forwarded",
 	"host",
 	"keep-alive",
+	"stripe-signature",
 	"te",
 	"trailer",
 	"transfer-encoding",
@@ -276,6 +330,8 @@ export const AGENT_WEBHOOK_RESERVED_HEADER_PREFIXES = [
 	"sec-",
 	"webhook-",
 	"x-forwarded-",
+	"x-github-",
+	"x-hub-",
 ] as const;
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -293,6 +349,20 @@ const PRIVATE_SUFFIXES = [
 ];
 
 /**
+ * Whether the gateway keeps a header name for itself: one of
+ * `AGENT_WEBHOOK_RESERVED_HEADERS`, or one that starts with a reserved prefix.
+ */
+export function isReservedAgentWebhookHeader(name: string): boolean {
+	const lower = name.toLowerCase();
+	return (
+		(AGENT_WEBHOOK_RESERVED_HEADERS as readonly string[]).includes(lower) ||
+		AGENT_WEBHOOK_RESERVED_HEADER_PREFIXES.some((prefix) =>
+			lower.startsWith(prefix),
+		)
+	);
+}
+
+/**
  * What is wrong with a custom header's name, or null. `withAuthKey`: the
  * webhook also has an auth key, which uses `Authorization`.
  */
@@ -304,15 +374,9 @@ export function agentWebhookHeaderProblem(
 		return `A header name is 1–${AGENT_WEBHOOK_LIMITS.headerNameLength} characters.`;
 	if (!HEADER_NAME.test(name))
 		return `${name} is not a header name. Use letters, digits, and dashes, such as X-Api-Key.`;
-	const lower = name.toLowerCase();
-	if (
-		(AGENT_WEBHOOK_RESERVED_HEADERS as readonly string[]).includes(lower) ||
-		AGENT_WEBHOOK_RESERVED_HEADER_PREFIXES.some((prefix) =>
-			lower.startsWith(prefix),
-		)
-	)
+	if (isReservedAgentWebhookHeader(name))
 		return `The gateway sets ${name} itself, so a webhook cannot set it.`;
-	if (withAuthKey && lower === "authorization")
+	if (withAuthKey && name.toLowerCase() === "authorization")
 		return "The auth key is sent as the Authorization header. Use the auth key or an Authorization header, not both.";
 	return null;
 }
@@ -393,6 +457,8 @@ export type AgentWebhook = {
 	hasAuthKey: boolean;
 	/** The custom headers sent with each POST, by name. */
 	headerNames: string[];
+	/** How each POST is signed with the secret. */
+	signatureStyle: AgentWebhookSignatureStyle;
 	/** The start of the signing secret, to tell which one a receiver holds. */
 	secretPrefix: string;
 	/** Deliveries in a row whose last attempt failed. A success sets it to 0. */
@@ -424,11 +490,14 @@ export type CreateAgentWebhookRequest = {
 	/** Sent as `Authorization: Bearer <authKey>` with each POST. */
 	authKey?: string;
 	headers?: AgentWebhookHeader[];
+	/** Defaults to `standard`. */
+	signatureStyle?: AgentWebhookSignatureStyle;
 };
 /**
  * Changes the fields named and keeps the rest. `authKey: null` and
  * `headers: null` remove them; `headers` replaces the whole list. `enabled`
  * pauses the webhook, or starts it again after it was paused or disabled.
+ * `signatureStyle` keeps the secret; the next POST is signed the new way.
  */
 export type UpdateAgentWebhookRequest = {
 	url?: string;
@@ -436,6 +505,7 @@ export type UpdateAgentWebhookRequest = {
 	authKey?: string | null;
 	headers?: AgentWebhookHeader[] | null;
 	enabled?: boolean;
+	signatureStyle?: AgentWebhookSignatureStyle;
 };
 /** The outcome of one test POST, sent at once and never retried. */
 export type AgentWebhookTestResult = {
@@ -594,8 +664,9 @@ export type AgentWakeEvent =
 
 /**
  * The JSON body of a POST, shaped as Standard Webhooks recommends (type,
- * timestamp, data). `text` says the same in words, for a receiver such as a
- * Claude Code routine that passes only `text` on to the run.
+ * timestamp, data), whatever the signature style. `text` says the same in
+ * words, for a receiver such as a Claude Code routine that passes only `text`
+ * on to the run.
  */
 export type AgentWakePayload = {
 	type: "agent.wake";

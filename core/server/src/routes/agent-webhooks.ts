@@ -1,6 +1,7 @@
 import {
 	AGENT_WEBHOOK_EVENTS,
 	AGENT_WEBHOOK_LIMITS,
+	AGENT_WEBHOOK_SIGNATURE_STYLES,
 	type AgentWebhook,
 	type AgentWebhookDetails,
 	type AgentWebhookEventGroup,
@@ -53,6 +54,10 @@ const headers = {
 			},
 		},
 	},
+};
+const signatureStyle = {
+	type: "string",
+	enum: Object.keys(AGENT_WEBHOOK_SIGNATURE_STYLES),
 };
 /** A union type, not `anyOf`: with type coercion, `anyOf` turns null into "". */
 const orNull = (schema: { type: string }) => ({
@@ -144,7 +149,7 @@ export async function agentWebhookRoutes(
 					type: "object",
 					additionalProperties: false,
 					required: ["url"],
-					properties: { url, events, authKey, headers },
+					properties: { url, events, authKey, headers, signatureStyle },
 				},
 			},
 		},
@@ -156,10 +161,11 @@ export async function agentWebhookRoutes(
 				request.body,
 				actor(request),
 			);
+			const style = created.webhook.signatureStyle;
 			await note(
 				request,
 				agent.id,
-				`Webhook added: POSTs to ${host(created.webhook.url)} on ${groups(created.webhook.events)}.`,
+				`Webhook added: POSTs to ${host(created.webhook.url)} on ${groups(created.webhook.events)}.${style === "standard" ? "" : ` Signed as ${AGENT_WEBHOOK_SIGNATURE_STYLES[style].label}.`}`,
 			);
 			return reply.code(201).send(created);
 		},
@@ -180,6 +186,7 @@ export async function agentWebhookRoutes(
 						authKey: orNull(authKey),
 						headers: orNull(headers),
 						enabled: { type: "boolean" },
+						signatureStyle,
 					},
 				},
 			},
@@ -191,6 +198,8 @@ export async function agentWebhookRoutes(
 			const changes = [
 				body.url !== undefined && `POSTs to ${host(updated.url)}`,
 				body.events !== undefined && `wakes on ${groups(updated.events)}`,
+				body.signatureStyle !== undefined &&
+					`signed as ${AGENT_WEBHOOK_SIGNATURE_STYLES[updated.signatureStyle].label}`,
 				body.authKey === null && "auth key removed",
 				typeof body.authKey === "string" && "auth key replaced",
 				body.headers !== undefined &&

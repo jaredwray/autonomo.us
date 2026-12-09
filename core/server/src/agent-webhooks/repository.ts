@@ -3,6 +3,7 @@ import type {
 	AgentWebhookDisabledReason,
 	AgentWebhookEventGroup,
 	AgentWebhookHeader,
+	AgentWebhookSignatureStyle,
 	AgentWebhookStatus,
 } from "@autonomo.us/common";
 import {
@@ -38,8 +39,13 @@ export type StoredAgentWebhook = {
 	agentId: string;
 	workspaceId: string;
 	url: string;
-	/** `whsec_` and the base64 of 32 random bytes. Kept in clear: the HMAC needs it. */
+	/**
+	 * `whsec_` and the base64 of 32 random bytes. Kept in clear: the HMAC
+	 * needs it. Which bytes key the HMAC depends on `signatureStyle`.
+	 */
 	secret: string;
+	/** How POSTs are signed. Absent on a webhook from before styles: `standard`. */
+	signatureStyle?: AgentWebhookSignatureStyle;
 	authKey: string | null;
 	headers: AgentWebhookHeader[];
 	events: AgentWebhookEventGroup[];

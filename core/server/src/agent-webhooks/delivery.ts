@@ -6,8 +6,11 @@ import {
 	type AgentWakeEvent,
 	type AgentWakePayload,
 	type AgentWebhookHeader,
+	type AgentWebhookSignatureStyle,
+	agentWebhookSignatureStyle,
 	agentWebhookUrlProblem,
 	BOARD_COLUMNS,
+	isReservedAgentWebhookHeader,
 } from "@autonomo.us/common";
 import type { FetchLike } from "../web/types.js";
 import {
@@ -38,6 +41,43 @@ export function signature(
 ): string {
 	const key = Buffer.from(secret.slice(SECRET_PREFIX.length), "base64");
 	return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
+}
+
+/** The hex HMAC-SHA256 of `signed`, keyed by the secret as text. */
+const hexSignature = (secret: string, signed: string) =>
+	createHmac("sha256", secret).update(signed).digest("hex");
+
+/** The event name a GitHub-style POST carries in `x-github-event`. */
+export const GITHUB_STYLE_EVENT = "agent.wake";
+
+/**
+ * The headers that sign one delivery in `style`. Standard Webhooks keys the
+ * HMAC with the bytes of the base64 after `whsec_`; GitHub and Stripe key it
+ * with the whole secret as text, `whsec_` included, as their libraries do.
+ * `webhook-id` and `webhook-timestamp` are sent beside these in every style.
+ */
+export function signDelivery(
+	style: AgentWebhookSignatureStyle,
+	secret: string,
+	id: string,
+	timestamp: string,
+	body: string,
+): Record<string, string> {
+	switch (style) {
+		case "github":
+			return {
+				"x-hub-signature-256": `sha256=${hexSignature(secret, body)}`,
+				// GitHub webhook middleware refuses a POST without these two.
+				"x-github-delivery": id,
+				"x-github-event": GITHUB_STYLE_EVENT,
+			};
+		case "stripe":
+			return {
+				"stripe-signature": `t=${timestamp},v1=${hexSignature(secret, `${timestamp}.${body}`)}`,
+			};
+		default:
+			return { "webhook-signature": signature(secret, id, timestamp, body) };
+	}
 }
 
 /** A name or title as one short line, so it reads as data inside the text. */
@@ -419,13 +459,17 @@ export function retryAfterMs(value: string | null, now: number): number | null {
 export type PostTarget = {
 	url: string;
 	secret: string;
+	/** Absent: `standard`. */
+	signatureStyle?: AgentWebhookSignatureStyle;
 	authKey: string | null;
 	headers: AgentWebhookHeader[];
 };
 
 /**
- * Signs and sends one delivery. The custom headers and the auth key go first,
- * so the headers the gateway sets always win; the receiver's body is never
+ * Signs and sends one delivery, in the webhook's signature style as it
+ * stands just before the POST. The custom headers and the auth key go first,
+ * so the headers the gateway sets always win, and a custom header whose name
+ * is now reserved is not sent; the receiver's body is never
  * read, and redirects are not followed.
  */
 export async function post(
@@ -490,17 +534,29 @@ export async function post(
 		to = current;
 	}
 	const headers: Record<string, string> = {};
+	// A header saved before a newer rule reserved its name is left out, so a
+	// signature header of another style can never ride along.
 	for (const header of to.headers)
-		headers[header.name.toLowerCase()] = header.value;
+		if (!isReservedAgentWebhookHeader(header.name))
+			headers[header.name.toLowerCase()] = header.value;
 	if (to.authKey) headers.authorization = `Bearer ${to.authKey}`;
 	const timestamp = String(Math.floor(options.now() / 1000));
-	Object.assign(headers, {
-		"content-type": "application/json",
-		"user-agent": USER_AGENT,
-		"webhook-id": deliveryId,
-		"webhook-timestamp": timestamp,
-		"webhook-signature": signature(to.secret, deliveryId, timestamp, body),
-	});
+	Object.assign(
+		headers,
+		{
+			"content-type": "application/json",
+			"user-agent": USER_AGENT,
+			"webhook-id": deliveryId,
+			"webhook-timestamp": timestamp,
+		},
+		signDelivery(
+			agentWebhookSignatureStyle(to.signatureStyle),
+			to.secret,
+			deliveryId,
+			timestamp,
+			body,
+		),
+	);
 	let response: WebhookResponse;
 	try {
 		response = await options.transport({
@@ -523,7 +579,7 @@ export async function post(
 	}
 	const { status } = response;
 	if (status >= 200 && status < 300) return { kind: "ok", status };
-	// Standard Webhooks: 410 Gone asks the sender to stop.
+	// Standard Webhooks: 410 Gone asks the sender to stop, whatever the style.
 	if (status === 410) return { kind: "gone", status };
 	if (status === 429)
 		return {

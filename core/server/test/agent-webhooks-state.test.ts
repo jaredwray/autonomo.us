@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import {
 	type AgentWakeEvent,
+	agentWebhookHeaderProblem,
 	agentWebhookUrlProblem,
 	isClaudeRoutineUrl,
 } from "@autonomo.us/common";
 import { describe, expect, it } from "vitest";
 import {
+	type PostTarget,
 	post,
 	retryAfterMs,
 	signature,
+	signDelivery,
 	type WebhookTransport,
 	wakeText,
 } from "../src/agent-webhooks/delivery.js";
@@ -516,6 +519,133 @@ describe("webhook delivery", () => {
 				'{"test": 2432232314}',
 			),
 		).toBe("v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
+		expect(
+			signDelivery(
+				"standard",
+				`whsec_${"MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"}`,
+				"msg_p5jXN8AQM9LWM0D4loKWxJek",
+				"1614265330",
+				'{"test": 2432232314}',
+			),
+		).toEqual({
+			"webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=",
+		});
+	});
+
+	it("signs as GitHub and Stripe libraries check, keyed by the secret as text", () => {
+		// Public test vector from GitHub's webhook validation guide.
+		expect(
+			signDelivery(
+				"github",
+				"It's a Secret to Everybody",
+				"msg_1",
+				"1614265330",
+				"Hello, World!",
+			),
+		).toEqual({
+			"x-hub-signature-256":
+				"sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+			"x-github-delivery": "msg_1",
+			"x-github-event": "agent.wake",
+		});
+		const body = '{"type":"agent.wake","n":1}';
+		expect(
+			signDelivery("github", TEST_SECRET, "msg_1", "1614265330", body)[
+				"x-hub-signature-256"
+			],
+		).toBe(
+			"sha256=4617ab6236e7b7bc2b8f1f0d6eeb6283b4a903106bb0196744f654b69fd180ae",
+		);
+		expect(
+			signDelivery("stripe", TEST_SECRET, "msg_1", "1614265330", body),
+		).toEqual({
+			"stripe-signature":
+				"t=1614265330,v1=b003fc6127623146ff4113e1741edc8468ced4fc376c50f706a73e6164e5fd94",
+		});
+		expect(
+			signDelivery("standard", TEST_SECRET, "msg_1", "1614265330", body),
+		).toEqual({
+			"webhook-signature": "v1,88w37jqtj+d0x2iWBU5+jKwSNTuuJwaZxYRWmCgXUK0=",
+		});
+	});
+
+	it("sends one signature header in the webhook's style, over any custom header", async () => {
+		const seen: Record<string, string>[] = [];
+		const transport: WebhookTransport = Object.assign(
+			async (request: { headers: Record<string, string> }) => {
+				seen.push(request.headers);
+				return { status: 200, retryAfter: null };
+			},
+			{ pinsAddress: false as const },
+		);
+		const target = (extra: Partial<PostTarget> = {}): PostTarget => ({
+			url: "https://hooks.example.com/x",
+			secret: TEST_SECRET,
+			authKey: null,
+			headers: [{ name: "X-Hub-Signature-256", value: "forged" }],
+			...extra,
+		});
+		const send = (to: PostTarget, beforeSend?: PostTarget) =>
+			post(to, "msg_1", "{}", {
+				transport,
+				timeoutMs: 1000,
+				now: () => NOW,
+				...(beforeSend ? { beforeSend: async () => beforeSend } : {}),
+			});
+		const timestamp = String(Math.floor(NOW / 1000));
+		const signatures = [
+			"webhook-signature",
+			"x-hub-signature-256",
+			"stripe-signature",
+		];
+		const only = (headers: Record<string, string>, name: string) => {
+			expect(headers["webhook-id"]).toBe("msg_1");
+			expect(headers["webhook-timestamp"]).toBe(timestamp);
+			for (const other of signatures)
+				expect(other in headers).toBe(other === name);
+		};
+
+		await send(target());
+		only(seen[0], "webhook-signature");
+		await send(target({ signatureStyle: "github" }));
+		only(seen[1], "x-hub-signature-256");
+		expect(seen[1]["x-hub-signature-256"]).toBe(
+			signDelivery("github", TEST_SECRET, "msg_1", timestamp, "{}")[
+				"x-hub-signature-256"
+			],
+		);
+		await send(target({ signatureStyle: "stripe" }));
+		only(seen[2], "stripe-signature");
+		expect(seen[2]["stripe-signature"]).toMatch(
+			new RegExp(`^t=${timestamp},v1=[0-9a-f]{64}$`),
+		);
+		// A style changed while the POST waited is the one used.
+		await send(target(), target({ signatureStyle: "stripe" }));
+		only(seen[3], "stripe-signature");
+	});
+
+	it("reads a webhook from before signature styles as Standard Webhooks", () => {
+		expect(publicWebhook(stored()).signatureStyle).toBe("standard");
+		expect(
+			publicWebhook(stored({ signatureStyle: "github" })).signatureStyle,
+		).toBe("github");
+		expect(
+			publicWebhook(stored({ signatureStyle: "sha1" as unknown as "github" }))
+				.signatureStyle,
+		).toBe("standard");
+	});
+
+	it("keeps every style's signature headers for the gateway", () => {
+		for (const name of [
+			"Stripe-Signature",
+			"X-Hub-Signature-256",
+			"X-Hub-Signature",
+			"X-GitHub-Event",
+			"X-GitHub-Delivery",
+			"Webhook-Signature",
+		])
+			expect(agentWebhookHeaderProblem(name, false)).toContain("itself");
+		expect(agentWebhookHeaderProblem("X-Api-Key", false)).toBeNull();
 	});
 
 	it("words a wake as names and places, one line each", () => {
