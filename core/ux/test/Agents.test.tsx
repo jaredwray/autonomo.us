@@ -701,9 +701,7 @@ it("edits an agent from its row and revokes from the list after asking", async (
 
 	// Edit opens the agent on its form, not on its facts.
 	fireEvent.click(screen.getByRole("button", { name: "Edit Signed in" }));
-	const view = within(
-		await screen.findByRole("region", { name: "Signed in" }),
-	);
+	const view = within(await screen.findByRole("region", { name: "Signed in" }));
 	type(field(view, "Name"), "Renamed");
 	fireEvent.click(view.getByRole("button", { name: "Save changes" }));
 	expect(await screen.findByText("Saved Renamed.")).toBeDefined();
@@ -887,9 +885,7 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	expect(await screen.findByText("Created Research agent.")).toBeDefined();
 	const [made] = await running.agents();
 	expect(made).toMatchObject({ kind: "token", name: "Research agent" });
-	fireEvent.click(
-		saved.getByRole("button", { name: "I’ve saved this token" }),
-	);
+	fireEvent.click(saved.getByRole("button", { name: "I’ve saved this token" }));
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	expect(screen.queryByLabelText("New agent token")).toBeNull();
 	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
