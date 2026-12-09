@@ -29,6 +29,11 @@ import {
 	MongoBoardRepository,
 } from "./board/repository.js";
 import { BoardService } from "./board/service.js";
+import {
+	MemoryBoardThreadRepository,
+	MongoBoardThreadRepository,
+} from "./board/thread-repository.js";
+import { BoardThreadsService } from "./board/threads.js";
 import { BotService } from "./bots/bots.js";
 import { MemoryBotRepository, MongoBotRepository } from "./bots/repository.js";
 import { BotWebRequestStore } from "./bots/web-requests.js";
@@ -332,6 +337,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			assignments.mayNotify(w, id, event),
 		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),
 		mayDeliverCard: (w, id, event) => board.mayNotify(w, id, event),
+		mayDeliverThread: (w, id, event) => threads.mayNotify(w, id, event),
 		repository: agentWebhookRepository,
 		agents: webhookAgents,
 		workspaces,
@@ -546,18 +552,31 @@ export function createServer(options: CreateServerOptions = {}) {
 			});
 		return orgSweep;
 	};
+	const boardPeople = boardDirectory(workspaces, accounts, agentTokens);
 	const board: BoardService = new BoardService(
 		mongo ? new MongoBoardRepository(mongo) : new MemoryBoardRepository(),
-		boardDirectory(workspaces, accounts, agentTokens),
+		boardPeople,
 		{
 			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
 			now: options.boardNow,
 		},
 	);
+	const threads: BoardThreadsService = new BoardThreadsService(
+		mongo
+			? new MongoBoardThreadRepository(mongo)
+			: new MemoryBoardThreadRepository(),
+		board,
+		boardPeople,
+		{
+			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
+			now: options.boardNow,
+		},
+	);
+	board.useThreads(threads);
 	const toolSets = [
 		organizationToolSet(organization),
 		loopsToolSet(loops, assignments),
-		boardToolSet(board),
+		boardToolSet(board, threads),
 		synapseToolSet(synapse, {
 			features: knowledge,
 			// A capture that names a page reads it as `web_fetch` would.
@@ -745,7 +764,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			});
 			scoped.register(organizationRoutes, { organization });
 			scoped.register(loopsRoutes, { loops, organization, assignments });
-			scoped.register(boardRoutes, { board });
+			scoped.register(boardRoutes, { board, threads });
 			scoped.register(botRoutes, { bots, webRequests: botWebRequests });
 			scoped.register(webRoutes, {
 				store: proxies,

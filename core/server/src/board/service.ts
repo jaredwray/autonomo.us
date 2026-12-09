@@ -40,6 +40,13 @@ export type CardWakeEvent = Extract<
 	AgentWakeEvent,
 	{ type: "card.assigned" | "card.answered" | "card.returned" }
 >;
+/** What the board needs of its threads: counts to show, and cleanup. */
+export type BoardThreadHooks = {
+	counts(
+		caller: BoardCaller & { readsAll: boolean },
+	): Promise<{ open: number; unread: number; perCard: Map<string, number> }>;
+	deleteByCard(workspaceId: string, cardId: string): Promise<void>;
+};
 export type BoardServiceOptions = {
 	/** Wakes an agent about a card. The card has already changed when it runs. */
 	notify?(
@@ -100,12 +107,18 @@ type Wake = { agentId: string; type: CardWakeEvent["type"] };
 
 export class BoardService {
 	private readonly now: () => number;
+	private threads?: BoardThreadHooks;
 	constructor(
 		private readonly repository: BoardRepository,
 		private readonly directory: BoardDirectory,
 		private readonly options: BoardServiceOptions = {},
 	) {
 		this.now = options.now ?? Date.now;
+	}
+
+	/** The threads, which read cards through this service, so they come after it. */
+	useThreads(threads: BoardThreadHooks) {
+		this.threads = threads;
 	}
 
 	/** Refuses one more card outside Done on a board that is full. */
@@ -230,16 +243,26 @@ export class BoardService {
 		);
 	}
 
-	async board({ workspaceId }: BoardCaller): Promise<Board> {
-		const [open, done, doneCount] = await Promise.all([
+	/** The whole board, for a person or an agent that reads all of it. */
+	async board(caller: BoardCaller): Promise<Board> {
+		const { workspaceId } = caller;
+		const [open, done, doneCount, threads] = await Promise.all([
 			this.repository.open(workspaceId),
 			this.repository.done(workspaceId, BOARD_LIMITS.doneShown),
 			this.repository.countDone(workspaceId),
+			this.threads?.counts({ ...caller, readsAll: true }),
 		]);
 		return {
-			cards: [...open, ...done].map(summaryOf),
+			cards: [...open, ...done].map((card) => {
+				const summary = summaryOf(card);
+				const count = threads?.perCard.get(card.id);
+				return count ? { ...summary, openThreads: count } : summary;
+			}),
 			doneOmitted: Math.max(0, doneCount - done.length),
 			persistence: this.repository.persistence,
+			...(threads
+				? { threads: { open: threads.open, unread: threads.unread } }
+				: {}),
 		};
 	}
 
@@ -601,6 +624,7 @@ export class BoardService {
 			);
 		if (!(await this.repository.delete(workspaceId, card.number)))
 			throw notFound();
+		await this.threads?.deleteByCard(workspaceId, card.id);
 	}
 
 	/** Whether a queued notice still says something true when it is sent. */

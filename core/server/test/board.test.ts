@@ -351,6 +351,12 @@ describe("the board for agents over MCP", () => {
 			"board_move",
 			"board_note",
 			"board_create",
+			"board_inbox",
+			"board_thread_list",
+			"board_thread_read",
+			"board_thread_open",
+			"board_thread_post",
+			"board_thread_resolve",
 		]);
 		const { instructions } = (await rpc(scout.secret, "initialize", {}))
 			.result as { instructions: string };
@@ -606,12 +612,14 @@ describe("the board for agents over MCP", () => {
 			kind: "agent",
 			name: "Scout",
 			canAct: true,
+			canTalk: false,
 		});
 		expect(people.data.assignees).toContainEqual({
 			assignee: `user:${owner.user.id}`,
 			kind: "user",
 			name: "Founder",
 			canAct: true,
+			canTalk: true,
 		});
 		const made = await tool<BoardCard>(captain.secret, "board_create", {
 			title: "Split out the exporter",

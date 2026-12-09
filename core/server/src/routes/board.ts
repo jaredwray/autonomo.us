@@ -2,14 +2,20 @@ import {
 	type AnswerBoardCardRequest,
 	BOARD_COLUMN_ORDER,
 	BOARD_LIMITS,
+	BOARD_THREAD_LIMITS,
 	type CreateBoardCardRequest,
 	type MoveBoardCardRequest,
 	type NoteBoardCardRequest,
+	type OpenBoardThreadRequest,
+	type PostBoardThreadMessageRequest,
+	type ReadBoardThreadRequest,
+	type ResolveBoardThreadRequest,
 	type UpdateBoardCardRequest,
 } from "@autonomo.us/common";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requestWorkspace, signedInMember } from "../auth/access.js";
 import type { BoardCaller, BoardService } from "../board/service.js";
+import type { BoardThreadsService, ThreadCaller } from "../board/threads.js";
 import { agentRouteErrors } from "./agents.js";
 
 const object = (properties: Record<string, unknown>, required: string[]) => ({
@@ -33,6 +39,19 @@ const assignee = {
 	],
 };
 type CardParams = { card: string };
+type ThreadParams = { thread: string };
+const ref = object(
+	{
+		kind: { enum: ["user", "agent"] },
+		id: { type: "string", minLength: 1, maxLength: 200 },
+	},
+	["kind", "id"],
+);
+const mention = {
+	type: "array",
+	maxItems: BOARD_THREAD_LIMITS.mentions * 2,
+	items: ref,
+};
 
 /** The board is for people in the dashboard: no API token holds its actions. */
 const caller = (request: FastifyRequest): BoardCaller => {
@@ -45,9 +64,15 @@ const caller = (request: FastifyRequest): BoardCaller => {
 	};
 };
 
+/** A person sees every thread. */
+const talker = (request: FastifyRequest): ThreadCaller => ({
+	...caller(request),
+	readsAll: true,
+});
+
 export async function boardRoutes(
 	server: FastifyInstance,
-	{ board }: { board: BoardService },
+	{ board, threads }: { board: BoardService; threads?: BoardThreadsService },
 ) {
 	agentRouteErrors(server);
 	server.get("/board", (request) => board.board(caller(request)));
@@ -138,5 +163,114 @@ export async function boardRoutes(
 		},
 		(request) =>
 			board.note(caller(request), request.params.card, request.body.text),
+	);
+	if (!threads) return;
+	server.get<{
+		Querystring: { card?: string; status?: "open" | "resolved" | "all" };
+	}>(
+		"/board/threads",
+		{
+			schema: {
+				querystring: {
+					type: "object",
+					additionalProperties: false,
+					properties: {
+						card: { type: "string", maxLength: 12 },
+						status: { enum: ["open", "resolved", "all"] },
+					},
+				},
+			},
+		},
+		(request) =>
+			threads.list(talker(request), {
+				card: request.query.card,
+				status: request.query.status,
+			}),
+	);
+	server.post<{ Body: OpenBoardThreadRequest }>(
+		"/board/threads",
+		{
+			schema: {
+				body: object(
+					{
+						subject: text(BOARD_THREAD_LIMITS.subjectLength * 2),
+						text: text(BOARD_THREAD_LIMITS.messageLength * 2),
+						card: { type: "string", maxLength: 12 },
+						mention,
+					},
+					["subject", "text"],
+				),
+			},
+		},
+		async (request, reply) =>
+			reply.code(201).send(await threads.open(talker(request), request.body)),
+	);
+	server.get<{ Params: ThreadParams }>("/board/threads/:thread", (request) =>
+		threads.read(talker(request), request.params.thread, {
+			after: 0,
+			limit: BOARD_THREAD_LIMITS.messages,
+			mark: false,
+		}),
+	);
+	server.post<{ Params: ThreadParams; Body: PostBoardThreadMessageRequest }>(
+		"/board/threads/:thread/messages",
+		{
+			schema: {
+				body: object(
+					{
+						text: text(BOARD_THREAD_LIMITS.messageLength * 2),
+						mention,
+						replyTo: { type: "integer", minimum: 1 },
+					},
+					["text"],
+				),
+			},
+		},
+		async (request) => {
+			await threads.post(talker(request), request.params.thread, request.body);
+			return threads.read(talker(request), request.params.thread, {
+				after: 0,
+				limit: BOARD_THREAD_LIMITS.messages,
+				mark: false,
+			});
+		},
+	);
+	server.post<{ Params: ThreadParams; Body: ReadBoardThreadRequest }>(
+		"/board/threads/:thread/read",
+		{
+			schema: {
+				body: object({ seq: { type: "integer", minimum: 0 } }, ["seq"]),
+			},
+		},
+		async (request, reply) => {
+			await threads.markRead(
+				talker(request),
+				request.params.thread,
+				request.body.seq,
+			);
+			return reply.code(204).send();
+		},
+	);
+	server.post<{ Params: ThreadParams; Body: ResolveBoardThreadRequest }>(
+		"/board/threads/:thread/resolve",
+		{
+			schema: {
+				body: object({ note: text(BOARD_THREAD_LIMITS.messageLength * 2) }, []),
+			},
+		},
+		(request) =>
+			threads.resolve(
+				talker(request),
+				request.params.thread,
+				request.body?.note,
+			),
+	);
+	server.post<{ Params: ThreadParams }>(
+		"/board/threads/:thread/reopen",
+		(request) => threads.reopen(talker(request), request.params.thread),
+	);
+	server.post<{ Params: ThreadParams }>(
+		"/board/threads/:thread/continue",
+		(request) => threads.continue(talker(request), request.params.thread),
 	);
 }
