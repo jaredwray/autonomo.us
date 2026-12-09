@@ -227,7 +227,7 @@ Use **Loops** in a workspace to track a metric, review pending decisions, and de
 ## Gateway
 
 The dashboard has a collapsible sidebar with a workspace switcher and
-**Dashboard**, **Models**, **Proxies**, **Synapse**, **Channels**,
+**Dashboard**, **Gateway**, **Proxies**, **Synapse**, **Channels**,
 **Organization**, **Loops**, **Agents**, **API Tokens**, **Workspaces**, and **Team** views. All but Workspaces and
 Team show the selected workspace, and their URLs name it
 (`#/w/<workspace id>/models`).
