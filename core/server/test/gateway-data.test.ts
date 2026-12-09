@@ -32,7 +32,13 @@ describe("gateway data", () => {
 		}
 		// Setup rewrites its own marker when it clears everything else.
 		expect(names.delete("gateway_setup")).toBe(true);
-		expect([...names].sort()).toEqual([...GATEWAY_COLLECTIONS].sort());
+		// Retired channel collections are deleted on purpose and are no longer
+		// named anywhere else in the server.
+		const retired = ["channels", "channel_messages", "channel_reads"];
+		expect(GATEWAY_COLLECTIONS).toEqual(expect.arrayContaining(retired));
+		expect([...names].sort()).toEqual(
+			[...GATEWAY_COLLECTIONS].filter((name) => !retired.includes(name)).sort(),
+		);
 	});
 
 	it("stops starting deletions while one more still fits inside the setup claim", () => {

@@ -91,6 +91,11 @@ export const GATEWAY_COLLECTIONS = [
 	SYNAPSE_MAINTENANCE_COLLECTION,
 	BOTS_COLLECTION,
 	BOT_RUNS_COLLECTION,
+	// Channels are gone. Setup still deletes the collections an older
+	// installation wrote, including message bodies.
+	"channels",
+	"channel_messages",
+	"channel_reads",
 	OAUTH_CLIENTS_COLLECTION,
 	OAUTH_REQUESTS_COLLECTION,
 	OAUTH_GRANTS_COLLECTION,
