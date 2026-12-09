@@ -161,6 +161,10 @@ describe("Proxies view", () => {
 			}),
 		});
 		show();
+		expect(
+			screen.getByRole("heading", { level: 1, name: "Proxies" }),
+		).toBeDefined();
+		expect(screen.queryByText("Gateway")).toBeNull();
 		const table = await screen.findByRole("table");
 		const rows = within(table).getAllByRole("row");
 		expect(rows).toHaveLength(3);
