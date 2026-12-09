@@ -32,6 +32,7 @@ import {
 	fetchRouting,
 	updateBot,
 } from "./api.js";
+import { ConfirmDialog } from "./Dialogs.js";
 import { Dropdown } from "./Dropdown.js";
 import { attentionChanged } from "./overview-state.js";
 
@@ -932,6 +933,37 @@ function RunsTable({ runs }: { runs: BotRun[] }) {
 	);
 }
 
+/** Asks before deleting an agent with instructions, then deletes it. */
+export function DeleteAgentDialog({
+	agent,
+	open,
+	onClose,
+	onDeleted,
+}: {
+	agent: { id: string; name: string };
+	open: boolean;
+	onClose(): void;
+	onDeleted(name: string): void;
+}) {
+	return (
+		<ConfirmDialog
+			open={open}
+			title={`Delete ${agent.name}?`}
+			confirmLabel="Delete agent"
+			busyLabel="Deleting…"
+			onClose={onClose}
+			onConfirm={async () => {
+				await deleteBot(agent.id);
+				onDeleted(agent.name);
+			}}
+		>
+			<strong>{agent.name}</strong> stops at once and its settings are removed.
+			Its Synapse space stays until you remove that separately. This cannot be
+			undone.
+		</ConfirmDialog>
+	);
+}
+
 const usage = (bot: BotSummary) =>
 	`${count(bot.repliesLastHour)} / ${count(bot.limits.repliesPerHour)} replies this hour · ${count(bot.tokensToday)} / ${count(bot.limits.tokensPerDay)} tokens today`;
 
@@ -943,7 +975,6 @@ export function InstructionsAgent({
 	id,
 	admin,
 	choices,
-	created,
 	onSaved,
 	onDeleted,
 	onError,
@@ -952,8 +983,6 @@ export function InstructionsAgent({
 	/** Whether this person may change the agent. */
 	admin: boolean;
 	choices: ModelChoice[] | null;
-	/** The agent was made in this visit, so it gets the "what next" line. */
-	created: boolean;
 	onSaved(name: string): void;
 	onDeleted(name: string): void;
 	onError(message: string): void;
@@ -963,7 +992,6 @@ export function InstructionsAgent({
 	const [loading, setLoading] = useState(true);
 	const [failed, setFailed] = useState(false);
 	const [confirming, setConfirming] = useState(false);
-	const [deleting, setDeleting] = useState(false);
 	/** Counts reads of the agent, so its web requests are read again with it. */
 	const [reads, setReads] = useState(0);
 	const sequence = useRef(0);
@@ -1005,7 +1033,7 @@ export function InstructionsAgent({
 					<>
 						<h2>Agent not found</h2>
 						<p className="card-note">
-							It may have been deleted. Pick an agent from the list.
+							It may have been deleted. Close this to see the agents there are.
 						</p>
 					</>
 				) : (
@@ -1027,11 +1055,6 @@ export function InstructionsAgent({
 					Created {date(bot.createdAt)} by {bot.createdBy} · {usage(bot)}
 				</p>
 			</div>
-			{created && (
-				<p className="analytics-notice">
-					This agent is ready. It keeps notes in its own Synapse space.
-				</p>
-			)}
 			{admin ? (
 				<InstructionsForm
 					key={`${bot.id}:${bot.revision}`}
@@ -1073,49 +1096,25 @@ export function InstructionsAgent({
 			<RunsTable runs={bot.runs} />
 			{admin && (
 				<div className="bot-delete">
-					{confirming ? (
-						<div className="synapse-inline-form">
-							<p>
-								Delete <strong>{bot.name}</strong>? Its Synapse space stays
-								until you remove that separately.
-							</p>
-							<div className="form-actions">
-								<button
-									className="button"
-									type="button"
-									disabled={deleting}
-									onClick={() => setConfirming(false)}
-								>
-									Cancel
-								</button>
-								<button
-									className="button danger"
-									type="button"
-									disabled={deleting}
-									onClick={async () => {
-										setDeleting(true);
-										try {
-											await deleteBot(bot.id);
-											onDeleted(bot.name);
-										} catch (cause) {
-											onError(errorText(cause, "Could not delete the agent."));
-											setDeleting(false);
-										}
-									}}
-								>
-									{deleting ? "Deleting…" : "Delete agent"}
-								</button>
-							</div>
-						</div>
-					) : (
-						<button
-							className="button danger"
-							type="button"
-							onClick={() => setConfirming(true)}
-						>
-							Delete
-						</button>
-					)}
+					<div>
+						<h3>Delete this agent</h3>
+						<p className="card-note">
+							Its Synapse space stays until you remove that separately.
+						</p>
+					</div>
+					<button
+						className="button danger"
+						type="button"
+						onClick={() => setConfirming(true)}
+					>
+						Delete
+					</button>
+					<DeleteAgentDialog
+						agent={bot}
+						open={confirming}
+						onClose={() => setConfirming(false)}
+						onDeleted={onDeleted}
+					/>
 				</div>
 			)}
 		</section>
