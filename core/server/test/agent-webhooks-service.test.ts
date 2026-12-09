@@ -307,6 +307,50 @@ describe("agent webhook delivery in process", () => {
 		await webhooks.close();
 	});
 
+	it("pauses a webhook whose saved header a newer rule reserves, and signs over that header", async () => {
+		const { webhooks, repository, sent } = setUp({});
+		const agentId = randomUUID();
+		await webhooks.create(
+			WORKSPACE,
+			agentId,
+			{ url: "https://hooks.example.com/x", signatureStyle: "github" },
+			"Jared",
+		);
+		// As saved before X-GitHub-* names were kept for the gateway.
+		const stored = await repository.get(WORKSPACE, agentId);
+		if (!stored) throw new Error("no webhook");
+		await repository.replace(
+			{
+				...stored,
+				headers: [{ name: "X-GitHub-Event", value: "push" }],
+				version: stored.version + 1,
+			},
+			stored.version,
+		);
+		await webhooks.test(WORKSPACE, agentId, "Jared");
+		expect(sent[0].headers["x-github-event"]).toBe("agent.wake");
+		await expect(
+			webhooks.update(WORKSPACE, agentId, { enabled: false }),
+		).resolves.toMatchObject({
+			status: "paused",
+			headerNames: ["X-GitHub-Event"],
+		});
+		await expect(
+			webhooks.update(WORKSPACE, agentId, { signatureStyle: "stripe" }),
+		).resolves.toMatchObject({ signatureStyle: "stripe" });
+		await expect(
+			webhooks.update(WORKSPACE, agentId, {
+				headers: [{ name: "X-GitHub-Event", value: "push" }],
+			}),
+		).rejects.toThrow("itself");
+		await expect(
+			webhooks.update(WORKSPACE, agentId, {
+				signatureStyle: "sha1" as unknown as "stripe",
+			}),
+		).rejects.toThrow("not a signature style");
+		await webhooks.close();
+	});
+
 	it("stops waiting for a host lookup that never answers", async () => {
 		const { webhooks, sent } = setUp({
 			resolver: () => new Promise(() => {}),

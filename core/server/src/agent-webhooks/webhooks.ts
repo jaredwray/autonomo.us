@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import {
 	AGENT_WEBHOOK_EVENTS,
 	AGENT_WEBHOOK_LIMITS,
+	AGENT_WEBHOOK_SIGNATURE_STYLES,
 	type AgentWakeEvent,
 	type AgentWebhook,
 	type AgentWebhookEventGroup,
 	type AgentWebhookHeader,
 	type AgentWebhookSecret,
+	type AgentWebhookSignatureStyle,
 	type AgentWebhookTestResult,
 	agentWakeEventGroup,
 	agentWebhookAuthKeyProblem,
@@ -15,6 +17,8 @@ import {
 	agentWebhookUrlProblem,
 	type CreateAgentWebhookRequest,
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
+	DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
+	isAgentWebhookSignatureStyle,
 	orderedAgentWebhookGroups,
 	type SynapseProposal,
 	type UpdateAgentWebhookRequest,
@@ -130,6 +134,13 @@ function checkedEvents(
 			throw new AgentWebhookError(`${event} is not a webhook event.`);
 	return orderedAgentWebhookGroups(list);
 }
+function checkedStyle(style: unknown): AgentWebhookSignatureStyle {
+	if (!isAgentWebhookSignatureStyle(style))
+		throw new AgentWebhookError(
+			`${String(style)} is not a signature style. Choose ${Object.keys(AGENT_WEBHOOK_SIGNATURE_STYLES).join(", ")}.`,
+		);
+	return style;
+}
 function checkedUrl(url: string): string {
 	const problem = agentWebhookUrlProblem(url);
 	if (problem) throw new AgentWebhookError(problem);
@@ -222,6 +233,10 @@ export class AgentWebhooks {
 			workspaceId,
 			url: checkedUrl(input.url),
 			secret: newSecret(),
+			signatureStyle:
+				input.signatureStyle === undefined
+					? DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE
+					: checkedStyle(input.signatureStyle),
 			authKey,
 			headers: checkedHeaders(input.headers ?? [], authKey !== null),
 			events: checkedEvents(input.events),
@@ -264,6 +279,10 @@ export class AgentWebhooks {
 			input.authKey === undefined || input.authKey === null
 				? input.authKey
 				: checkedAuthKey(input.authKey);
+		const signatureStyle =
+			input.signatureStyle === undefined
+				? undefined
+				: checkedStyle(input.signatureStyle);
 		const updated = await mutateWebhook(
 			this.options.repository,
 			workspaceId,
@@ -275,14 +294,21 @@ export class AgentWebhooks {
 					url: url ?? current.url,
 					events: events ?? current.events,
 					authKey: nextKey,
-					headers: checkedHeaders(
-						input.headers === undefined
+					// Saved headers are checked again only when they can have
+					// become invalid, so one a newer rule reserves (the gateway's
+					// own headers overwrite it) never blocks a pause.
+					headers:
+						input.headers === undefined && authKey === undefined
 							? current.headers
-							: (input.headers ?? []),
-						nextKey !== null,
-					),
+							: checkedHeaders(
+									input.headers === undefined
+										? current.headers
+										: (input.headers ?? []),
+									nextKey !== null,
+								),
 					updatedAt: this.at(),
 				};
+				if (signatureStyle !== undefined) next.signatureStyle = signatureStyle;
 				if (input.enabled !== undefined) next = switched(next, input.enabled);
 				return next;
 			},

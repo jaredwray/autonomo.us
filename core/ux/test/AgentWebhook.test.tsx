@@ -13,6 +13,7 @@ import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
 import { clearCredential } from "../src/api.js";
+import { changeControl } from "./controls.js";
 import { defaultWorkspaceId, setUpOwner, stopServer } from "./session.js";
 
 // The webhook card runs against a real gateway. Its POSTs go to a recording
@@ -126,6 +127,12 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	expect(
 		card().queryByRole("button", { name: "Add anthropic-version" }),
 	).toBeNull();
+	expect(card().getByLabelText("Signature style").textContent).toContain(
+		"Standard Webhooks",
+	);
+	expect(
+		card().getByText(/A Claude Code routine does not check signatures/),
+	).toBeDefined();
 	type(card().getByLabelText("Auth key"), "sk-ant-oat01-routine");
 	expect(
 		(
@@ -164,6 +171,9 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	expect(facts(card(), "Headers")).toBe("anthropic-version");
 	expect(facts(card(), "Auth key")).toBe(
 		"Sent as Authorization: Bearer (hidden)",
+	);
+	expect(facts(card(), "Signature")).toBe(
+		"Standard Webhooks (webhook-signature)",
 	);
 	expect(facts(card(), "Signing secret")).toBe(`${secret.slice(0, 10)}…`);
 	expect(document.body.textContent).not.toContain("sk-ant-oat01-routine");
@@ -249,5 +259,71 @@ it("keeps saved headers when a routine webhook is edited", async () => {
 	fireEvent.click(card().getByRole("button", { name: "Replace headers" }));
 	expect(
 		card().getByRole("button", { name: "Add anthropic-version" }),
+	).toBeDefined();
+});
+
+it("signs a webhook the way the receiver's library checks, and changes style keeping the secret", async () => {
+	const { received, agent } = await boot();
+	window.history.replaceState(null, "", `#/agents/${agent.id}`);
+	render(
+		<StrictMode>
+			<App />
+		</StrictMode>,
+	);
+	await screen.findByRole("region", { name: "Webhook" });
+	const card = () => within(screen.getByRole("region", { name: "Webhook" }));
+	fireEvent.click(await card().findByRole("button", { name: "Add webhook" }));
+	type(card().getByLabelText("URL"), "https://hooks.example.com/github");
+	changeControl(card().getByLabelText("Signature style"), {
+		target: { value: "github" },
+	});
+	expect(card().getByLabelText("Signature style").textContent).toContain(
+		"GitHub",
+	);
+	expect(
+		card().getByText(/^Sends X-Hub-Signature-256: sha256=<hex>/),
+	).toBeDefined();
+	fireEvent.click(card().getByRole("button", { name: "Add webhook" }));
+
+	const secret = (
+		(await card().findByLabelText("Signing secret")) as HTMLTextAreaElement
+	).value;
+	expect(secret).toMatch(/^whsec_/);
+	expect(card().getByText(/came from this gateway \(GitHub,/)).toBeDefined();
+	fireEvent.click(
+		card().getByRole("button", { name: "I’ve saved this secret" }),
+	);
+	expect(facts(card(), "Signature")).toBe("GitHub (X-Hub-Signature-256)");
+
+	fireEvent.click(card().getByRole("button", { name: "Send test" }));
+	await card().findByText(/^Test delivered/);
+	expect(received[0].headers["x-hub-signature-256"]).toMatch(
+		/^sha256=[0-9a-f]{64}$/,
+	);
+	expect(received[0].headers["x-github-event"]).toBe("agent.wake");
+	expect(received[0].headers["webhook-signature"]).toBeUndefined();
+
+	fireEvent.click(card().getByRole("button", { name: "Edit webhook" }));
+	changeControl(card().getByLabelText("Signature style"), {
+		target: { value: "stripe" },
+	});
+	expect(card().getByText(/The signing secret stays the same/)).toBeDefined();
+	fireEvent.click(card().getByRole("button", { name: "Save webhook" }));
+	await waitFor(() =>
+		expect(facts(card(), "Signature")).toBe("Stripe (Stripe-Signature)"),
+	);
+	// The secret was kept, so none is shown.
+	expect(card().queryByLabelText("Signing secret")).toBeNull();
+	expect(facts(card(), "Signing secret")).toBe(`${secret.slice(0, 10)}…`);
+
+	fireEvent.click(card().getByRole("button", { name: "Send test" }));
+	await waitFor(() => expect(received).toHaveLength(2));
+	expect(received[1].headers["stripe-signature"]).toMatch(
+		/^t=\d+,v1=[0-9a-f]{64}$/,
+	);
+	expect(received[1].headers["x-hub-signature-256"]).toBeUndefined();
+	const history = within(screen.getByRole("region", { name: "History" }));
+	expect(
+		await history.findByText("Webhook changed: signed as Stripe."),
 	).toBeDefined();
 });

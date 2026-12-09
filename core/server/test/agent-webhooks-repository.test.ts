@@ -83,6 +83,25 @@ describe.each(contracts)("%s agent webhook repository", (_name, make) => {
 		await repository.close();
 	});
 
+	it("keeps a webhook's signature style, and its absence on an older one", async () => {
+		const repository = make();
+		const workspace = randomUUID();
+		const github = webhook(workspace, { signatureStyle: "github" });
+		const older = webhook(workspace);
+		await repository.insert(github);
+		await repository.insert(older);
+		expect(await repository.get(workspace, github.agentId)).toEqual(github);
+		const read = await repository.get(workspace, older.agentId);
+		expect(read).toEqual(older);
+		expect(read && "signatureStyle" in read).toBe(false);
+		const next = { ...github, signatureStyle: "stripe" as const, version: 2 };
+		expect(await repository.replace(next, 1)).toBe(true);
+		expect(await repository.get(workspace, github.agentId)).toMatchObject({
+			signatureStyle: "stripe",
+		});
+		await repository.close();
+	});
+
 	it("replaces only the version it read", async () => {
 		const repository = make();
 		const workspace = randomUUID();

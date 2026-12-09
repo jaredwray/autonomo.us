@@ -117,6 +117,22 @@ const verify = (secret: string, post: Received) => {
 		.digest("base64");
 	return post.headers["webhook-signature"] === `v1,${expected}`;
 };
+/** Checks a GitHub-style signature: the hex HMAC of the body, keyed by the text. */
+const verifyGitHub = (secret: string, post: Received) =>
+	post.headers["x-hub-signature-256"] ===
+	`sha256=${createHmac("sha256", secret).update(post.raw).digest("hex")}`;
+/** Checks a Stripe-style signature as Stripe's constructEvent does. */
+const verifyStripe = (secret: string, post: Received) => {
+	const parts = Object.fromEntries(
+		(post.headers["stripe-signature"] ?? "")
+			.split(",")
+			.map((part) => part.split("=", 2)),
+	);
+	const expected = createHmac("sha256", secret)
+		.update(`${parts.t}.${post.raw}`)
+		.digest("hex");
+	return parts.t === post.headers["webhook-timestamp"] && parts.v1 === expected;
+};
 
 describe("agent webhook settings", () => {
 	it("lets a workspace admin set one up, change it, and read it without secrets", async () => {
@@ -134,6 +150,7 @@ describe("agent webhook settings", () => {
 			events: ["proposals"],
 			hasAuthKey: true,
 			headerNames: ["anthropic-version"],
+			signatureStyle: "standard",
 			secretPrefix: `${created.secret.slice(0, 10)}…`,
 			pendingEvents: 0,
 		});
@@ -220,6 +237,20 @@ describe("agent webhook settings", () => {
 			[
 				{
 					url: "https://hooks.example.com/x",
+					headers: [{ name: "Stripe-Signature", value: "t=1,v1=forged" }],
+				},
+				"sets Stripe-Signature itself",
+			],
+			[
+				{
+					url: "https://hooks.example.com/x",
+					headers: [{ name: "X-Hub-Signature-256", value: "sha256=forged" }],
+				},
+				"sets X-Hub-Signature-256 itself",
+			],
+			[
+				{
+					url: "https://hooks.example.com/x",
 					authKey: "key",
 					headers: [{ name: "Authorization", value: "Bearer other" }],
 				},
@@ -252,6 +283,78 @@ describe("agent webhook settings", () => {
 		expect(
 			await create({ url: "https://hooks.example.com/x", events: [] }),
 		).toMatchObject({ status: 400 });
+		expect(
+			await create({
+				url: "https://hooks.example.com/x",
+				signatureStyle: "sha1",
+			}),
+		).toMatchObject({ status: 400 });
+	});
+
+	it("signs in the style the receiver's library checks, and keeps the secret when it changes", async () => {
+		const { agent, ok, hook, hooks, refused } = await start();
+		const scout = await agent("Scout");
+		const created = await hook(scout.id, {
+			url: "https://hooks.example.com/scout",
+			signatureStyle: "github",
+		});
+		expect(created.secret).toMatch(/^whsec_/);
+		expect(created.webhook.signatureStyle).toBe("github");
+		expect(
+			(await ok<AgentWebhookDetails>("GET", `/v1/agents/${scout.id}/webhook`))
+				.webhook?.signatureStyle,
+		).toBe("github");
+
+		await ok("POST", `/v1/agents/${scout.id}/webhook/test`);
+		const github = hooks.received[0];
+		expect(verifyGitHub(created.secret, github)).toBe(true);
+		expect(github.headers["x-github-event"]).toBe("agent.wake");
+		expect(github.headers["x-github-delivery"]).toBe(
+			github.headers["webhook-id"],
+		);
+		expect(github.headers["webhook-signature"]).toBeUndefined();
+		expect(github.headers["stripe-signature"]).toBeUndefined();
+
+		const changed = await ok<AgentWebhook>(
+			"PATCH",
+			`/v1/agents/${scout.id}/webhook`,
+			{ body: { signatureStyle: "stripe" } },
+		);
+		expect(changed).toMatchObject({
+			signatureStyle: "stripe",
+			secretPrefix: created.webhook.secretPrefix,
+		});
+		await ok("POST", `/v1/agents/${scout.id}/webhook/test`);
+		const stripe = hooks.received[1];
+		expect(verifyStripe(created.secret, stripe)).toBe(true);
+		expect(stripe.headers["webhook-signature"]).toBeUndefined();
+		expect(stripe.headers["x-hub-signature-256"]).toBeUndefined();
+
+		await ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
+			body: { signatureStyle: "standard" },
+		});
+		await ok("POST", `/v1/agents/${scout.id}/webhook/test`);
+		expect(verify(created.secret, hooks.received[2])).toBe(true);
+
+		for (const signatureStyle of [null, "sha1"])
+			expect(
+				await refused("PATCH", `/v1/agents/${scout.id}/webhook`, {
+					body: { signatureStyle },
+				}),
+			).toMatchObject({ status: 400 });
+
+		const history = (
+			await ok<AgentTokenSettings>("GET", "/v1/agent-tokens")
+		).actions
+			.filter((action) => action.tokenId === scout.id)
+			.map((action) => action.detail);
+		expect(history).toEqual(
+			expect.arrayContaining([
+				"Webhook added: POSTs to hooks.example.com on proposal decisions. Signed as GitHub.",
+				"Webhook changed: signed as Stripe.",
+				"Webhook changed: signed as Standard Webhooks.",
+			]),
+		);
 	});
 
 	it("is for workspace admins, and only for agents that use MCP", async () => {

@@ -6,6 +6,7 @@ import {
 	type AgentWebhookDisabledReason,
 	type AgentWebhookEventGroup,
 	agentWakeEventGroup,
+	agentWebhookSignatureStyle,
 	orderedAgentWebhookGroups,
 } from "@autonomo.us/common";
 import type { StoredAgentWebhook, StoredDelivery } from "./repository.js";
@@ -387,6 +388,7 @@ export function publicWebhook(webhook: StoredAgentWebhook): AgentWebhook {
 		disabledReason: webhook.disabledReason,
 		hasAuthKey: webhook.authKey !== null,
 		headerNames: webhook.headers.map((header) => header.name),
+		signatureStyle: agentWebhookSignatureStyle(webhook.signatureStyle),
 		secretPrefix: `${webhook.secret.slice(0, 10)}…`,
 		consecutiveFailures: webhook.consecutiveFailures,
 		lastDeliveryAt: webhook.lastDeliveryAt,
