@@ -213,7 +213,6 @@ describe("an agent's web scope", () => {
 				id={BOT}
 				admin
 				choices={CHOICES}
-				created={false}
 				onSaved={() => {}}
 				onDeleted={() => {}}
 				onError={() => {}}
@@ -262,7 +261,6 @@ describe("an agent's web scope", () => {
 				id={BOT}
 				admin={false}
 				choices={CHOICES}
-				created={false}
 				onSaved={() => {}}
 				onDeleted={() => {}}
 				onError={() => {}}
@@ -290,7 +288,6 @@ describe("an agent's web scope", () => {
 				id={BOT}
 				admin
 				choices={CHOICES}
-				created={false}
 				onSaved={() => {}}
 				onDeleted={() => {}}
 				onError={() => {}}
