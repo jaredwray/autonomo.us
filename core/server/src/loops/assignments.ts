@@ -51,8 +51,11 @@ export class LoopsAssignments {
 		private readonly now: () => number = Date.now,
 		/** Makes a run's board card show the run. */
 		private readonly project?: (record: RunRecord) => Promise<void>,
+		/** Decides the loops setting for a workspace stored before it existed. */
+		private readonly decide?: (workspaceId: string) => Promise<unknown>,
 	) {}
 	private backfilled = false;
+	private decided = false;
 	async list(
 		workspaceId: string,
 		actor: OrgActorRef,
@@ -177,9 +180,26 @@ export class LoopsAssignments {
 					});
 				}
 			} finally {
-				if (this.notify)
-					await this.processDue("wakeAt", (row) => this.deliver(row));
+				try {
+					if (this.notify)
+						await this.processDue("wakeAt", (row) => this.deliver(row));
+				} finally {
+					await this.decideOnce();
+				}
 			}
 		}
+	}
+
+	/**
+	 * Once per gateway, decides the loops setting for every workspace that
+	 * has loops, so one stored before the setting shows it on without
+	 * waiting for someone to use loops.
+	 */
+	private async decideOnce() {
+		const decide = this.decide;
+		if (!decide || this.decided) return;
+		for (const workspaceId of await this.repository.workspacesWithLoops())
+			await decide(workspaceId);
+		this.decided = true;
 	}
 }

@@ -180,6 +180,7 @@ export type {
 	CreateLoop,
 	LoopDetail,
 	LoopMetric,
+	LoopMetricInput,
 	LoopMetricPoint,
 	LoopObservation,
 	LoopObservationInput,
@@ -190,10 +191,13 @@ export type {
 	LoopSamplesPage,
 	LoopSourceActor,
 	LoopStep,
+	LoopStepInput,
 	LoopSummary,
 	LoopWorkflow,
+	LoopWorkflowInput,
 	PublishLoopWorkflow,
 } from "./loops.js";
+export { LOOP_DEFAULTS } from "./loops.js";
 export type {
 	ActOnDecision,
 	DecisionAction,

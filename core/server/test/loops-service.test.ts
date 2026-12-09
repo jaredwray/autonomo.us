@@ -453,7 +453,7 @@ describe("workspace loops", () => {
 				f.obs("private", { evidence: "channel:private:note" }),
 			),
 		).rejects.toThrow("opaque");
-		const steps = f.spec.workflow.steps.map((s) =>
+		const steps = (f.spec.workflow.steps ?? []).map((s) =>
 			s.kind === "verify" ? { ...s, assignee: renderer } : s,
 		);
 		await expect(
@@ -469,5 +469,116 @@ describe("workspace loops", () => {
 			f.obs("two", { workRevision: "rev-3" }),
 		);
 		expect((await f.service.get(c(admin), f.id)).activeRuns).toBe(0);
+	});
+});
+
+describe("simpler loop settings", () => {
+	const short: CreateLoop = {
+		name: "Shot continuity",
+		goal: "Accept the first render",
+		metric: { direction: "at_least", target: 80 },
+		workflow: { actor: renderer, verifier: reporter },
+	};
+
+	it("creates a loop from six answers, with the caller's one position as owner", async () => {
+		const f = await setup();
+		await expect(f.service.create(c(admin), short)).rejects.toThrow(
+			"Choose the accountable position: you hold none, or more than one.",
+		);
+		const director = (await f.orgRepo.select(workspaceId, { occupant: owner }))
+			.positions[0];
+		const mine = await f.organization.position(c(admin), null, {
+			title: "Producer",
+			occupant: admin,
+			managerId: director.id,
+		});
+		const loop = await f.service.create(c(admin), short);
+		const stored = await f.repo.get(workspaceId, loop.id);
+		expect(stored).toMatchObject({
+			ownerPositionId: mine.id,
+			metric: {
+				name: "Shot continuity",
+				source: "Reported observations",
+				direction: "at_least",
+				target: 80,
+				staleAfterMinutes: 1440,
+			},
+			workflow: {
+				triggerCount: 1,
+				decisionKey: "loop-change",
+				steps: [
+					{ id: "review", kind: "decision", assignee: null },
+					{ id: "action", kind: "action", assignee: renderer },
+					{ id: "verify", kind: "verify", assignee: reporter },
+				],
+			},
+		});
+		// The preview takes the same short form.
+		const preview = await f.service.preview(c(admin), {
+			workflow: short.workflow,
+			observations: [],
+		});
+		expect(preview.route.steps[0]?.position.id).toBe(director.id);
+
+		await f.organization.position(c(admin), null, {
+			title: "Second hat",
+			occupant: admin,
+		});
+		await expect(f.service.create(c(admin), short)).rejects.toThrow(
+			"you hold none, or more than one",
+		);
+	});
+
+	it("refuses the same actor and verifier, and a default rule that reaches nobody", async () => {
+		const f = await setup();
+		await f.organization.position(c(admin), null, {
+			title: "Producer",
+			occupant: admin,
+		});
+		await expect(
+			f.service.create(c(admin), {
+				...short,
+				workflow: { actor: renderer, verifier: renderer },
+			}),
+		).rejects.toThrow("independent");
+		// Nobody is above the producer and no rule is saved for the default key.
+		await expect(f.service.create(c(admin), short)).rejects.toThrow(
+			"Choose a decision rule: nobody is above the accountable position.",
+		);
+		// Naming a saved rule is the fix.
+		await expect(
+			f.service.create(c(admin), {
+				...short,
+				workflow: { ...short.workflow, decisionKey: "continuity" },
+			}),
+		).resolves.toMatchObject({ workflow: { decisionKey: "continuity" } });
+	});
+
+	it("stores a full payload exactly as before", async () => {
+		const f = await setup();
+		const { id: _id, ...stored } = (await f.repo.get(
+			workspaceId,
+			f.id,
+		)) as NonNullable<Awaited<ReturnType<typeof f.repo.get>>>;
+		expect(stored).toEqual({
+			workspaceId,
+			version: 1,
+			name: f.spec.name,
+			goal: f.spec.goal,
+			ownerPositionId: f.spec.ownerPositionId,
+			ownerName: "Studio director",
+			metric: f.spec.metric,
+			workflow: f.spec.workflow,
+		});
+	});
+
+	it("keeps the current trigger count and decision key on a publish that leaves them out", async () => {
+		const f = await setup();
+		const published = await f.service.publish(c(admin), f.id, {
+			expectedVersion: 1,
+			workflow: { steps: f.spec.workflow.steps },
+		});
+		expect(published.workflow).toEqual(f.spec.workflow);
+		expect(published.version).toBe(2);
 	});
 });

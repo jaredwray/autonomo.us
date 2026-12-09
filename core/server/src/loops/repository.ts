@@ -1,5 +1,5 @@
 import type {
-	CreateLoop,
+	LoopMetric,
 	LoopObservation,
 	LoopRun,
 	LoopWorkflow,
@@ -16,7 +16,12 @@ import {
 export const LOOP_COLLECTION = "workspace_loops";
 export const LOOP_OBSERVATIONS_COLLECTION = "workspace_loop_observations";
 export const LOOP_RUNS_COLLECTION = "workspace_loop_runs";
-export type Definition = CreateLoop & {
+export type Definition = {
+	name: string;
+	goal: string;
+	ownerPositionId: string;
+	metric: LoopMetric;
+	workflow: LoopWorkflow;
 	id: string;
 	workspaceId: string;
 	version: number;
@@ -72,6 +77,8 @@ export interface LoopRepository {
 	): Promise<void>;
 	/** Marks active runs stored before board cards so the sweep gives them one. */
 	backfillBoardSync(): Promise<void>;
+	/** Every workspace that has at least one loop. */
+	workspacesWithLoops(): Promise<string[]>;
 	list(w: string): Promise<Definition[]>;
 	get(w: string, id: string): Promise<Definition | null>;
 	save(definition: Definition, expected: number): Promise<boolean>;
@@ -251,6 +258,11 @@ export class MemoryLoopRepository implements LoopRepository {
 	) {
 		const found = this.stored(row);
 		if (found) found[field] = null;
+	}
+	async workspacesWithLoops() {
+		return [
+			...new Set([...this.definitions.values()].map((d) => d.workspaceId)),
+		].sort();
 	}
 	async backfillBoardSync() {
 		for (const row of this.records.values())
@@ -581,6 +593,10 @@ export class MongoLoopRepository implements LoopRepository {
 		await this.work().updateOne(this.sameRunRevision(row), {
 			$set: { [field]: null },
 		});
+	}
+	async workspacesWithLoops() {
+		await this.ready();
+		return ((await this.defs().distinct("workspaceId")) as string[]).sort();
 	}
 	async backfillBoardSync() {
 		await this.ready();

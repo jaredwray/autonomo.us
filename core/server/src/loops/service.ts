@@ -14,6 +14,7 @@ import type {
 	LoopSourceActor,
 	LoopSummary,
 	LoopWorkflow,
+	LoopWorkflowInput,
 	PublishLoopWorkflow,
 } from "@autonomo.us/common";
 import {
@@ -29,6 +30,7 @@ import {
 } from "../organization/repository.js";
 import { ServiceError } from "../service-error.js";
 import { loopExecutionKey } from "./assignments.js";
+import { completeMetric, completeWorkflow } from "./defaults.js";
 import { previewTriggers } from "./preview.js";
 import type { Definition, LoopRepository, RunRecord } from "./repository.js";
 
@@ -147,8 +149,10 @@ export class LoopsService {
 	}
 	private async workflow(
 		w: string,
-		input: LoopWorkflow,
+		sent: LoopWorkflowInput,
+		current?: LoopWorkflow,
 	): Promise<LoopWorkflow> {
+		const input = completeWorkflow(sent, current);
 		if (
 			!input ||
 			!Array.isArray(input.steps) ||
@@ -231,9 +235,26 @@ export class LoopsService {
 				);
 		return { triggerCount, decisionKey: key, steps };
 	}
-	private async occupiedOwner(w: string, positionId: unknown) {
-		const id = boundedText(positionId, "Owner position", 100),
-			owner = await this.owner(w, id);
+	/** The caller's one occupied position, when they hold exactly one. */
+	private async ownPosition(c: OrgCaller) {
+		const { positions } = await this.orgRepo.select(c.workspaceId, {
+			occupant: c.actor,
+			active: true,
+			limit: 2,
+		});
+		if (positions.length !== 1)
+			throw new ServiceError(
+				"Choose the accountable position: you hold none, or more than one.",
+			);
+		return positions[0].id;
+	}
+	private async occupiedOwner(c: OrgCaller, positionId: unknown) {
+		const w = c.workspaceId;
+		const id =
+			positionId === undefined
+				? await this.ownPosition(c)
+				: boundedText(positionId, "Owner position", 100);
+		const owner = await this.owner(w, id);
 		if (
 			!owner?.occupant ||
 			!(await this.directory.resolve(w, owner.occupant))?.use
@@ -245,10 +266,7 @@ export class LoopsService {
 	}
 	async preview(c: OrgCaller, input: LoopPreviewInput): Promise<LoopPreview> {
 		await this.access(c, true);
-		const owner = await this.occupiedOwner(
-			c.workspaceId,
-			input?.ownerPositionId,
-		);
+		const owner = await this.occupiedOwner(c, input?.ownerPositionId);
 		const workflow = await this.workflow(c.workspaceId, input.workflow);
 		const results = previewTriggers(input.observations, workflow.triggerCount);
 		const route = await this.organization.preview(c, {
@@ -261,12 +279,9 @@ export class LoopsService {
 		await this.access(c, true);
 		const name = boundedText(input?.name, "Loop name", 160),
 			goal = boundedText(input?.goal, "Goal", 2000);
-		const owner = await this.occupiedOwner(
-			c.workspaceId,
-			input?.ownerPositionId,
-		);
+		const owner = await this.occupiedOwner(c, input?.ownerPositionId);
 		const ownerPositionId = owner.id;
-		const m = input.metric;
+		const m = completeMetric(input.metric, name);
 		if (!m || !["at_least", "at_most"].includes(m.direction))
 			throw new ServiceError(
 				"Choose a metric direction and a target between 0 and 100 percent.",
@@ -283,13 +298,26 @@ export class LoopsService {
 				"Staleness threshold",
 			),
 		};
+		const workflow = await this.workflow(c.workspaceId, input.workflow);
+		// The default decision rule goes to the owner's manager. Refuse a loop
+		// whose decisions would reach nobody rather than stall its first run.
+		if (input.workflow?.decisionKey === undefined) {
+			const route = await this.organization.preview(c, {
+				requesterPositionId: ownerPositionId,
+				decisionKey: workflow.decisionKey,
+			});
+			if (route.steps.length === 0)
+				throw new ServiceError(
+					"Choose a decision rule: nobody is above the accountable position.",
+				);
+		}
 		const d: Definition = {
 			name,
 			goal,
 			ownerPositionId,
 			ownerName: owner.title,
 			metric,
-			workflow: await this.workflow(c.workspaceId, input.workflow),
+			workflow,
 			version: 1,
 			id: randomUUID(),
 			workspaceId: c.workspaceId,
@@ -305,7 +333,11 @@ export class LoopsService {
 		await this.access(c, true);
 		const d = await this.definition(c.workspaceId, id);
 		if (d.version !== input?.expectedVersion) throw conflict();
-		const workflow = await this.workflow(c.workspaceId, input.workflow);
+		const workflow = await this.workflow(
+			c.workspaceId,
+			input.workflow,
+			d.workflow,
+		);
 		const metric = { ...d.metric };
 		if (input.target !== undefined) metric.target = targetPercent(input.target);
 		if (input.staleAfterMinutes !== undefined)

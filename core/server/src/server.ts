@@ -45,6 +45,7 @@ import { registerDashboard } from "./dashboard.js";
 import { FailoverPolicyStore } from "./failover.js";
 import { GatewayData } from "./gateway-data.js";
 import { LoopsAssignments } from "./loops/assignments.js";
+import { LoopsFeature } from "./loops/feature.js";
 import { loopsToolSet } from "./loops/mcp.js";
 import {
 	MemoryLoopRepository,
@@ -530,6 +531,7 @@ export function createServer(options: CreateServerOptions = {}) {
 	const loopRepo = mongo
 		? new MongoLoopRepository(mongo)
 		: new MemoryLoopRepository();
+	const loopsFeature = new LoopsFeature(workspaces, loopRepo);
 	const loops: LoopsService = new LoopsService(
 		loopRepo,
 		organization,
@@ -552,6 +554,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			: undefined,
 		undefined,
 		(row) => loopCards.project(row),
+		(workspaceId) => loopsFeature.enabled(workspaceId),
 	);
 	let orgSweep: Promise<void> | undefined;
 	let nextOrgSweep = 0;
@@ -594,7 +597,7 @@ export function createServer(options: CreateServerOptions = {}) {
 	board.useLoopSteps(loopCards);
 	const toolSets = [
 		organizationToolSet(organization),
-		loopsToolSet(loops, assignments),
+		loopsToolSet(loops, assignments, loopsFeature),
 		boardToolSet(board, threads),
 		synapseToolSet(synapse, {
 			features: knowledge,
@@ -782,7 +785,12 @@ export function createServer(options: CreateServerOptions = {}) {
 					agentWebhooks.onProposalDecided(workspaceId, proposal),
 			});
 			scoped.register(organizationRoutes, { organization });
-			scoped.register(loopsRoutes, { loops, organization, assignments });
+			scoped.register(loopsRoutes, {
+				loops,
+				organization,
+				assignments,
+				feature: loopsFeature,
+			});
 			scoped.register(boardRoutes, { board, threads });
 			scoped.register(botRoutes, { bots, webRequests: botWebRequests });
 			scoped.register(webRoutes, {

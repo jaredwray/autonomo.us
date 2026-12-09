@@ -8,6 +8,7 @@ import type {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requestWorkspace, signedInMember } from "../auth/access.js";
 import type { LoopsAssignments } from "../loops/assignments.js";
+import type { LoopsFeature } from "../loops/feature.js";
 import type { LoopsService } from "../loops/service.js";
 import type { OrganizationService } from "../organization/organization.js";
 import { agentRouteErrors } from "./agents.js";
@@ -23,31 +24,39 @@ const object = (
 	required,
 });
 const actor = object({ kind: { enum: ["user", "agent"] }, id: text });
-const workflow = object({
-	triggerCount: { type: "integer", minimum: 1 },
-	decisionKey: text,
-	steps: {
-		type: "array",
-		minItems: 1,
-		items: object(
-			{
-				id: text,
-				kind: { enum: ["decision", "action", "task", "verify"] },
-				name: text,
-				assignee: { anyOf: [actor, { type: "null" }] },
-				maxCostCents: { type: "integer", minimum: 0 },
-			},
-			["id", "kind", "name", "assignee"],
-		),
+const workflow = object(
+	{
+		triggerCount: { type: "integer", minimum: 1 },
+		decisionKey: text,
+		steps: {
+			type: "array",
+			minItems: 1,
+			items: object(
+				{
+					id: text,
+					kind: { enum: ["decision", "action", "task", "verify"] },
+					name: text,
+					assignee: { anyOf: [actor, { type: "null" }] },
+					maxCostCents: { type: "integer", minimum: 0 },
+				},
+				["kind", "name"],
+			),
+		},
+		actor,
+		verifier: actor,
 	},
-});
-const metric = object({
-	name: text,
-	source: text,
-	direction: { enum: ["at_least", "at_most"] },
-	target: { type: "number", minimum: 0, maximum: 100 },
-	staleAfterMinutes: { type: "integer", minimum: 1 },
-});
+	[],
+);
+const metric = object(
+	{
+		name: text,
+		source: text,
+		direction: { enum: ["at_least", "at_most"] },
+		target: { type: "number", minimum: 0, maximum: 100 },
+		staleAfterMinutes: { type: "integer", minimum: 1 },
+	},
+	["direction", "target"],
+);
 const observation = object(
 	{
 		eventId: text,
@@ -90,14 +99,20 @@ export async function loopsRoutes(
 		loops,
 		organization,
 		assignments,
+		feature,
 	}: {
 		loops: LoopsService;
 		organization: OrganizationService;
 		assignments: LoopsAssignments;
+		feature: LoopsFeature;
 	},
 ) {
 	agentRouteErrors(server);
-	server.get("/loops", async (request) => {
+	// Every route but the two run routes needs loops on: runs already started
+	// finish when loops are turned off.
+	const preHandler = async (request: FastifyRequest) =>
+		feature.require(requestWorkspace(request).id);
+	server.get("/loops", { preHandler }, async (request) => {
 		const context = caller(request);
 		const [rows, pendingDecisions] = await Promise.all([
 			loops.list(context),
@@ -109,21 +124,25 @@ export async function loopsRoutes(
 		"/loops/preview",
 		{
 			schema: {
-				body: object({
-					ownerPositionId: text,
-					workflow,
-					observations: {
-						type: "array",
-						maxItems: 100,
-						items: object({
-							eventId: text,
-							workId: text,
-							workRevision: text,
-							trigger: { type: "boolean" },
-						}),
+				body: object(
+					{
+						ownerPositionId: text,
+						workflow,
+						observations: {
+							type: "array",
+							maxItems: 100,
+							items: object({
+								eventId: text,
+								workId: text,
+								workRevision: text,
+								trigger: { type: "boolean" },
+							}),
+						},
 					},
-				}),
+					["workflow", "observations"],
+				),
 			},
+			preHandler,
 		},
 		(r) => loops.preview(caller(r), r.body),
 	);
@@ -131,14 +150,18 @@ export async function loopsRoutes(
 		"/loops",
 		{
 			schema: {
-				body: object({
-					name: text,
-					goal: text,
-					ownerPositionId: text,
-					metric,
-					workflow,
-				}),
+				body: object(
+					{
+						name: text,
+						goal: text,
+						ownerPositionId: text,
+						metric,
+						workflow,
+					},
+					["name", "goal", "metric", "workflow"],
+				),
 			},
+			preHandler,
 		},
 		async (r, reply) =>
 			reply.code(201).send(await loops.create(caller(r), r.body)),
@@ -155,6 +178,7 @@ export async function loopsRoutes(
 					[],
 				),
 			},
+			preHandler,
 		},
 		(r) => {
 			const c = caller(r);
@@ -182,6 +206,7 @@ export async function loopsRoutes(
 					["day"],
 				),
 			},
+			preHandler,
 		},
 		(r) =>
 			loops.samples(
@@ -192,7 +217,7 @@ export async function loopsRoutes(
 				r.query.limit,
 			),
 	);
-	server.get<{ Params: LoopParams }>("/loops/:id", (r) =>
+	server.get<{ Params: LoopParams }>("/loops/:id", { preHandler }, (r) =>
 		loops.get(caller(r), r.params.id),
 	);
 	server.get<{ Params: LoopParams & { runId: string } }>(
@@ -213,6 +238,7 @@ export async function loopsRoutes(
 					["expectedVersion", "workflow"],
 				),
 			},
+			preHandler,
 		},
 		(r) => loops.publish(caller(r), r.params.id, r.body),
 	);
@@ -220,6 +246,7 @@ export async function loopsRoutes(
 		"/loops/:id/observations",
 		{
 			schema: { body: observation },
+			preHandler,
 		},
 		(r) => {
 			const source =

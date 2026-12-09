@@ -195,6 +195,8 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	["GET /v1/models/catalog", { scope: "instance", token: "models:read" }],
 	["GET /v1/workspaces/:workspace", workspace("workspace:read", true)],
 	["PATCH /v1/workspaces/:workspace", workspace("workspace:update")],
+	// What a workspace has turned on, such as loops.
+	["PUT /v1/workspaces/:workspace/features", workspace("workspace:update")],
 	["POST /v1/workspaces/:workspace/archive", workspace("workspace:lifecycle")],
 	[
 		"POST /v1/workspaces/:workspace/unarchive",
