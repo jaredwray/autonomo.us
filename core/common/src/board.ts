@@ -239,6 +239,8 @@ export const BOARD_THREAD_LIMITS = {
 	previewLength: 240,
 	/** Messages one read returns at most. */
 	readPage: 50,
+	/** Threads one list returns at most, latest first. */
+	listed: 300,
 } as const;
 
 export type BoardThreadMessage = {

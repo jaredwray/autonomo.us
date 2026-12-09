@@ -214,11 +214,18 @@ function CardThreads({
 }) {
 	const [threads, setThreads] = useState<BoardThreadSummary[] | null>(null);
 	const [starting, setStarting] = useState(false);
+	// Only the latest read started is shown: an older answer that arrives
+	// last must not put back the list a newer one replaced.
+	const loads = useRef(0);
 	const load = useCallback(
-		(signal?: AbortSignal) =>
-			fetchBoardThreads({ card, status: "all" }, signal)
-				.then((result) => setThreads(result.threads))
-				.catch(() => {}),
+		(signal?: AbortSignal) => {
+			const started = ++loads.current;
+			return fetchBoardThreads({ card, status: "all" }, signal)
+				.then((result) => {
+					if (started === loads.current) setThreads(result.threads);
+				})
+				.catch(() => {});
+		},
 		[card],
 	);
 	useEffect(() => {

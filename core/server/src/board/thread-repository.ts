@@ -1,7 +1,8 @@
-import type {
-	BoardActor,
-	BoardThreadMessage,
-	BoardThreadParticipant,
+import {
+	BOARD_THREAD_LIMITS,
+	type BoardActor,
+	type BoardThreadMessage,
+	type BoardThreadParticipant,
 } from "@autonomo.us/common";
 import { isDuplicateKey, type MongoConnection } from "../mongo.js";
 import { BOARD_COUNTERS_COLLECTION } from "./repository.js";
@@ -58,10 +59,11 @@ export interface BoardThreadRepository {
 	get(workspaceId: string, number: number): Promise<StoredThread | null>;
 	/** Replaces the thread while it still has revision `expected`. */
 	save(thread: StoredThread, expected: number): Promise<boolean>;
-	/** Latest first. */
+	/** Latest first, at most `limit`. */
 	list(
 		workspaceId: string,
 		filter: ThreadFilter,
+		limit?: number,
 	): Promise<StoredThreadSummary[]>;
 	countOpen(
 		workspaceId: string,
@@ -138,11 +140,16 @@ export class MemoryBoardThreadRepository implements BoardThreadRepository {
 			.filter((thread) => thread.workspaceId === workspaceId)
 			.map(summary);
 	}
-	async list(workspaceId: string, filter: ThreadFilter) {
+	async list(
+		workspaceId: string,
+		filter: ThreadFilter,
+		limit = BOARD_THREAD_LIMITS.listed,
+	) {
 		return structuredClone(
 			this.in(workspaceId)
 				.filter((thread) => matches(thread, filter))
-				.sort(latest),
+				.sort(latest)
+				.slice(0, limit),
 		);
 	}
 	async countOpen(
@@ -261,7 +268,11 @@ export class MongoBoardThreadRepository implements BoardThreadRepository {
 		);
 		return result.matchedCount === 1;
 	}
-	async list(workspaceId: string, filter: ThreadFilter) {
+	async list(
+		workspaceId: string,
+		filter: ThreadFilter,
+		limit = BOARD_THREAD_LIMITS.listed,
+	) {
 		await this.ready();
 		return this.threads()
 			.find<StoredThreadSummary>(
@@ -278,6 +289,7 @@ export class MongoBoardThreadRepository implements BoardThreadRepository {
 				{ projection: { _id: 0, messages: 0 } },
 			)
 			.sort({ updatedAt: -1, number: -1 })
+			.limit(limit)
 			.toArray();
 	}
 	async countOpen(

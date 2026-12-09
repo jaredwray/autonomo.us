@@ -29,9 +29,13 @@ export class LoopsFeature {
 			"loops",
 			had,
 			"Gateway",
+			// An admin who chose meanwhile keeps their choice.
 			had
-				? { detail: "Loops left on: this workspace already had loops." }
-				: { quiet: true },
+				? {
+						detail: "Loops left on: this workspace already had loops.",
+						undecided: true,
+					}
+				: { quiet: true, undecided: true },
 		);
 		return decided.features?.loops === true;
 	}

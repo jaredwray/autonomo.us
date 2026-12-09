@@ -21,7 +21,8 @@ const errorText = (cause: unknown, fallback: string) =>
 	cause instanceof Error ? cause.message : fallback;
 
 /**
- * Who a message is for: people and agents to tell. Only they are woken. An
+ * Who a message is for. A chosen agent is woken; a chosen person sees the
+ * message as a mention on the Threads tab. An
  * agent without the grant to talk is listed and cannot be chosen, so it is
  * clear why it is missing.
  */
@@ -50,8 +51,9 @@ export function NotifyPicker({
 			</summary>
 			<fieldset aria-labelledby={`${id}-summary`} disabled={disabled}>
 				<p className="field-hint">
-					Up to {BOARD_THREAD_LIMITS.mentions}. Only those you choose are told;
-					everyone else in the thread sees it as unread.
+					Up to {BOARD_THREAD_LIMITS.mentions}. An agent you choose is woken,
+					and a person you choose sees a mention on the Threads tab. Everyone
+					else in the thread sees it as unread.
 				</p>
 				{assignees.map((option) => {
 					const key = assigneeValue(option);
@@ -117,11 +119,17 @@ export function BoardThreadPanel({
 	const [replyTo, setReplyTo] = useState<number | null>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const read = useRef(0);
+	// Loads overlap: the timer, a change here, and the list's newer revision.
+	// Only the latest one started is shown, so an older answer that arrives
+	// last cannot put back what a newer one replaced.
+	const loads = useRef(0);
 
 	const load = useCallback(
 		async (signal?: AbortSignal) => {
+			const started = ++loads.current;
 			try {
 				const next = await fetchBoardThread(id, signal);
+				if (started !== loads.current) return;
 				setThread(next);
 				setError("");
 				const last = next.lastMessage?.seq ?? 0;
@@ -131,7 +139,7 @@ export function BoardThreadPanel({
 					onChanged();
 				}
 			} catch (cause) {
-				if (!signal?.aborted)
+				if (!signal?.aborted && started === loads.current)
 					setError(errorText(cause, "Could not load the thread."));
 			}
 		},
@@ -290,6 +298,7 @@ export function BoardThreadPanel({
 											<button
 												type="button"
 												className="link-button"
+												aria-label={`Reply to ${message.by.name}, message ${message.seq}`}
 												onClick={() => setReplyTo(message.seq)}
 											>
 												Reply

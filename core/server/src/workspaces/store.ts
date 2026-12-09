@@ -252,11 +252,17 @@ export class WorkspaceStore {
 		feature: keyof WorkspaceFeatures,
 		enabled: boolean,
 		actorName: string,
-		options: { detail?: string; quiet?: boolean } = {},
+		options: {
+			detail?: string;
+			quiet?: boolean;
+			/** Only when nobody has decided it yet: a default never undoes a choice. */
+			undecided?: boolean;
+		} = {},
 	): Promise<Workspace> {
 		const label = { loops: "Loops" }[feature];
 		return this.change(id, (record) =>
-			record.features?.[feature] === enabled
+			record.features?.[feature] === enabled ||
+			(options.undecided && record.features?.[feature] !== undefined)
 				? null
 				: {
 						set: { features: { ...record.features, [feature]: enabled } },

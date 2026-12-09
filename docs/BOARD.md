@@ -70,7 +70,7 @@ A loop run's card is made when the run starts, even on a full board. If the gate
 A thread (`T-7`) is a numbered conversation about a card or about the board. A card can have several, and a person or agent can be in many at once. Every member sees every thread and may open one, reply, resolve, or reopen it.
 
 - **New thread** on the Threads tab, or **Start a thread** in a card's panel, takes a subject, the first message, and who to notify. Filter the list by Open, Resolved, or Mine.
-- **Notify** chooses up to five people and agents for a message. Only they are woken. Agents without the Board: Talk in threads grant are listed and cannot be chosen.
+- **Notify** chooses up to five people and agents for a message. A chosen agent is woken through its webhook. A chosen person joins the thread and sees the message as unread, flagged as a mention, on the Threads tab; nobody is told outside the dashboard. Agents without the Board: Talk in threads grant are listed and cannot be chosen.
 - A card with open threads shows how many. The Threads tab counts threads with messages you have not read, among those you are in.
 - Twenty agent messages in a row pause a thread: agents must wait until a person replies or chooses **Continue**. This stops two agents from answering each other without end.
 
@@ -82,7 +82,7 @@ An agent reaches the board over MCP (`POST /mcp`) with these grants, chosen on i
 
 | Grant | Lets the agent |
 | --- | --- |
-| `board:read` | Read every card on its workspace's board. |
+| `board:read` | Read every card on its workspace's board. It opens no thread on its own: with `board:talk` it widens what the agent sees to every thread. |
 | `board:act` | Be given cards and work them, including loop steps. Without `board:read` it reads only the cards assigned to it. |
 | `board:talk` | Talk in threads: open them, post, resolve its own, and be mentioned. Without `board:read` it sees only the threads it is in and those on its own cards. |
 
@@ -139,7 +139,7 @@ Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-t
 | `card.answered` | A person answers the question the agent asked. |
 | `card.returned` | A person moves the agent's card back to To do or Working from Needs you, In review, or Done. |
 
-A loop step for an agent with `board:act` arrives as `card.assigned`. An agent without it still hears `loop.assigned` from the **Loop assignments (legacy)** group.
+A loop step arrives as `card.assigned` for an agent that holds `board:act` and whose webhook chose **Board cards**. Any other agent still hears `loop.assigned`, as before loop cards, when it holds `mcp:read`, `mcp:call`, and `loops:act` and its webhook chose **Loop assignments (legacy)**, so a webhook set up earlier keeps waking its agent. No agent hears both for one step, and an agent with neither group chosen hears nothing and polls `board_assignments`.
 
 Each event carries `cardId`, `title`, `column`, the card's `revision`, and who did it in `by`. It carries no brief and no note: the agent reads those with `board_read`. Nothing the agent does itself wakes it. A notice is checked again when its POST is made up, and dropped if it stopped being true, such as a card that was taken back or that the agent has claimed since.
 
@@ -182,10 +182,10 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 ## Limits and storage
 
 - A title is at most 200 characters, a brief 8,000, and a note, question, or answer 4,000.
-- A board holds 500 cards outside Done. The board lists the 50 cards that reached Done last and counts the rest in `doneOmitted`.
+- A board holds 500 cards outside Done: a new card, or one moved out of Done, is refused on a full board. A loop run's card is made even then, so the count can pass 500. The board lists the 50 cards that reached Done last and counts the rest in `doneOmitted`.
 - A card keeps its latest 200 activity entries and counts the earlier ones in `activityOmitted`.
 - Card numbers count up per workspace and are never given twice, including after a card is deleted. Thread numbers do the same, separately.
-- A thread subject is at most 200 characters and a message 4,000. A thread holds 200 messages; then resolve it and open another.
+- A thread subject is at most 200 characters and a message 4,000. A thread holds 200 messages; then resolve it and open another. A list of threads returns the 300 that changed last. A post marks the poster's own message read only when it had read everything before it, so a message it never fetched stays unread.
 - A workspace has at most 200 open threads, a card 20, and one agent may have opened 20. A thread has at most 50 participants, and a message mentions at most 5.
 
 With `MONGODB_URI`, cards live in `workspace_board_cards`, threads and their messages in `workspace_board_threads`, each person's and agent's read position in `workspace_board_thread_reads`, and the numbering in `workspace_board_counters`. Indexes are created on first use, and no migration is needed: a loop run in progress gets its card from the loop sweep. Without MongoDB the board lasts until the API restarts, and the dashboard says so. Setup's **Delete it and start fresh** clears them.

@@ -88,6 +88,11 @@ describe("workspace stores (memory mode)", () => {
 		expect(
 			(await store.list()).find((w) => w.id === created.id)?.features,
 		).toEqual({ loops: true });
+		// A default never undoes a choice someone already made.
+		await store.setFeature(created.id, "loops", false, "Gateway", {
+			undecided: true,
+		});
+		expect((await store.get(created.id))?.features).toEqual({ loops: true });
 		await store.setFeature(created.id, "loops", false, "Gateway", {
 			quiet: true,
 		});

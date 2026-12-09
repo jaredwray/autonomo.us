@@ -457,6 +457,22 @@ export class BoardThreadsService {
 		settle(thread);
 		if (!(await this.repository.insert(thread)))
 			throw new Error(`Thread ${thread.id} was numbered twice.`);
+		// The card may have been deleted, with its threads, since it was read
+		// above: a thread that landed after that would be left about nothing.
+		if (cardId) {
+			const there = await this.board.read(caller, cardId).then(
+				() => true,
+				(error) => {
+					if (error instanceof ServiceError && error.statusCode === 404)
+						return false;
+					throw error;
+				},
+			);
+			if (!there) {
+				await this.repository.deleteByCard(workspaceId, cardId);
+				throw new ServiceError("No such card on this workspace's board.", 404);
+			}
+		}
 		await this.repository.markRead(workspaceId, actorKey(actor), number, 1);
 		await this.notify(thread, message);
 		return this.withMessages(caller, thread, thread.messages);
@@ -522,12 +538,22 @@ export class BoardThreadsService {
 			thread.revision = before + 1;
 			settle(thread);
 			if (await this.repository.save(thread, before)) {
-				await this.repository.markRead(
-					caller.workspaceId,
-					actorKey(caller.actor),
-					thread.number,
-					seq,
-				);
+				// The poster has read its own message, but not messages it never
+				// fetched: the cursor moves only when it was at the end.
+				const reader = actorKey(caller.actor);
+				const cursor =
+					(
+						await this.repository.cursors(caller.workspaceId, reader, [
+							thread.number,
+						])
+					).get(thread.number) ?? 0;
+				if (cursor >= seq - 1)
+					await this.repository.markRead(
+						caller.workspaceId,
+						reader,
+						thread.number,
+						seq,
+					);
 				await this.notify(thread, message);
 				return this.withMessages(caller, thread, [message]);
 			}

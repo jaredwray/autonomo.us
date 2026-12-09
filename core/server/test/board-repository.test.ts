@@ -98,6 +98,20 @@ describe.each(backends)("the board repository on %s", (_name, make, run) => {
 		expect(await repository.get(workspace, 1)).toBeNull();
 	});
 
+	test("gives a loop run one card when two are inserted at once", async () => {
+		const repository = make();
+		const workspace = randomUUID();
+		const loop = { runId: "run-1" } as StoredCard["loop"];
+		const made = await Promise.all([
+			repository.insert(card(workspace, 1, { loop })),
+			repository.insert(card(workspace, 2, { loop })),
+		]);
+		expect(made.filter(Boolean)).toHaveLength(1);
+		expect((await repository.open(workspace)).length).toBe(1);
+		// Another workspace's run with the same id is its own.
+		expect(await repository.insert(card(randomUUID(), 1, { loop }))).toBe(true);
+	});
+
 	test("lists open cards by number and Done by when it was reached", async () => {
 		const repository = make();
 		const workspace = randomUUID();

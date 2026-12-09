@@ -9,6 +9,9 @@
 - **Edit workflow keeps the full form** (`WorkflowEditor`): every setting is shown, so nothing set is hidden and there is no Advanced section to expand there. Only **New loop** has the six-field form.
 - **`loops_read` with a `runId` is not gated,** like the run routes, so an agent can still read a run in progress after loops are turned off.
 - **`GET /board/threads` also takes `mine`,** for the Threads tab's Mine filter.
+- **`loop.assigned` is withheld only from an agent that is woken about its cards:** it holds `mcp:read`, `mcp:call`, and `board:act`, and its webhook chose Board cards. Decision 3 and section 1.6 said "lacks `board:act`", which would have silenced an agent with both grants whose webhook chose only Loop assignments.
+- **An agent that decides a run's case and is also its action assignee is woken** with `card.assigned`: it decided through the organization tools and has not seen the card.
+- **A post moves the poster's read cursor only when it had read everything before it,** and a thread list returns the 300 threads that changed last (`BOARD_THREAD_LIMITS.listed`).
 - The test helper that turns loops on is `startChannels({ loops })` in `core/server/test/channel-helpers.ts`, which the gateway suites already use.
 
 ## Decisions in one page

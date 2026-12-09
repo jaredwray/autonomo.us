@@ -60,8 +60,16 @@ export class MemoryBoardRepository implements BoardRepository {
 	async insert(card: StoredCard) {
 		const id = key(card.workspaceId, card.number);
 		if (this.cards.has(id)) return false;
-		if (card.loop && (await this.byLoopRun(card.workspaceId, card.loop.runId)))
-			return false;
+		// Checked with no await before the write: two projections of one run
+		// at once must not both get a card.
+		const runId = card.loop?.runId;
+		if (runId !== undefined)
+			for (const other of this.cards.values())
+				if (
+					other.workspaceId === card.workspaceId &&
+					other.loop?.runId === runId
+				)
+					return false;
 		this.cards.set(id, structuredClone(card));
 		return true;
 	}

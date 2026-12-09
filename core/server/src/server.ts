@@ -22,7 +22,7 @@ import {
 import { AccountStore } from "./auth/accounts.js";
 import { AgentTokenStore } from "./auth/agent-tokens.js";
 import { ApiTokenStore } from "./auth/tokens.js";
-import { boardDirectory } from "./board/directory.js";
+import { BOARD_WORK_GRANTS, boardDirectory } from "./board/directory.js";
 import { LoopCards } from "./board/loop-cards.js";
 import { boardToolSet } from "./board/mcp.js";
 import {
@@ -333,10 +333,22 @@ export function createServer(options: CreateServerOptions = {}) {
 			);
 		},
 	};
+	/** Whether an agent is woken about its board cards. */
+	const hearsCards = async (workspaceId: string, agentId: string) => {
+		const permissions = (await agentTokens.find(agentId))?.permissions ?? [];
+		return (
+			BOARD_WORK_GRANTS.every((grant) => permissions.includes(grant)) &&
+			(await agentWebhookRepository.active(workspaceId, [agentId])).some(
+				(webhook) => webhook.events.includes("board"),
+			)
+		);
+	};
 	const agentWebhooks: AgentWebhooks = new AgentWebhooks({
-		// An agent that works the board hears of its loop steps as cards.
+		// An agent that is woken about its cards hears of its loop steps as
+		// card.assigned. One whose webhook did not choose Board cards still
+		// gets loop.assigned, so a webhook set up before loop cards keeps waking.
 		mayDeliverLoopAssignment: async (w, id, event) =>
-			!(await agentTokens.find(id))?.permissions.includes("board:act") &&
+			!(await hearsCards(w, id)) &&
 			!!(await directory.resolve(w, { kind: "agent", id }))?.loopAct &&
 			assignments.mayNotify(w, id, event),
 		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),

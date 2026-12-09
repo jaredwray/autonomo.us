@@ -352,8 +352,10 @@ describe("deciding the setting for a workspace from before it", () => {
 				_feature: "loops",
 				enabled: boolean,
 				actorName: string,
-				options: { detail?: string; quiet?: boolean } = {},
+				options: { detail?: string; quiet?: boolean; undecided?: boolean } = {},
 			) => {
+				if (options.undecided && features.loops !== undefined)
+					return { features: { loops: features.loops } } as never;
 				features = { loops: enabled };
 				if (!options.quiet) actions.push({ actorName, detail: options.detail });
 				return { features: { loops: enabled } } as never;
@@ -392,6 +394,23 @@ describe("deciding the setting for a workspace from before it", () => {
 		]);
 		expect(await feature.enabled("w1")).toBe(true);
 		expect(workspaces.actions).toHaveLength(1);
+	});
+
+	it("keeps an admin's choice made while the default was being decided", async () => {
+		const workspaces = store();
+		const loops = new MemoryLoopRepository();
+		await loops.save(definition("w1"), 0);
+		// The admin turns loops off between the read and the write.
+		const racing = {
+			...workspaces,
+			features: async (id: string) => {
+				const read = await workspaces.features(id);
+				await workspaces.setFeature(id, "loops", false, "Founder");
+				return read;
+			},
+		};
+		expect(await new LoopsFeature(racing, loops).enabled("w1")).toBe(false);
+		expect(await workspaces.features("w1")).toEqual({ loops: false });
 	});
 
 	it("turns loops off quietly for a workspace without loops", async () => {

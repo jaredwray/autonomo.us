@@ -246,6 +246,45 @@ describe("board threads", () => {
 		expect(await woken()).toEqual([]);
 	});
 
+	it("leaves messages an agent has not read unread when it posts", async () => {
+		const { agent, tool, listen, woken, openThread, say } = await start();
+		const scout = await agent("Scout", READER);
+		await listen(scout.id);
+		await openThread({
+			subject: "Cut",
+			text: "Which cut?",
+			mention: [{ kind: "agent", id: scout.id }],
+		});
+		await tool(scout.secret, "board_thread_read", { thread: "T-1" });
+		await woken();
+		// A person writes to the agent, and the agent posts before it reads that.
+		await say("T-1", {
+			text: "Wait, use the 60.",
+			mention: [{ kind: "agent", id: scout.id }],
+		});
+		await tool(scout.secret, "board_thread_post", {
+			thread: "T-1",
+			text: "Using the 30.",
+		});
+		const inbox = await tool<BoardThreads>(scout.secret, "board_inbox", {});
+		expect(inbox.data.threads).toMatchObject([
+			{ id: "T-1", unread: 2, mentioned: true },
+		]);
+		// The mention it has not read still wakes it.
+		expect((await woken()).flatMap((post) => post.data.events)).toMatchObject([
+			{ type: "thread.mentioned", seq: 2 },
+		]);
+		// Once it has read to the end, its own next post keeps it caught up.
+		await tool(scout.secret, "board_thread_read", { thread: "T-1" });
+		await tool(scout.secret, "board_thread_post", {
+			thread: "T-1",
+			text: "Switching to the 60.",
+		});
+		expect(
+			(await tool<BoardThreads>(scout.secret, "board_inbox", {})).data.threads,
+		).toEqual([]);
+	});
+
 	it("keeps an agent with only board:talk to its own threads", async () => {
 		const { agent, tool, rpc, openThread, card } = await start();
 		const quiet = await agent("Quiet", TALKER);

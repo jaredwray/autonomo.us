@@ -857,7 +857,10 @@ export class BoardService {
 			step &&
 			(step.kind === "verify" || card.claim === null) &&
 			step.kind !== "decision";
-		if (!ready || assignee?.kind !== "agent" || same(assignee, state.actor))
+		if (!ready || assignee?.kind !== "agent") return [];
+		// An agent that advanced the run from the card already has the card
+		// back. One that decided the case did so elsewhere, so it is told.
+		if (same(assignee, state.actor) && before?.loop?.step?.kind !== "decision")
 			return [];
 		const changed =
 			!before ||
