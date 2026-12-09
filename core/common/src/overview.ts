@@ -21,7 +21,6 @@ export type OverviewQuery = { from?: string; to?: string };
 /** Parts of the overview read from separate stores, which can fail apart. */
 export type OverviewSection =
 	| "synapse"
-	| "channels"
 	| "proxies"
 	| "site-requests"
 	| "connections"
@@ -49,7 +48,6 @@ export type OverviewFailedRun = {
 	id: string;
 	botId: string;
 	name: string;
-	channelId: string;
 	detail: string | null;
 	createdAt: string;
 };
@@ -111,8 +109,6 @@ export type WorkspaceOverview = {
 			name: string;
 			limit: "replies" | "tokens";
 		}>;
-		/** Unread mentions of the signed-in person, by channel. */
-		mentions: Array<{ channelId: string; name: string; count: number }>;
 		/**
 		 * Org owners and admins: invite links not yet used, across the whole
 		 * team (not this workspace alone). Null for others.

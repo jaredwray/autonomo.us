@@ -91,6 +91,23 @@ async function start(timing: Record<string, unknown> = {}) {
 	return { ...gateway, hooks, settle, hook };
 }
 
+/** Approves one of the agent's proposals, which wakes a proposals webhook. */
+async function decide(
+	api: Awaited<ReturnType<typeof start>>,
+	secret: string,
+	title: string,
+) {
+	const proposed = await api.tool<{ id: string }>(secret, "synapse_propose", {
+		action: "create",
+		title,
+		body: "A note.",
+		reason: "Needed.",
+	});
+	await api.ok("POST", `/v1/synapse/proposals/${proposed.data.id}/decide`, {
+		body: { decision: "approve" },
+	});
+}
+
 const verify = (secret: string, post: Received) => {
 	const key = Buffer.from(secret.slice("whsec_".length), "base64");
 	const expected = createHmac("sha256", key)
@@ -114,7 +131,7 @@ describe("agent webhook settings", () => {
 		expect(created.webhook).toMatchObject({
 			agentId: scout.id,
 			status: "active",
-			events: ["mentions", "messages", "proposals"],
+			events: ["proposals"],
 			hasAuthKey: true,
 			headerNames: ["anthropic-version"],
 			secretPrefix: `${created.secret.slice(0, 10)}…`,
@@ -136,10 +153,10 @@ describe("agent webhook settings", () => {
 		const changed = await ok<AgentWebhook>(
 			"PATCH",
 			`/v1/agents/${scout.id}/webhook`,
-			{ body: { events: ["mentions"], authKey: null, enabled: false } },
+			{ body: { events: ["board"], authKey: null, enabled: false } },
 		);
 		expect(changed).toMatchObject({
-			events: ["mentions"],
+			events: ["board"],
 			hasAuthKey: false,
 			headerNames: ["anthropic-version"],
 			status: "paused",
@@ -158,8 +175,8 @@ describe("agent webhook settings", () => {
 			.map((action) => action.detail);
 		expect(history).toEqual(
 			expect.arrayContaining([
-				"Webhook added: POSTs to api.anthropic.com on mentions and replies, new messages, proposal decisions.",
-				"Webhook changed: wakes on mentions and replies; auth key removed; paused.",
+				"Webhook added: POSTs to api.anthropic.com on proposal decisions.",
+				"Webhook changed: wakes on board cards; auth key removed; paused.",
 				"Webhook signing secret replaced. The old one no longer verifies.",
 			]),
 		);
@@ -252,7 +269,7 @@ describe("agent webhook settings", () => {
 				body: { url: "https://hooks.example.com/x" },
 			}),
 		).toMatchObject({ status: 403 });
-		const token = await apiToken(["channels:read", "channels:edit"]);
+		const token = await apiToken(["synapse:read", "synapse:edit"]);
 		expect(
 			(
 				await refused("GET", `/v1/agents/${scout.id}/webhook`, {
@@ -305,158 +322,6 @@ describe("agent webhook settings", () => {
 });
 
 describe("what wakes an agent", () => {
-	it("wakes only the mentioned agent, with a signed notice and no message text", async () => {
-		const { agent, addAgent, createChannel, post, hook, hooks, settle } =
-			await start();
-		const scout = await agent("Scout");
-		const quill = await agent("Quill");
-		const channel = await createChannel("film-qc");
-		await addAgent(channel.id, scout.id);
-		await addAgent(channel.id, quill.id);
-		const scoutHook = await hook(scout.id, {
-			url: "https://hooks.example.com/scout",
-			events: ["mentions"],
-			authKey: "routine-token",
-			headers: [{ name: "anthropic-version", value: "2023-06-01" }],
-		});
-		await hook(quill.id, {
-			url: "https://hooks.example.com/quill",
-			events: ["mentions"],
-		});
-
-		const message = await post(
-			channel.id,
-			`<@agent:${scout.id}> the cut at 01:12 is soft — please check`,
-		);
-		await settle();
-		expect(hooks.for("https://hooks.example.com/quill")).toEqual([]);
-		const [wake, ...rest] = hooks.for("https://hooks.example.com/scout");
-		expect(rest).toEqual([]);
-		expect(wake.headers).toMatchObject({
-			authorization: "Bearer routine-token",
-			"anthropic-version": "2023-06-01",
-			"content-type": "application/json",
-			"user-agent": "autonomo.us-webhooks/1",
-		});
-		expect(wake.headers["webhook-id"]).toMatch(/^msg_[0-9a-f]{32}$/);
-		expect(verify(scoutHook.secret, wake)).toBe(true);
-		expect(wake.body).toMatchObject({
-			type: "agent.wake",
-			data: {
-				agent: { id: scout.id, name: "Scout" },
-				omitted: 0,
-				events: [
-					{
-						type: "channel.mention",
-						channelId: channel.id,
-						channel: "film-qc",
-						messageId: message.id,
-						seq: message.seq,
-						threadId: null,
-						author: { kind: "user", name: "Founder" },
-					},
-				],
-			},
-		});
-		expect(wake.body.text).toContain(
-			`Founder (person) mentioned you in #film-qc, message ${message.seq}.`,
-		);
-		expect(wake.body.text).toContain("channels_read");
-		// A notice only: the message itself is read over MCP.
-		expect(wake.raw).not.toContain("01:12");
-	});
-
-	it("wakes post-access members on new posts, and skips read-only agents and agents' own chatter", async () => {
-		const { agent, addAgent, createChannel, post, tool, hook, hooks, settle } =
-			await start();
-		const scout = await agent("Scout");
-		const reader = await agent("Reader");
-		const quill = await agent("Quill");
-		const channel = await createChannel("leads");
-		await addAgent(channel.id, scout.id, "post");
-		await addAgent(channel.id, reader.id, "read");
-		await addAgent(channel.id, quill.id, "post");
-		for (const [who, path] of [
-			[scout, "scout"],
-			[reader, "reader"],
-			[quill, "quill"],
-		] as const)
-			await hook(who.id, { url: `https://hooks.example.com/${path}` });
-
-		await post(channel.id, "New lead from Acme");
-		await settle();
-		expect(hooks.for("https://hooks.example.com/reader")).toEqual([]);
-		expect(
-			hooks
-				.for("https://hooks.example.com/scout")
-				.flatMap((wake) => wake.body.data.events.map((event) => event.type)),
-		).toEqual(["channel.message"]);
-		expect(hooks.for("https://hooks.example.com/quill")).toHaveLength(1);
-
-		// An agent's own post never wakes it, and another agent's post wakes
-		// nobody unless it mentions them: two agents cannot loop.
-		hooks.received.length = 0;
-		await tool(scout.secret, "channels_post", {
-			channel: channel.id,
-			text: "On it.",
-		});
-		await settle();
-		expect(hooks.received).toEqual([]);
-		await tool(scout.secret, "channels_post", {
-			channel: channel.id,
-			text: `<@agent:${quill.id}> can you draft the reply?`,
-		});
-		await settle();
-		expect(hooks.received.map((wake) => wake.url)).toEqual([
-			"https://hooks.example.com/quill",
-		]);
-		expect(hooks.received[0].body.data.events[0]).toMatchObject({
-			type: "channel.mention",
-			author: { kind: "agent", id: scout.id, name: "Scout" },
-		});
-	});
-
-	it("wakes an agent for replies in a thread it started", async () => {
-		const { agent, addAgent, createChannel, post, tool, hook, hooks, settle } =
-			await start();
-		const scout = await agent("Scout");
-		const quill = await agent("Quill");
-		const channel = await createChannel("general");
-		await addAgent(channel.id, scout.id);
-		await addAgent(channel.id, quill.id);
-		await hook(scout.id, {
-			url: "https://hooks.example.com/scout",
-			events: ["mentions"],
-		});
-		const asked = await tool<{ id: string; seq: number }>(
-			scout.secret,
-			"channels_post",
-			{ channel: channel.id, text: "Which cut should I review first?" },
-		);
-		const root = await post(channel.id, "Unrelated thread starter");
-		await post(channel.id, "The second one.", {
-			threadId: asked.data.id,
-		});
-		await post(channel.id, "Not about Scout", { threadId: root.id });
-		// Another agent's reply wakes nobody unless it mentions them.
-		await tool(quill.secret, "channels_post", {
-			channel: channel.id,
-			text: "I can take the first one.",
-			replyTo: asked.data.seq,
-		});
-		await settle();
-		const events = hooks.received.flatMap((wake) => wake.body.data.events);
-		expect(events).toEqual([
-			expect.objectContaining({
-				type: "channel.reply",
-				threadId: asked.data.id,
-			}),
-		]);
-		expect(hooks.received[0].body.text).toContain(
-			"replied in a thread you started in #general",
-		);
-	});
-
 	it("tells the proposing agent when a workspace admin decides", async () => {
 		const { agent, tool, ok, hook, hooks, settle } = await start();
 		const scout = await agent("Scout");
@@ -502,42 +367,16 @@ describe("what wakes an agent", () => {
 		expect(text).toContain("synapse_proposals");
 		expect(text).not.toContain("Duplicate.");
 	});
-
-	it("folds a burst into one POST and never reports a retried post twice", async () => {
-		const { agent, addAgent, createChannel, post, hook, hooks, settle } =
-			await start({ gapMs: 150 });
-		const scout = await agent("Scout");
-		const channel = await createChannel("general");
-		await addAgent(channel.id, scout.id);
-		await hook(scout.id, { url: "https://hooks.example.com/scout" });
-		const first = await post(channel.id, "one", { nonce: "n-1" });
-		await post(channel.id, "two");
-		await post(channel.id, `<@agent:${scout.id}> three`);
-		// The same post again, as a client retry: it settles but adds nothing.
-		await post(channel.id, "one", { nonce: "n-1" }).catch(() => {});
-		await settle();
-		expect(hooks.received).toHaveLength(1);
-		const events = hooks.received[0].body.data.events;
-		expect(events.map((event) => event.type)).toEqual([
-			"channel.message",
-			"channel.message",
-			"channel.mention",
-		]);
-		expect(events[0]).toMatchObject({ seq: first.seq });
-		expect(hooks.received[0].body.text).toContain("2 new messages in #general");
-	});
 });
 
 describe("delivery", () => {
 	it("retries a failed POST with the same id, then records the success", async () => {
-		const { agent, addAgent, createChannel, post, ok, hook, hooks, settle } =
-			await start();
+		const api = await start();
+		const { agent, ok, hook, hooks, settle } = api;
 		const scout = await agent("Scout");
-		const channel = await createChannel("general");
-		await addAgent(channel.id, scout.id);
 		await hook(scout.id, { url: "https://hooks.example.com/scout" });
 		hooks.answer(500, 503);
-		await post(channel.id, "hello");
+		await decide(api, scout.secret, "Retry me");
 		await settle();
 		expect(hooks.received).toHaveLength(3);
 		const ids = new Set(
@@ -561,15 +400,13 @@ describe("delivery", () => {
 	});
 
 	it("waits as a 429 asks without using up attempts, and stops on 410", async () => {
-		const { agent, addAgent, createChannel, post, ok, hook, hooks, settle } =
-			await start({ retryDelaysMs: [] });
+		const api = await start({ retryDelaysMs: [] });
+		const { agent, ok, hook, hooks, settle } = api;
 		const scout = await agent("Scout");
-		const channel = await createChannel("general");
-		await addAgent(channel.id, scout.id);
 		await hook(scout.id, { url: "https://hooks.example.com/scout" });
 		// One attempt per delivery, yet three 429s in a row still deliver.
 		hooks.answer(429, { status: 429, retryAfter: "0" }, 429);
-		await post(channel.id, "busy receiver");
+		await decide(api, scout.secret, "Busy receiver");
 		await settle();
 		expect(hooks.received).toHaveLength(4);
 		let { webhook } = await ok<AgentWebhookDetails>(
@@ -579,7 +416,7 @@ describe("delivery", () => {
 		expect(webhook).toMatchObject({ status: "active", lastError: null });
 
 		hooks.answer(410);
-		await post(channel.id, "receiver gone");
+		await decide(api, scout.secret, "Receiver gone");
 		await settle();
 		({ webhook } = await ok<AgentWebhookDetails>(
 			"GET",
@@ -591,7 +428,7 @@ describe("delivery", () => {
 			lastError: "http_410",
 		});
 		const before = hooks.received.length;
-		await post(channel.id, "nobody listens");
+		await decide(api, scout.secret, "Nobody listens");
 		await settle();
 		expect(hooks.received).toHaveLength(before);
 
@@ -599,21 +436,19 @@ describe("delivery", () => {
 		await ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
 			body: { enabled: true },
 		});
-		await post(channel.id, "back again");
+		await decide(api, scout.secret, "Back again");
 		await settle();
 		expect(hooks.received).toHaveLength(before + 1);
 	});
 
 	it("switches a webhook off after five deliveries in a row fail", async () => {
-		const { agent, addAgent, createChannel, post, ok, hook, hooks, settle } =
-			await start({ retryDelaysMs: [] });
+		const api = await start({ retryDelaysMs: [] });
+		const { agent, ok, hook, hooks, settle } = api;
 		const scout = await agent("Scout");
-		const channel = await createChannel("general");
-		await addAgent(channel.id, scout.id);
 		await hook(scout.id, { url: "https://hooks.example.com/scout" });
 		hooks.answer(500, 500, 500, 500, 401);
 		for (let round = 1; round <= 5; round++) {
-			await post(channel.id, `attempt ${round}`);
+			await decide(api, scout.secret, `Attempt ${round}`);
 			await settle();
 		}
 		expect(hooks.received).toHaveLength(5);
@@ -630,18 +465,16 @@ describe("delivery", () => {
 	});
 
 	it("sends nothing while paused, and a test POST reports the receiver's answer", async () => {
-		const { agent, addAgent, createChannel, post, ok, hook, hooks, settle } =
-			await start();
+		const api = await start();
+		const { agent, ok, hook, hooks, settle } = api;
 		const scout = await agent("Scout");
-		const channel = await createChannel("general");
-		await addAgent(channel.id, scout.id);
 		const created = await hook(scout.id, {
 			url: "https://hooks.example.com/scout",
 		});
 		await ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
 			body: { enabled: false },
 		});
-		await post(channel.id, "while paused");
+		await decide(api, scout.secret, "While paused");
 		await settle();
 		expect(hooks.received).toEqual([]);
 
@@ -682,104 +515,6 @@ describe("what else in the app wakes an agent", () => {
 		hooks: ReturnType<typeof receiver>,
 		url = "https://hooks.example.com/scout",
 	) => hooks.for(url).flatMap((wake) => wake.body.data.events);
-
-	it("reports changes to the agent's channels and to the messages in them", async () => {
-		const { agent, addAgent, createChannel, post, ok, hook, hooks, settle } =
-			await start();
-		const scout = await agent("Scout");
-		await hook(scout.id, {
-			url: "https://hooks.example.com/scout",
-			events: ["membership", "channels", "message-changes"],
-		});
-		const channel = await createChannel("qc");
-		await addAgent(channel.id, scout.id, "read");
-		await addAgent(channel.id, scout.id, "post");
-		await ok("PATCH", `/v1/channels/${channel.id}`, {
-			body: { name: "film-qc", topic: "Cuts" },
-		});
-		// A new message is another group's, which this webhook did not choose.
-		const message = await post(channel.id, "The cut at 01:12 is soft.");
-		await ok("PATCH", `/v1/channels/${channel.id}/messages/${message.id}`, {
-			body: { body: `The cut at 01:13 is soft, <@agent:${scout.id}>.` },
-		});
-		await ok(
-			"DELETE",
-			`/v1/channels/${channel.id}/messages/${message.id}`,
-			{},
-			204,
-		);
-		await ok("DELETE", `/v1/channels/${channel.id}/agents/${scout.id}`);
-		await settle();
-
-		const events = heard(hooks);
-		expect(events.map((event) => event.type)).toEqual([
-			"channel.joined",
-			"channel.access_changed",
-			"channel.updated",
-			"channel.message_edited",
-			"channel.message_deleted",
-			"channel.left",
-		]);
-		const by = expect.objectContaining({ kind: "user", name: "Founder" });
-		expect(events).toEqual([
-			expect.objectContaining({ channel: "qc", access: "read", by }),
-			expect.objectContaining({ access: "post", previousAccess: "read" }),
-			expect.objectContaining({
-				channelId: channel.id,
-				channel: "film-qc",
-				changes: ["name", "topic"],
-				previousName: "qc",
-			}),
-			expect.objectContaining({
-				messageId: message.id,
-				seq: message.seq,
-				mentioned: true,
-			}),
-			expect.objectContaining({ messageId: message.id, own: false }),
-			expect.objectContaining({ channel: "film-qc", by }),
-		]);
-		// A notice names places and people, never what a message says.
-		const sent = hooks.received.map((wake) => wake.raw).join("\n");
-		expect(sent).not.toContain("01:13");
-		expect(hooks.received[0].body.text).toContain(
-			"Founder (person) added you to #qc with read access.",
-		);
-	});
-
-	it("tells the agents in an archived channel, and not the agent that archived it", async () => {
-		const { agent, addAgent, createChannel, tool, hook, hooks, settle } =
-			await start();
-		const scout = await agent("Scout");
-		const manager = await agent("Manager", [
-			"mcp:read",
-			"mcp:call",
-			"channels:manage",
-		]);
-		const channel = await createChannel("qc");
-		await addAgent(channel.id, scout.id);
-		await addAgent(channel.id, manager.id);
-		for (const [who, id] of [
-			["scout", scout.id],
-			["manager", manager.id],
-		])
-			await hook(id, {
-				url: `https://hooks.example.com/${who}`,
-				events: ["channels"],
-			});
-		await tool(manager.secret, "channels_update", {
-			channel: channel.id,
-			archived: true,
-		});
-		await settle();
-		expect(heard(hooks)).toEqual([
-			expect.objectContaining({
-				type: "channel.archived",
-				channel: "qc",
-				by: expect.objectContaining({ kind: "agent", id: manager.id }),
-			}),
-		]);
-		expect(heard(hooks, "https://hooks.example.com/manager")).toEqual([]);
-	});
 
 	it("reports notes that change in the shared space and in the agent's own", async () => {
 		const { agent, tool, ok, hook, hooks, settle } = await start();
@@ -981,11 +716,11 @@ describe("what else in the app wakes an agent", () => {
 		).toBe(400);
 		const created = await hook(scout.id, {
 			url: "https://hooks.example.com/scout",
-			events: ["web", "own-notes", "mentions", "membership"],
+			events: ["web", "own-notes", "proposals", "board"],
 		});
 		expect(created.webhook.events).toEqual([
-			"mentions",
-			"membership",
+			"board",
+			"proposals",
 			"own-notes",
 			"web",
 		]);

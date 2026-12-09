@@ -346,7 +346,7 @@ export function AuthorizeView({
 											</Dropdown>
 											<span className="field-hint">
 												Agents of this workspace that sign in with OAuth. The
-												app gets the agent's grants and its channels.
+												app gets the agent's grants.
 											</span>
 										</div>
 									) : (
@@ -361,8 +361,8 @@ export function AuthorizeView({
 													onChange={(event) => setName(event.target.value)}
 												/>
 												<span className="field-hint">
-													What people see in channels and type after @ to
-													mention it.
+													What people see, and the name used to address this
+													agent.
 												</span>
 											</div>
 											<div className="form-field">

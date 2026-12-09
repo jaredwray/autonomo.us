@@ -1,13 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Channel, ChannelMessage } from "@autonomo.us/common";
-import {
-	argumentProblem,
-	type McpAgent,
-	RPC,
-	RpcError,
-	requireGrant,
-	schema,
-} from "../mcp/server.js";
+import { type McpAgent, RPC, RpcError, requireGrant } from "../mcp/server.js";
 import { type Callback, callbackUrl, validSecret } from "./callback.js";
 import {
 	type EventRepository,
@@ -15,65 +7,14 @@ import {
 	type Subscription,
 } from "./repository.js";
 
-const inputSchema = schema(
-	{
-		channel_id: {
-			type: "string",
-			description:
-				"Exact channel ID from channels_list. The connected agent must be a member.",
-			minLength: 1,
-			maxLength: 100,
-		},
-		thread_id: {
-			type: "string",
-			description:
-				"Optional exact root message ID to monitor only replies in that thread.",
-			minLength: 1,
-			maxLength: 100,
-		},
-	},
-	["channel_id"],
-);
-export const EVENT_DEFINITIONS = [
-	[
-		"channel.message",
-		"A new message from a person or API token in a channel the agent belongs to. Agent-authored messages are excluded to prevent feedback loops.",
-	],
-	[
-		"channel.mention",
-		"A new channel message explicitly mentions the connected agent. The agent's own messages are excluded.",
-	],
-	[
-		"channel.reply",
-		"A person or API token replies in a thread started by the connected agent.",
-	],
-].map(([name, description]) => ({
-	name,
-	description,
-	delivery: ["webhook"],
-	inputSchema,
-	payloadSchema: {
-		type: "object",
-		properties: {
-			channel_id: { type: "string" },
-			message_id: { type: "string" },
-			seq: { type: "integer" },
-			thread_id: { type: ["string", "null"] },
-			author: {
-				type: "object",
-				properties: {
-					kind: { type: "string" },
-					id: { type: "string" },
-					name: { type: "string" },
-				},
-				required: ["kind", "id", "name"],
-				additionalProperties: false,
-			},
-		},
-		required: ["channel_id", "message_id", "seq", "thread_id", "author"],
-		additionalProperties: false,
-	},
-}));
+/** Channel events were the only catalog. Channels are gone, so nothing is offered. */
+export const EVENT_DEFINITIONS: Array<{
+	name: string;
+	description: string;
+	delivery: string[];
+	inputSchema: Record<string, unknown>;
+	payloadSchema: Record<string, unknown>;
+}> = [];
 const invalid = () =>
 	new RpcError(RPC.invalidParams, "Invalid MCP event parameters.");
 function object(value: unknown): Record<string, unknown> {
@@ -108,18 +49,13 @@ export function subscriptionId(
 export type EventsOptions = {
 	repository: EventRepository;
 	callback: Callback;
-	/** Reads current token, OAuth connection, workspace and channel access. */
+	/** Reads current token, OAuth connection, and workspace access. */
 	authorized(
 		subscription: Pick<
 			Subscription,
 			"workspaceId" | "agentId" | "grantId" | "arguments"
 		>,
 	): Promise<boolean>;
-	threadAuthor(
-		workspaceId: string,
-		channelId: string,
-		messageId: string,
-	): Promise<{ kind: string; id: string } | null>;
 	now?: () => number;
 };
 const LIFETIME = 24 * 60 * 60 * 1000;
@@ -177,8 +113,7 @@ export class McpEvents {
 			throw invalid();
 		if (
 			typeof params.name !== "string" ||
-			!EVENT_DEFINITIONS.some((x) => x.name === params.name) ||
-			argumentProblem(inputSchema, params.arguments)
+			!EVENT_DEFINITIONS.some((x) => x.name === params.name)
 		)
 			throw invalid();
 		if (params.cursor !== undefined && params.cursor !== null) throw invalid();
@@ -223,10 +158,7 @@ export class McpEvents {
 			arguments: args,
 		};
 		if (!(await this.options.authorized(owner)))
-			throw new RpcError(
-				RPC.forbidden,
-				"This agent cannot subscribe to that channel.",
-			);
+			throw new RpcError(RPC.forbidden, "This agent cannot subscribe.");
 		const current = await repository.get(id);
 		const now = this.now();
 		const expiresAt =
@@ -294,87 +226,6 @@ export class McpEvents {
 			cursor: null,
 			truncated: false,
 		};
-	}
-	async onMessage(channel: Channel, message: ChannelMessage): Promise<void> {
-		if (channel.archivedAt || message.deletedAt || this.closing) return;
-		const subscriptions = await this.options.repository.channel(
-			channel.workspaceId,
-			channel.id,
-		);
-		let root: { kind: string; id: string } | null | undefined;
-		for (const row of subscriptions) {
-			if (
-				row.expiresAt <= this.now() ||
-				(message.author.kind === "agent" &&
-					message.author.id === row.agentId) ||
-				(row.arguments.thread_id &&
-					row.arguments.thread_id !== message.threadId)
-			)
-				continue;
-			const mention = message.mentions.some(
-				(x) => x.kind === "agent" && x.id === row.agentId,
-			);
-			if (row.name === "channel.mention" && !mention) continue;
-			if (row.name !== "channel.mention" && message.author.kind === "agent")
-				continue;
-			if (row.name === "channel.reply") {
-				if (!message.threadId) continue;
-				if (root === undefined)
-					root = await this.options.threadAuthor(
-						channel.workspaceId,
-						channel.id,
-						message.threadId,
-					);
-				if (root?.kind !== "agent" || root.id !== row.agentId) continue;
-			}
-			if (!(await this.options.authorized(row))) continue;
-			const eventId = `evt_${createHash("sha256")
-				.update(
-					JSON.stringify([
-						channel.workspaceId,
-						channel.id,
-						message.id,
-						row.name,
-					]),
-				)
-				.digest("hex")}`;
-			await mutate(this.options.repository, row.id, (current) => {
-				if (
-					!current.active ||
-					current.expiresAt <= this.now() ||
-					current.seen.includes(eventId) ||
-					current.queue.some((x) => x.event.eventId === eventId)
-				)
-					return null;
-				if (current.queue.length >= 1000)
-					throw new Error("MCP event queue full");
-				return {
-					...current,
-					seen: [...current.seen, eventId].slice(-1000),
-					queue: [
-						...current.queue,
-						{
-							attempts: 0,
-							dueAt: this.now(),
-							event: {
-								eventId,
-								name: row.name,
-								timestamp: message.createdAt,
-								cursor: null,
-								data: {
-									channel_id: channel.id,
-									message_id: message.id,
-									seq: message.seq,
-									thread_id: message.threadId,
-									author: message.author,
-								},
-							},
-						},
-					],
-				};
-			});
-		}
-		this.catchUp();
 	}
 	catchUp() {
 		if (this.closing || this.working.size) return;

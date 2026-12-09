@@ -27,7 +27,7 @@ if (root)
 		) : view === "compact" ? (
 			<main style={{ padding: 16, maxWidth: 260 }}>
 				<LoadingBanner compact>
-					Loading archived channels with a deliberately long synthetic name…
+					Loading archived workspaces with a deliberately long synthetic name…
 				</LoadingBanner>
 			</main>
 		) : (

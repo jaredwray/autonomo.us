@@ -31,14 +31,9 @@ import {
 import { BoardService } from "./board/service.js";
 import { BotService } from "./bots/bots.js";
 import { MemoryBotRepository, MongoBotRepository } from "./bots/repository.js";
-import { BotRunner } from "./bots/runner.js";
 import { BotWebRequestStore } from "./bots/web-requests.js";
 import { BudgetService } from "./budgets/service.js";
 import { BudgetStore } from "./budgets/store.js";
-import { ChannelService } from "./channels/channels.js";
-import { channelToolSet } from "./channels/mcp.js";
-import { MemoryChannelRepository } from "./channels/memory-repository.js";
-import { MongoChannelRepository } from "./channels/mongo-repository.js";
 import { type ApiConfig, configFromEnv } from "./config.js";
 import { registerDashboard } from "./dashboard.js";
 import { FailoverPolicyStore } from "./failover.js";
@@ -87,7 +82,6 @@ import { authRoutes } from "./routes/auth.js";
 import { boardRoutes } from "./routes/board.js";
 import { botRoutes } from "./routes/bots.js";
 import { budgetRoutes } from "./routes/budgets.js";
-import { channelRoutes } from "./routes/channels.js";
 import { chatRoutes } from "./routes/chat.js";
 import { decisionsRoutes } from "./routes/decisions.js";
 import { failoverRoutes } from "./routes/failover.js";
@@ -110,16 +104,11 @@ import { webRoutes } from "./routes/web.js";
 import { memberRoutes, workspaceRoutes } from "./routes/workspaces.js";
 import { ModelRouter } from "./routing/router.js";
 import { RoutingSettingsStore } from "./routing/settings.js";
-import { MAX_TASK_LENGTH } from "./synapse/context.js";
 import { synapseFeatures } from "./synapse/features.js";
 import { synapseToolSet } from "./synapse/mcp.js";
 import { MemorySynapseRepository } from "./synapse/memory-repository.js";
 import { MongoSynapseRepository } from "./synapse/mongo-repository.js";
-import {
-	agentSpaceId,
-	SynapseService,
-	sharedSpaceId,
-} from "./synapse/synapse.js";
+import { SynapseService } from "./synapse/synapse.js";
 import { MongoTelemetrySink } from "./telemetry/mongo.js";
 import { TelemetryService } from "./telemetry/telemetry.js";
 import { VideoJobStore } from "./video/jobs.js";
@@ -311,11 +300,6 @@ export function createServer(options: CreateServerOptions = {}) {
 			log: (message, details) => server.log.error(details, message),
 		},
 	});
-	// Channels share the control-plane client, so a Worker request that
-	// authenticates and posts stays on one MongoDB connection.
-	const channelRepository = mongo
-		? new MongoChannelRepository(mongo)
-		: new MemoryChannelRepository();
 	const botRepository = mongo
 		? new MongoBotRepository(mongo)
 		: new MemoryBotRepository();
@@ -351,14 +335,6 @@ export function createServer(options: CreateServerOptions = {}) {
 		repository: agentWebhookRepository,
 		agents: webhookAgents,
 		workspaces,
-		threadAuthor: async (workspaceId, channelId, messageId) => {
-			const entry = await channelRepository.getEntry(
-				workspaceId,
-				channelId,
-				messageId,
-			);
-			return entry?.type === "message" ? entry.author : null;
-		},
 		transport: webhookTransport,
 		resolver:
 			options.agentWebhooks?.resolver ??
@@ -373,76 +349,12 @@ export function createServer(options: CreateServerOptions = {}) {
 				: 60_000,
 		log: (message, details) => server.log.error(details, message),
 	});
-	// What else happens in the app that an agent's webhook reports: changes to
-	// channels, Synapse, the agent itself, and its workspace.
+	// What else happens in the app that an agent's webhook reports: Synapse,
+	// the agent itself, and its workspace.
 	const appEvents = new AppEvents({
 		webhooks: agentWebhooks,
 		agents: webhookAgents,
 		workspaces,
-	});
-	const channels: ChannelService = new ChannelService(channelRepository, {
-		// A message that mentions one of the gateway's own bots starts its
-		// reply; one meant for an agent elsewhere wakes it through its webhook.
-		onMessage: async (channel, message, context) => {
-			// A message that links a commitment is recorded on it first, so a
-			// bot answering the same message is briefed with the change.
-			if (message.body.includes("[["))
-				await workspaces
-					.get(channel.workspaceId)
-					.then(
-						(workspace) =>
-							workspace &&
-							knowledge.commitments.onMessage(sharedSpaceId(workspace), {
-								channelId: channel.id,
-								channelName: channel.name,
-								seq: message.seq,
-								body: message.body,
-								author: message.author,
-							}),
-					)
-					.catch(() => {});
-			await Promise.allSettled([
-				botRunner.onMessage(channel, message),
-				agentWebhooks.onMessage(channel, message, context),
-				mcpEvents?.onMessage(channel, message),
-			]);
-		},
-		onMessageChange: (channel, message, change) =>
-			appEvents.onMessageChanged(channel, message, change),
-		onChange: (channel, change) => appEvents.onChannelChanged(channel, change),
-		directory: {
-			// A channel's agents are agent tokens and the bots the gateway runs.
-			agents: async (workspaceId) => {
-				const workspace = await workspaces.get(workspaceId);
-				if (!workspace) return [];
-				const [tokens, hosted] = await Promise.all([
-					agentTokens.settings(workspace, true),
-					bots.bots(workspaceId),
-				]);
-				return [
-					...tokens.tokens.map((token) => ({
-						agentTokenId: token.id,
-						name: token.name,
-						status: token.status,
-						hosted: false,
-					})),
-					...hosted.map((bot) => ({
-						agentTokenId: bot.id,
-						name: bot.name,
-						// A paused bot can be in a channel; it answers nothing.
-						status: bot.enabled ? ("active" as const) : ("revoked" as const),
-						hosted: true,
-					})),
-				];
-			},
-			people: async (workspaceId) => {
-				const workspace = await workspaces.get(workspaceId);
-				if (!workspace) return [];
-				return (await accounts.workspaceMembers(workspace)).members.map(
-					(member) => ({ id: member.id, name: member.name || member.email }),
-				);
-			},
-		},
 	});
 	// An app that signs in to an agent with OAuth is recorded in that agent's
 	// history; the agent's own record decides what the app may do.
@@ -518,25 +430,7 @@ export function createServer(options: CreateServerOptions = {}) {
 							)
 								return false;
 						}
-						const channel = await channelRepository.getChannel(
-							subscription.workspaceId,
-							subscription.arguments.channel_id,
-						);
-						return (
-							!!channel &&
-							!channel.archivedAt &&
-							channel.agents.some(
-								(member) => member.agentTokenId === subscription.agentId,
-							)
-						);
-					},
-					threadAuthor: async (workspaceId, channelId, messageId) => {
-						const entry = await channelRepository.getEntry(
-							workspaceId,
-							channelId,
-							messageId,
-						);
-						return entry?.type === "message" ? entry.author : null;
+						return true;
 					},
 				})
 			: undefined;
@@ -600,7 +494,6 @@ export function createServer(options: CreateServerOptions = {}) {
 		accounts,
 		agentTokens,
 		botRepository,
-		channels,
 		oauth,
 	);
 	const organization: OrganizationService = new OrganizationService(
@@ -679,50 +572,11 @@ export function createServer(options: CreateServerOptions = {}) {
 					}
 				: {}),
 		}),
-		channelToolSet(channels),
 		modelToolSet({ providers, routing, router, telemetry, budgets }),
 		// The operator's off switch removes the tool, not just its answers.
 		...(webTools ? [webTools] : []),
 		...(videoTools ? [videoTools] : []),
 	];
-	const botRunner: BotRunner = new BotRunner({
-		bots: botRepository,
-		channels,
-		chat: { providers, routing, router, telemetry, budgets },
-		workspaces,
-		toolSets,
-		webRequests: botWebRequests,
-		// A bot that uses Synapse starts each reply knowing what applies to it.
-		briefing: async (bot, workspace, task) => {
-			const brief = await knowledge.briefing.brief(
-				{
-					own: agentSpaceId(bot.id),
-					shared: sharedSpaceId(workspace),
-					agentName: bot.name,
-				},
-				{ task: task.slice(0, MAX_TASK_LENGTH) },
-				// The message is in the conversation already; a system prompt
-				// does not repeat what someone in a channel wrote.
-				{ titled: false },
-			);
-			const holds =
-				brief.remit ||
-				[
-					brief.rules,
-					brief.goals,
-					brief.decisions,
-					brief.skills,
-					brief.datasets,
-					brief.evidence,
-					brief.questions,
-					brief.commitments,
-				].some((items) => items.length);
-			return holds ? brief.text : null;
-		},
-		// A Worker reply has about 30 seconds after its response; a proxy can take most of that.
-		minProxyMs: options.webTransport === "fetch" ? 20_000 : 5_000,
-		log: (message, details) => server.log.error(details, message),
-	});
 	/** A bot has a Synapse space of its own, like an agent token. */
 	const agentIds = {
 		ids: async (workspace: WorkspaceRef) =>
@@ -889,7 +743,6 @@ export function createServer(options: CreateServerOptions = {}) {
 				onProposalDecided: (workspaceId, proposal) =>
 					agentWebhooks.onProposalDecided(workspaceId, proposal),
 			});
-			scoped.register(channelRoutes, { channels });
 			scoped.register(organizationRoutes, { organization });
 			scoped.register(loopsRoutes, { loops, organization, assignments });
 			scoped.register(boardRoutes, { board });
@@ -909,7 +762,6 @@ export function createServer(options: CreateServerOptions = {}) {
 				botWebRequests,
 				oauth,
 				synapse,
-				channels,
 				proxies,
 				web,
 				telemetry,
@@ -996,7 +848,6 @@ export function createServer(options: CreateServerOptions = {}) {
 			workspaces.close(),
 			gatewayData.close(),
 			synapseRepository.close(),
-			channelRepository.close(),
 			botRepository.close(),
 			agentWebhookRepository.close(),
 			oauthRepository.close(),
@@ -1010,15 +861,13 @@ export function createServer(options: CreateServerOptions = {}) {
 		);
 		if (failed) throw failed.reason;
 	};
-	// A crashed or restarted run is picked up here, and so is a webhook POST
-	// whose retry waits longer than a timer. Workers have no timers between
-	// requests: a reply interrupted there is not retried, and webhook retries
-	// wait for the sweep a later request starts (`catchUpBackgroundWork`).
+	// A webhook POST whose retry waits longer than a timer is picked up here.
+	// Workers have no timers between requests: webhook retries wait for the
+	// sweep a later request starts (`catchUpBackgroundWork`).
 	let sweeper: ReturnType<typeof setInterval> | undefined;
 	if (!options.deferPersistence && options.backgroundTimers !== false)
 		server.addHook("onReady", async () => {
 			sweeper = setInterval(() => {
-				botRunner.sweep().catch(() => {});
 				sweepOrganization().catch(() => {});
 				agentWebhooks.sweep().catch(() => {});
 				knowledge.maintenance.sweep().catch(() => {});
@@ -1028,9 +877,6 @@ export function createServer(options: CreateServerOptions = {}) {
 		});
 	backgrounds.set(server, {
 		settle: async () => {
-			// Bot replies can enqueue fresh webhook/MCP work. Wait for producers
-			// first so a completed early consumer snapshot cannot permit sleep.
-			await botRunner.idle();
 			await orgSweep;
 			await agentWebhooks.idle();
 			await mcpEvents?.idle();
@@ -1040,7 +886,6 @@ export function createServer(options: CreateServerOptions = {}) {
 		},
 		sweep: async (maxMcpEvents = 50) => {
 			await Promise.all([
-				botRunner.sweep(),
 				sweepOrganization(),
 				agentWebhooks.sweep(),
 				mcpEvents?.sweep(maxMcpEvents),
@@ -1059,7 +904,6 @@ export function createServer(options: CreateServerOptions = {}) {
 	let backgroundClosing: Promise<PromiseSettledResult<void>[]> | undefined;
 	const stopBackground = () => {
 		backgroundClosing ??= Promise.allSettled([
-			botRunner.close(),
 			orgSweep,
 			agentWebhooks.close(),
 			mcpEvents?.close(),
@@ -1097,9 +941,8 @@ export async function releaseRequestResources(
 }
 
 /**
- * Settles once work started by requests but finished after them is done:
- * a bot's reply to a message. The Worker entry keeps a request's database
- * clients until then.
+ * Settles once work started by requests but finished after them is done.
+ * The Worker entry keeps a request's database clients until then.
  */
 export async function settleBackgroundWork(
 	server: ReturnType<typeof Fastify>,
@@ -1116,7 +959,7 @@ export function catchUpBackgroundWork(server: ReturnType<typeof Fastify>) {
 	backgrounds.get(server)?.catchUp();
 }
 
-/** Starts bot runs and webhook POSTs that nobody is working on, then waits for them. */
+/** Starts webhook POSTs that nobody is working on, then waits for them. */
 export async function sweepBackgroundWork(
 	server: ReturnType<typeof Fastify>,
 	maxMcpEvents = 50,

@@ -1,9 +1,4 @@
-import type {
-	ApiTokenSecret,
-	ChannelDetails,
-	ChannelEntryList,
-	ChannelMessage,
-} from "@autonomo.us/common";
+import type { ApiTokenSecret } from "@autonomo.us/common";
 import { expect } from "vitest";
 import type { ApiConfig } from "../src/config.js";
 import { type CreateServerOptions, createServer } from "../src/server.js";
@@ -24,7 +19,7 @@ type CallOptions = { token?: string; body?: unknown };
 
 /**
  * A listening gateway with an owner, a workspace admin, and a member, plus
- * helpers that talk to it the way the dashboard, a script, and a bot do.
+ * helpers that talk to it the way the dashboard, a script, and an agent do.
  */
 export async function startChannels(
 	cleanups: Array<() => Promise<unknown>>,
@@ -83,31 +78,6 @@ export async function startChannels(
 		} | null;
 		return { status: response.status, message: json?.error?.message ?? "" };
 	};
-	const createChannel = (name: string, options: CallOptions = {}) =>
-		ok<ChannelDetails>(
-			"POST",
-			"/v1/channels",
-			{ ...options, body: { name } },
-			201,
-		);
-	const post = (
-		channel: string,
-		body: string,
-		options: { token?: string; threadId?: string; nonce?: string } = {},
-	) =>
-		ok<ChannelMessage>(
-			"POST",
-			`/v1/channels/${channel}/messages`,
-			{
-				token: options.token,
-				body: { body, threadId: options.threadId, nonce: options.nonce },
-			},
-			201,
-		);
-	const read = (channel: string, query = "", token?: string) =>
-		ok<ChannelEntryList>("GET", `/v1/channels/${channel}/messages${query}`, {
-			token,
-		});
 	const token = async (
 		kind: "api-tokens" | "agent-tokens",
 		name: string,
@@ -130,16 +100,6 @@ export async function startChannels(
 		const created = await token("agent-tokens", name, permissions);
 		return { id: created.token.id, name, secret: created.secret };
 	};
-	const addAgent = (
-		channel: string,
-		agentId: string,
-		access: "read" | "post" = "post",
-		options: CallOptions = {},
-	) =>
-		ok<ChannelDetails>("PUT", `/v1/channels/${channel}/agents/${agentId}`, {
-			...options,
-			body: { access },
-		});
 	const rpc = async (secret: string, method: string, params?: unknown) => {
 		const response = await fetch(`${origin}/mcp`, {
 			method: "POST",
@@ -179,12 +139,8 @@ export async function startChannels(
 		call,
 		ok,
 		refused,
-		createChannel,
-		post,
-		read,
 		apiToken,
 		agent,
-		addAgent,
 		rpc,
 		tool,
 		join,

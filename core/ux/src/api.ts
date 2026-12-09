@@ -23,7 +23,6 @@ import type {
 	Board,
 	BoardAssignees,
 	BoardCard,
-	BotActivity,
 	BotDetails,
 	BotList,
 	BotWebRequest,
@@ -31,20 +30,12 @@ import type {
 	BudgetList,
 	BudgetPolicyInput,
 	BudgetPolicyView,
-	ChannelAgentAccess,
-	ChannelAgentOption,
-	ChannelDetails,
-	ChannelEntryList,
-	ChannelList,
-	ChannelMembers,
-	ChannelMessage,
 	CiteSynapseEvidenceRequest,
 	CreateAgentTokenRequest,
 	CreateAgentWebhookRequest,
 	CreateApiTokenRequest,
 	CreateBoardCardRequest,
 	CreateBotRequest,
-	CreateChannelRequest,
 	CreateProxyRequest,
 	CreateSynapseCommitmentRequest,
 	CreateSynapseFlagRequest,
@@ -118,7 +109,6 @@ import type {
 	UpdateBoardCardRequest,
 	UpdateBotRequest,
 	UpdateBudgetPolicyRequest,
-	UpdateChannelRequest,
 	UpdateProxyRequest,
 	UpdateSynapseNoteRequest,
 	UpdateTeamMemberRequest,
@@ -988,127 +978,6 @@ export function resolveSynapseFlag(
 	});
 }
 
-const channelPath = (id?: string, rest = "") =>
-	ws(`/channels${id ? `/${encodeURIComponent(id)}` : ""}${rest}`);
-const channelMessagePath = (id: string, messageId: string) =>
-	channelPath(id, `/messages/${encodeURIComponent(messageId)}`);
-
-export function fetchChannels(
-	archived = false,
-	signal?: AbortSignal,
-): Promise<ChannelList> {
-	return apiRequest(channelPath(undefined, archived ? "?archived=true" : ""), {
-		signal,
-	});
-}
-export function createChannel(
-	input: CreateChannelRequest,
-): Promise<ChannelDetails> {
-	return apiRequest(channelPath(), { method: "POST", body: input });
-}
-export function fetchChannel(
-	id: string,
-	signal?: AbortSignal,
-): Promise<ChannelDetails> {
-	return apiRequest(channelPath(id), { signal });
-}
-export function updateChannel(
-	id: string,
-	input: UpdateChannelRequest,
-): Promise<ChannelDetails> {
-	return apiRequest(channelPath(id), { method: "PATCH", body: input });
-}
-export function setChannelArchived(
-	id: string,
-	archived: boolean,
-): Promise<ChannelDetails> {
-	return apiRequest(channelPath(id, archived ? "/archive" : "/unarchive"), {
-		method: "POST",
-	});
-}
-/** The workspace's agents, for the picker that adds one to a channel. */
-export function fetchChannelAgentOptions(): Promise<{
-	agents: ChannelAgentOption[];
-}> {
-	return apiRequest(ws("/channels/agents"));
-}
-export function fetchChannelMembers(
-	id: string,
-	signal?: AbortSignal,
-): Promise<ChannelMembers> {
-	return apiRequest(channelPath(id, "/members"), { signal });
-}
-/** Adds the agent or changes its access; `null` removes it. */
-export function setChannelAgent(
-	id: string,
-	agentTokenId: string,
-	access: ChannelAgentAccess | null,
-): Promise<ChannelDetails> {
-	return apiRequest(
-		channelPath(id, `/agents/${encodeURIComponent(agentTokenId)}`),
-		access ? { method: "PUT", body: { access } } : { method: "DELETE" },
-	);
-}
-/**
- * A channel's entries. With no query, the latest page; `before` pages back;
- * `after` follows, holding the request open for `wait` seconds while nothing
- * is new; `thread` is a root message with its replies.
- */
-export function fetchChannelEntries(
-	id: string,
-	query: {
-		after?: number;
-		before?: number;
-		thread?: string;
-		limit?: number;
-		wait?: number;
-	} = {},
-	signal?: AbortSignal,
-): Promise<ChannelEntryList> {
-	const params = new URLSearchParams();
-	for (const [key, value] of Object.entries(query))
-		if (value !== undefined) params.set(key, String(value));
-	const search = params.toString();
-	return apiRequest(channelPath(id, `/messages${search ? `?${search}` : ""}`), {
-		signal,
-	});
-}
-/** A retry with the same nonce returns the first message instead of posting twice. */
-export function postChannelMessage(
-	id: string,
-	input: { body: string; threadId?: string; nonce: string },
-): Promise<ChannelMessage> {
-	return apiRequest(channelPath(id, "/messages"), {
-		method: "POST",
-		body: input,
-	});
-}
-export function editChannelMessage(
-	id: string,
-	messageId: string,
-	body: string,
-): Promise<ChannelMessage> {
-	return apiRequest(channelMessagePath(id, messageId), {
-		method: "PATCH",
-		body: { body },
-	});
-}
-export function deleteChannelMessage(
-	id: string,
-	messageId: string,
-): Promise<void> {
-	return apiRequest(channelMessagePath(id, messageId), { method: "DELETE" });
-}
-export function markChannelRead(
-	id: string,
-	seq: number,
-): Promise<{ readSeq: number }> {
-	return apiRequest(channelPath(id, "/read"), {
-		method: "PUT",
-		body: { seq },
-	});
-}
-
 const botPath = (id?: string) =>
 	ws(`/bots${id ? `/${encodeURIComponent(id)}` : ""}`);
 
@@ -1146,17 +1015,6 @@ export function decideBotWebRequest(
 		{ method: "POST", body: { approve } satisfies DecideBotWebRequest },
 	);
 }
-/** The bots working on a reply in a channel right now. */
-export function fetchBotActivity(
-	channelId: string,
-	signal?: AbortSignal,
-): Promise<BotActivity> {
-	return apiRequest(
-		ws(`/bots/activity?channel=${encodeURIComponent(channelId)}`),
-		{ signal },
-	);
-}
-
 const inWorkspace = (workspaceId: string | undefined, path: string) =>
 	workspaceId ? `/v1/${encodeURIComponent(workspaceId)}${path}` : ws(path);
 const agentPath = (id: string, rest = "") =>

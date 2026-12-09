@@ -1,7 +1,6 @@
 import type {
 	AnalyticsBreakdown,
 	AnalyticsQuery,
-	ChannelSummary,
 	UsageAnalytics,
 	WebAnalytics,
 	WorkspaceAccess,
@@ -1241,13 +1240,10 @@ function UsagePanel({
  */
 export function Dashboard({
 	workspace,
-	channels = null,
 	overview: shellOverview = null,
 	onOverview,
 }: {
 	workspace?: WorkspaceAccess;
-	/** The shell's channel list, for channel names and unread channels. */
-	channels?: ChannelSummary[] | null;
 	/** The shell's latest overview, for health while Usage is open. */
 	overview?: WorkspaceOverview | null;
 	/** Hands each overview this page reads to the shell, for the sidebar. */
@@ -1398,7 +1394,6 @@ export function Dashboard({
 								analytics={analytics.current}
 								analyticsError={analytics.error}
 								runsCurrent={overview.runsCurrent}
-								channels={channels}
 								workspaceId={workspaceId}
 							>
 								{analytics.current && (

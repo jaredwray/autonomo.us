@@ -7,7 +7,6 @@ export function Icon({
 		| "proxies"
 		| "video"
 		| "synapse"
-		| "channels"
 		| "board"
 		| "organization"
 		| "loops"
@@ -41,7 +40,6 @@ export function Icon({
 			"M9 2h6v5H9z M2 16h6v5H2z M16 16h6v5h-6z M12 7v5H5v4 M12 12h7v4",
 		loops:
 			"M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5 M4 16a8 8 0 0 0 14 3l3-3m0 5v-5h-5",
-		channels: "M4 5h16v11H10l-5 4v-4H4z M8 9h8 M8 12h5",
 		board: "M4 4h4v16H4z M10 4h4v10h-4z M16 4h4v13h-4z",
 		agents:
 			"M12 3v3 M5 6h14v14H5z M2 10v6 M22 10v6 M9 11h.01 M15 11h.01 M9 16h6",

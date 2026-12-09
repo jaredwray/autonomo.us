@@ -54,7 +54,7 @@ export type InlineOptions = {
 	onNavigate(title: string): void;
 	/**
 	 * Renders a run of plain text, for a caller with inline syntax of its own
-	 * (channels turn mentions into chips). It must stay linear in the text.
+	 * It must stay linear in the text.
 	 */
 	text?(text: string): ReactNode;
 };

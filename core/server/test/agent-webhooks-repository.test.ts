@@ -37,7 +37,7 @@ function webhook(
 		secret: `whsec_${Buffer.from("test-only-webhook-signing-key").toString("base64")}`,
 		authKey: null,
 		headers: [],
-		events: ["mentions", "messages", "proposals"],
+		events: ["proposals"],
 		status: "active",
 		disabledReason: null,
 		consecutiveFailures: 0,
@@ -166,12 +166,12 @@ describe.each(contracts)("%s agent webhook repository", (_name, make) => {
 	it("finds the active webhooks that chose a group, in one workspace or all", async () => {
 		const repository = make();
 		const workspace = randomUUID();
-		const notes = webhook(workspace, { events: ["mentions", "shared-notes"] });
+		const notes = webhook(workspace, { events: ["proposals", "shared-notes"] });
 		const paused = webhook(workspace, {
 			events: ["shared-notes"],
 			status: "paused",
 		});
-		const other = webhook(workspace, { events: ["mentions"] });
+		const other = webhook(workspace, { events: ["proposals"] });
 		const elsewhere = webhook(randomUUID(), { events: ["shared-notes"] });
 		for (const item of [notes, paused, other, elsewhere])
 			await repository.insert(item);

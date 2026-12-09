@@ -1378,7 +1378,7 @@ it("expands the graph over the whole page beside the app navigation, until Esc o
 	const heading = screen.getByRole("heading", { name: "Synapse", level: 1 });
 	expect(heading.className).toBe("visually-hidden");
 	expect(screen.getByRole("link", { name: "Synapse" })).toBeDefined();
-	expect(screen.getByRole("link", { name: "Channels" })).toBeDefined();
+	expect(screen.getByRole("link", { name: "Dashboard" })).toBeDefined();
 	// The hint is hidden by CSS, and the legend floats on the canvas.
 	expect(screen.getByRole("list", { name: "Legend" })).toBeDefined();
 
@@ -1397,7 +1397,7 @@ it("expands the graph over the whole page beside the app navigation, until Esc o
 	).toBe("");
 	// Esc in the app navigation is not the graph's.
 	fireEvent.click(toggle);
-	fireEvent.keyDown(screen.getByRole("link", { name: "Channels" }), {
+	fireEvent.keyDown(screen.getByRole("link", { name: "Dashboard" }), {
 		key: "Escape",
 	});
 	expect(toggle.getAttribute("aria-label")).toBe("Exit full screen");

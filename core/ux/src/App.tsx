@@ -29,8 +29,6 @@ import {
 	signOut,
 } from "./api.js";
 import { BoardView } from "./BoardView.js";
-import { ChannelsView } from "./ChannelsView.js";
-import { channelAttention, useChannelList } from "./channels-list.js";
 import { Dashboard } from "./Dashboard.js";
 import { Icon } from "./Icons.js";
 import { LoadingBanner } from "./LoadingBanner.js";
@@ -53,7 +51,6 @@ const workspaceViews = {
 	models: "Models",
 	proxies: "Proxies",
 	synapse: "Synapse",
-	channels: "Channels",
 	board: "Board",
 	agents: "Agents",
 	organization: "Organization",
@@ -67,6 +64,7 @@ const workspaceViews = {
  * Video are now tabs of Models.
  */
 const formerViews: Record<string, { view: WorkspaceView; rest?: string }> = {
+	channels: { view: "dashboard", rest: "" },
 	bots: { view: "agents" },
 	"agent-tokens": { view: "agents", rest: "" },
 	routing: { view: "models", rest: "/routing" },
@@ -78,8 +76,8 @@ const viewLabels = { ...workspaceViews, ...instanceViews };
 type WorkspaceView = keyof typeof workspaceViews;
 type View = keyof typeof viewLabels | "profile";
 /**
- * `rest` is a view's own state after its name: Synapse's /<space>/<note>, a
- * channel's /<name>, an agent's /<id>. `renamed` marks an address that still
+ * `rest` is a view's own state after its name: Synapse's /<space>/<note>, an
+ * agent's /<id>. `renamed` marks an address that still
  * uses a view's former name and is rewritten once the view is shown.
  */
 type Route = {
@@ -318,15 +316,7 @@ export function App() {
 	const wrongWorkspace = Boolean(
 		route.workspaceId && selected && route.workspaceId !== selected.id,
 	);
-	// Read here, not in the Channels view, so the sidebar shows unread channels
-	// and mentions from every view.
-	const channelList = useChannelList(
-		gate.state === "ready" && !invite && !signInId
-			? (selected?.id ?? null)
-			: null,
-	);
-	const attention = channelAttention(channelList.channels);
-	// Also read here, for the counts of what waits on the person in Synapse
+	// Read here, for the counts of what waits on the person in Synapse
 	// and Agents. The dashboard hands its own reads back to keep them current.
 	const overview = useOverview(
 		gate.state === "ready" && !invite && !signInId
@@ -334,7 +324,7 @@ export function App() {
 			: null,
 	);
 	const badges = overviewBadges(overview.overview);
-	/** Sidebar counts besides Channels: approvals the person can make. */
+	/** Sidebar counts: approvals the person can make. */
 	const counted: Partial<
 		Record<View, { count: number; one: string; many: string }>
 	> = {
@@ -360,7 +350,7 @@ export function App() {
 			(route.workspaceId !== selected.id || route.renamed)
 		) {
 			// A link into a workspace that cannot be opened lands in this one.
-			// What followed the view (a note, a channel, an agent) named something
+			// What followed the view (a note, an agent) named something
 			// there, so it is dropped. A link from before workspaces keeps it.
 			const rest =
 				route.workspaceId === null || route.workspaceId === selected.id
@@ -570,10 +560,7 @@ export function App() {
 								aria-current={shown === item ? "page" : undefined}
 								aria-label={viewLabels[item]}
 								aria-describedby={
-									(item === "channels" && attention.unread) ||
-									counted[item]?.count
-										? `${item}-attention`
-										: undefined
+									counted[item]?.count ? `${item}-attention` : undefined
 								}
 								title={collapsed ? viewLabels[item] : undefined}
 								onClick={() =>
@@ -586,22 +573,6 @@ export function App() {
 							>
 								<Icon name={item} />
 								<span className="sidebar-label">{viewLabels[item]}</span>
-								{item === "channels" && attention.unread && (
-									<span
-										id="channels-attention"
-										className={`nav-attention${attention.mentions ? "" : " dot"}`}
-									>
-										{attention.mentions > 0 &&
-											(attention.mentions > 99 ? "99+" : attention.mentions)}
-										<span className="visually-hidden">
-											{attention.mentions > 0
-												? attention.mentions === 1
-													? " unread mention"
-													: " unread mentions"
-												: "Unread messages"}
-										</span>
-									</span>
-								)}
 								{(() => {
 									const badge = counted[item];
 									if (!badge?.count) return null;
@@ -727,20 +698,10 @@ export function App() {
 						) : shown === "synapse" ? (
 							<SynapseView user={user} workspace={selected} />
 						) : shown === "agents" ? (
-							<AgentsView
-								workspace={selected}
-								channels={channelList.channels}
-							/>
-						) : shown === "channels" ? (
-							<ChannelsView
-								user={user}
-								workspace={selected}
-								list={channelList}
-							/>
+							<AgentsView workspace={selected} />
 						) : (
 							<Dashboard
 								workspace={selected}
-								channels={channelList.channels}
 								overview={overview.overview}
 								onOverview={overview.set}
 							/>

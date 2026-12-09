@@ -66,7 +66,6 @@ function setUp(options: {
 			get: async () => ({ archivedAt: null }),
 			defaultWorkspaceId: async () => WORKSPACE,
 		},
-		threadAuthor: async () => null,
 		mayDeliverDecision: options.mayDeliverDecision,
 		mayDeliverLoopAssignment: options.mayDeliverLoopAssignment,
 		transport,

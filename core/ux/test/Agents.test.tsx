@@ -7,9 +7,6 @@ import type {
 	AgentTokenSettings,
 	BotDetails,
 	BotList,
-	ChannelDetails,
-	ChannelEntryList,
-	ChannelMessage,
 	CreateBotRequest,
 	OAuthSignInDecision,
 } from "@autonomo.us/common";
@@ -24,14 +21,12 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { startOpenAIStub } from "../../server/test/openai-stub.js";
 import { App } from "../src/App.js";
 import { safeReturn } from "../src/AuthorizeView.js";
 import { parseAgentsRoute, signInRequestId } from "../src/agents-route.js";
 import { clearCredential, setSessionToken } from "../src/api.js";
-import { replyingLine } from "../src/ChannelRoom.js";
-import { setChannelTimings } from "../src/channels-state.js";
 import { browser } from "../src/navigation.js";
 import { changeControl, dropdownOptions } from "./controls.js";
 import {
@@ -53,20 +48,10 @@ vi.setConfig({ testTimeout: 30_000 });
 configure({ asyncUtilTimeout: 5000 });
 
 const closers: Array<() => Promise<unknown>> = [];
-beforeEach(() => {
-	setChannelTimings({
-		waitSeconds: 1,
-		retryMs: 50,
-		listIntervalMs: 150,
-		readDelayMs: 10,
-		activityIntervalMs: 100,
-	});
-});
 afterEach(async () => {
 	cleanup();
 	clearCredential();
 	for (const close of closers.splice(0)) await close();
-	setChannelTimings(null);
 	vi.unstubAllEnvs();
 	vi.restoreAllMocks();
 	window.history.replaceState(null, "", "/");
@@ -131,32 +116,6 @@ async function boot() {
 		});
 	const bots = async () => (await api<BotList>("GET", `${base}/bots`)).bots;
 	const details = (id: string) => api<BotDetails>("GET", `${base}/bots/${id}`);
-	const channel = (name: string) =>
-		api<ChannelDetails>("POST", `${base}/channels`, { name });
-	const addAgent = (channelId: string, agentId: string) =>
-		api("PUT", `${base}/channels/${channelId}/agents/${agentId}`, {
-			access: "post",
-		});
-	const post = (channelId: string, body: string) =>
-		api<ChannelMessage>("POST", `${base}/channels/${channelId}/messages`, {
-			body,
-		});
-	/** Waits until the channel holds `count` messages, the bots' included. */
-	const messages = async (channelId: string, count: number) => {
-		let found: ChannelMessage[] = [];
-		await waitFor(async () => {
-			found = (
-				await api<ChannelEntryList>(
-					"GET",
-					`${base}/channels/${channelId}/messages?after=0&limit=100`,
-				)
-			).entries.filter(
-				(entry): entry is ChannelMessage => entry.type === "message",
-			);
-			expect(found).toHaveLength(count);
-		}, SOON);
-		return found;
-	};
 	/** Another person in the workspace, with their own session. */
 	const join = async (name: string, role: "member" | "admin") => {
 		const invite = await api<{ token: string }>("POST", "/v1/team/invites", {
@@ -283,10 +242,6 @@ async function boot() {
 		bot,
 		bots,
 		details,
-		channel,
-		addAgent,
-		post,
-		messages,
 		join,
 		agents,
 		agentTokens,
@@ -335,12 +290,6 @@ const facts = (scope: ReturnType<typeof within>, term: string) =>
 		.textContent;
 const field = (scope: ReturnType<typeof within>, label: string) =>
 	scope.getByLabelText(label) as HTMLInputElement;
-/** The row of the runs table whose status reads `status`. */
-const runRow = async (status: string) => {
-	const row = (await screen.findByText(status, {}, SOON)).closest("tr");
-	if (!row) throw new Error(`No run with status ${status}`);
-	return row;
-};
 
 it("creates an agent with instructions from the UI, edits and pauses it, and deletes it", async () => {
 	const running = await boot();
@@ -348,7 +297,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	renderAt("#/bots");
 	expect(await screen.findByRole("heading", { name: "Agents" })).toBeDefined();
 	expect(
-		screen.getByText(/An agent takes part in this workspace's channels/),
+		screen.getByText(/An agent takes part in this workspace and has its own/),
 	).toBeDefined();
 	expect(
 		screen.getByRole("link", { name: "Agents" }).getAttribute("aria-current"),
@@ -365,7 +314,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 		chooser.getAllByRole("button").map((button) => button.textContent),
 	).toEqual([
 		"",
-		"With instructionsThe gateway runs it. It answers in channels when someone mentions it, using a model from this workspace.",
+		"With instructionsThe gateway stores its instructions and a model from this workspace, and gives it a Synapse space.",
 		"OAuth sign-inYou add this gateway's address to an MCP app such as Claude or Cursor. When it signs in, you approve it, name the agent, and choose its permissions.",
 		"TokenYou copy an agent token into an MCP app or a script.",
 	]);
@@ -411,7 +360,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	).toBeDefined();
 	expect(
 		form.getByText(
-			"Lets a reply search and write this agent's own Synapse space, propose changes to the shared space, and read its other channels.",
+			"Lets this agent search and write its own Synapse space and propose changes to the shared space.",
 		),
 	).toBeDefined();
 	expect(
@@ -421,7 +370,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	).toEqual(["0", "1", "2", "3"]);
 	expect(
 		form.getByText(
-			"0 answers people only. Higher values let a chain of agents answer each other that many steps.",
+			"Stored with this agent. The gateway does not start replies.",
 		),
 	).toBeDefined();
 	fireEvent.click(field(form, "Use tools"));
@@ -453,11 +402,10 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	// What to do with a new agent, with the way there.
 	const view = within(await screen.findByRole("region", { name: "Helper" }));
 	expect(
-		view.getByText(/Next: add it to a channel from the channel's Details/),
+		view.getByText(
+			/This agent is ready\. It keeps notes in its own Synapse space\./,
+		),
 	).toBeDefined();
-	expect(
-		view.getByRole("link", { name: "Open Channels" }).getAttribute("href"),
-	).toBe(`#/w/${running.workspaceId}/channels`);
 	const item = () => agentList().getByRole("link", { name: /^Helper/ });
 	expect(item().textContent).toBe("HelperInstructionsstub/chat-model");
 	expect(
@@ -470,7 +418,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	expect((save() as HTMLButtonElement).disabled).toBe(true);
 	type(field(view, "Replies an hour"), "5");
 	fireEvent.click(field(view, "Active"));
-	expect(view.getByText("Answers nothing.")).toBeDefined();
+	expect(view.getByText("Paused.")).toBeDefined();
 	fireEvent.click(save());
 	expect(await screen.findByText("Saved Helper.")).toBeDefined();
 	await waitFor(() => expect(item().textContent).toContain("paused"));
@@ -510,7 +458,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	fireEvent.click(view.getByRole("button", { name: "Delete" }));
 	expect(
 		view.getByText(
-			/It stays listed in channels it was added to until removed there, and answers nothing\./,
+			/Its Synapse space stays until you remove that separately\./,
 		),
 	).toBeDefined();
 	fireEvent.click(view.getByRole("button", { name: "Cancel" }));
@@ -617,166 +565,6 @@ it("shows agents read-only to a member and reports a refused save", async () => 
 	).toBe(403);
 });
 
-it("adds a bot to a channel, shows it replying to a mention, and records the run", async () => {
-	const running = await boot();
-	const slow = await running.bot({ name: "Slow", model: "stub/slow-model" });
-	await running.bot({ name: "Sleepy", enabled: false });
-	const general = await running.channel("general");
-	renderAt("#/channels/general");
-	const view = await screen.findByRole("region", { name: "#general" });
-	await within(view).findByText("Founder created this channel");
-	const status = () => view.querySelector(".channel-replying");
-	expect(status()?.textContent).toBe("");
-
-	// A gateway bot is told from an agent token, and a paused one says so.
-	fireEvent.click(within(view).getByRole("button", { name: "Details" }));
-	const panel = within(
-		await screen.findByRole("complementary", { name: "Channel details" }),
-	);
-	await waitFor(() =>
-		expect(
-			dropdownOptions(panel.getByLabelText("Add agent")).map(
-				(option) => option.textContent,
-			),
-		).toContain("Slow (Gateway bot)"),
-	);
-	expect(
-		dropdownOptions(panel.getByLabelText("Add agent")).find(
-			(option) => option.textContent === "Sleepy (Gateway bot, paused)",
-		),
-	).toBeDefined();
-	type(panel.getByLabelText("Add agent"), slow.id);
-	fireEvent.click(panel.getByRole("button", { name: "Add agent" }));
-	await panel.findByLabelText("Access for Slow");
-	expect(
-		within(
-			panel.getByLabelText("Access for Slow").closest("li") as HTMLElement,
-		).getByText("Gateway bot").className,
-	).toContain("channel-chip");
-
-	// Mention it. The line says it is working, then the reply takes its place.
-	const box = screen.getByLabelText("Message #general") as HTMLTextAreaElement;
-	type(box, "@slo");
-	await screen.findByRole("listbox", { name: "Mention someone" });
-	fireEvent.keyDown(box, { key: "Enter" });
-	expect(box.value).toBe("@Slow ");
-	type(box, `${box.value}is the trailer ready?`);
-	fireEvent.keyDown(box, { key: "Enter" });
-	await waitFor(
-		() => expect(status()?.textContent).toBe("Slow is replying…"),
-		SOON,
-	);
-	expect(within(view).queryByText("Slow reply")).toBeNull();
-	const reply = (await within(view).findByText("Slow reply", {}, SOON)).closest(
-		"li",
-	) as HTMLElement;
-	expect(within(reply).getByText("Slow")).toBeDefined();
-	expect(within(reply).getByText("Bot")).toBeDefined();
-	await waitFor(() => expect(status()?.textContent).toBe(""), SOON);
-	// The line's place is kept whether or not a bot is working.
-	expect(status()?.getAttribute("role")).toBe("status");
-	expect((await running.messages(general.id, 2))[1]).toMatchObject({
-		author: { kind: "agent", id: slow.id, name: "Slow" },
-		body: "Slow reply",
-	});
-
-	// The run is on the agent's page, with what it cost.
-	fireEvent.click(screen.getByRole("link", { name: "Agents" }));
-	fireEvent.click(await agentList().findByRole("link", { name: /^Slow/ }));
-	const row = within(await runRow("Succeeded"));
-	expect(row.getByText("Succeeded").className).toContain("succeeded");
-	expect(row.getByText("#general")).toBeDefined();
-	expect(row.getByText("stub/slow-model")).toBeDefined();
-	expect(row.getByText("15")).toBeDefined();
-	expect(
-		within(screen.getByRole("region", { name: "Slow" })).getByText(
-			/1 \/ 30 replies this hour · 15 \/ 500,000 tokens today/,
-		),
-	).toBeDefined();
-	expect(agentList().getByRole("link", { name: /^Sleepy/ }).textContent).toBe(
-		"SleepyInstructionspausedstub/chat-model",
-	);
-});
-
-it("stops saying a bot is replying when it can no longer ask", async () => {
-	const running = await boot();
-	// Two empty or failed answers end the asking.
-	setChannelTimings({ activityIntervalMs: 20, activityQuietPolls: 2 });
-	const slow = await running.bot({ name: "Slow", model: "stub/slow-model" });
-	const general = await running.channel("general");
-	await running.addAgent(general.id, slow.id);
-	renderAt("#/channels/general");
-	const view = await screen.findByRole("region", { name: "#general" });
-	await within(view).findByText("Founder added Slow");
-	const status = () => view.querySelector(".channel-replying");
-	await running.post(general.id, `<@agent:${slow.id}> are you there?`);
-	await waitFor(
-		() => expect(status()?.textContent).toBe("Slow is replying…"),
-		SOON,
-	);
-	// From here on the gateway cannot be asked who is replying.
-	const real = globalThis.fetch;
-	vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
-		String(input instanceof Request ? input.url : input).includes(
-			"/bots/activity",
-		)
-			? Promise.reject(new TypeError("offline"))
-			: real(input, init),
-	);
-	// The line clears well before the model answers 1.5 s later.
-	await waitFor(() => expect(status()?.textContent).toBe(""), {
-		timeout: 1000,
-	});
-	expect(within(view).queryByText("Slow reply")).toBeNull();
-});
-
-it("shows why a run failed or was skipped, after a refresh", async () => {
-	const running = await boot();
-	const broken = await running.bot({
-		name: "Broken",
-		model: "stub/broken-model",
-	});
-	const limited = await running.bot({
-		name: "Limited",
-		limits: { repliesPerHour: 1 },
-	});
-	const general = await running.channel("general");
-	await running.addAgent(general.id, broken.id);
-	await running.addAgent(general.id, limited.id);
-	renderAt(`#/agents/${broken.id}`);
-	const view = within(await screen.findByRole("region", { name: "Broken" }));
-	expect(await view.findByText(/No runs yet/)).toBeDefined();
-
-	// The provider fails: the channel gets a short notice, the run the reason.
-	await running.post(general.id, `<@agent:${broken.id}> hello?`);
-	const [, notice] = await running.messages(general.id, 2);
-	expect(notice.body).toContain("I could not reply");
-	fireEvent.click(view.getByRole("button", { name: "Refresh" }));
-	const failed = within(await runRow("Failed"));
-	expect(failed.getByText("Failed").className).toContain("failed");
-	expect(failed.getByText(/provider exploded/)).toBeDefined();
-	expect(failed.getByText("#general")).toBeDefined();
-
-	// Past its limit a mention is skipped before any model call.
-	await running.post(general.id, `<@agent:${limited.id}> one`);
-	await running.messages(general.id, 4);
-	await running.post(general.id, `<@agent:${limited.id}> two`);
-	await waitFor(
-		async () =>
-			expect((await running.details(limited.id)).runs).toHaveLength(2),
-		SOON,
-	);
-	fireEvent.click(agentList().getByRole("link", { name: /^Limited/ }));
-	const skipped = within(await runRow("Skipped"));
-	expect(skipped.getByText("Skipped").className).toContain("skipped");
-	expect(
-		skipped.getByText("Reached its limit of 1 replies an hour."),
-	).toBeDefined();
-	expect(
-		within(await runRow("Succeeded")).getByText("stub/chat-model"),
-	).toBeDefined();
-});
-
 it("opens the agent list when a link names a workspace that cannot be opened", async () => {
 	const running = await boot();
 	await running.bot({ name: "Helper" });
@@ -841,16 +629,6 @@ it("reads the agent and a sign-in from the URL, names who is replying, and check
 		["not a url", shown],
 	])
 		expect(safeReturn(target, expected), target).toBe(false);
-	const bots = ["Captain", "Helper", "Scout"].map((name) => ({
-		botId: name,
-		name,
-	}));
-	expect(replyingLine([])).toBe("");
-	expect(replyingLine(bots.slice(0, 1))).toBe("Captain is replying…");
-	expect(replyingLine(bots.slice(0, 2))).toBe(
-		"Captain and Helper are replying…",
-	);
-	expect(replyingLine(bots)).toBe("Captain, Helper, and Scout are replying…");
 });
 
 it("creates an agent with a token, shows the value once, and edits, rolls, and revokes it", async () => {
@@ -867,13 +645,13 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	for (const name of [
 		"MCP: Read",
 		"MCP: Call",
-		"Channels: Manage",
+		"Synapse: Curate flags",
 		"Models: Chat",
 	])
 		expect(checkbox(form, name).checked).toBe(false);
 	expect(
 		form.getByText(
-			"Lets this agent create and manage channels, which opens every channel in the workspace to it.",
+			"Makes this agent a curator: it reads every flag in the workspace, answers them with proposals, and resolves or dismisses them. It still changes shared notes only through proposals a person approves.",
 		),
 	).toBeDefined();
 	expect(
@@ -1212,7 +990,7 @@ it("asks a signed-out person to sign in, then lets them approve an app as a new 
 	await waitFor(() => expect(field(view, "Agent name").value).toBe("Claude"));
 	expect(checkbox(view, "MCP: Read").checked).toBe(true);
 	expect(checkbox(view, "MCP: Call").checked).toBe(true);
-	expect(checkbox(view, "Channels: Manage").checked).toBe(false);
+	expect(checkbox(view, "Synapse: Curate flags").checked).toBe(false);
 	type(field(view, "Agent name"), "Claude at home");
 	fireEvent.click(view.getByRole("button", { name: "Approve" }));
 
@@ -1343,14 +1121,14 @@ it("lets only a workspace's admins approve there, and anyone refuse", async () =
 		),
 	).toEqual(["Default"]);
 	await waitFor(() => expect(field(view, "Agent name").value).toBe("Claude"));
-	fireEvent.click(checkbox(view, "Channels: Manage"));
+	fireEvent.click(checkbox(view, "Synapse: Curate flags"));
 	fireEvent.click(view.getByRole("button", { name: "Approve" }));
 	await screen.findByRole("heading", { name: "Sign-in approved" });
 	expect(await running.agents()).toMatchObject([
 		{
 			name: "Claude",
 			kind: "oauth",
-			permissions: ["mcp:read", "mcp:call", "channels:manage"],
+			permissions: ["mcp:read", "mcp:call", "synapse:curate"],
 		},
 	]);
 	expect(

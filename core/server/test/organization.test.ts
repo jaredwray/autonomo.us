@@ -51,7 +51,7 @@ function setup(repo: OrganizationRepository) {
 				: null,
 		list: async () => [...people.values()].map((p) => p.identity),
 		evidence: async (_w, who, e) =>
-			!e.ref.startsWith("channel:") || who.id === editor.actor.id,
+			e.ref !== "work:source-message" || who.id === editor.actor.id,
 	};
 	let time = Date.UTC(2026, 0, 1);
 	let failDelivery = false;
@@ -102,7 +102,7 @@ function setup(repo: OrganizationRepository) {
 			question: "May I change this shot to reference B?",
 			requesterPositionId: requester.id,
 			evidence: [
-				{ label: "Rejected cut", ref: "channel:source:message" },
+				{ label: "Rejected cut", ref: "work:source-message" },
 				{ label: "Proposed reference", ref: "work:reference-B" },
 			],
 		};

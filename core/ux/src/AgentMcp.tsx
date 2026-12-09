@@ -42,7 +42,7 @@ export const agentTokenConfig: TokenViewConfig<AgentTokenPermission> = {
 	namePlaceholder: "Research agent",
 	emptyMessage: "",
 	permissionHint:
-		"MCP Read lists the available tools. MCP Call runs them, which is how an agent reads and writes its Synapse and talks in its channels. Select both for a working agent. These grants give no REST API access.",
+		"MCP Read lists the available tools. MCP Call runs them, which is how an agent reads and writes its Synapse. Select both for a working agent. These grants give no REST API access.",
 	permissions: AGENT_TOKEN_PERMISSIONS,
 	permissionGroups: [
 		{ resource: "mcp", label: "MCP", choices: ["mcp:read", "mcp:call"] },
@@ -57,12 +57,6 @@ export const agentTokenConfig: TokenViewConfig<AgentTokenPermission> = {
 			label: "Board",
 			choices: [...BOARD_AGENT_PERMISSIONS],
 			hint: "Read lets this agent see every card on the workspace's board. Work cards lets it be given cards, and claim, move, create, and note them; without Read it sees only the cards assigned to it.",
-		},
-		{
-			resource: "channels",
-			label: "Channels",
-			choices: ["channels:manage"],
-			hint: "Lets this agent create and manage channels, which opens every channel in the workspace to it.",
 		},
 		{
 			resource: "models",
@@ -369,7 +363,7 @@ function OAuthAgentForm({
 						onChange={(event) => setName(event.target.value)}
 					/>
 					<span className="field-hint">
-						What people see in channels and type after @ to mention it.
+						What people see, and the name used to address this agent.
 					</span>
 				</div>
 				<div className="form-field">

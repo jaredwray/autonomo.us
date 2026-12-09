@@ -1,8 +1,6 @@
 /**
- * Bots the gateway runs itself. A bot is a participant in channels with an
- * agent identity; when a message mentions it, the gateway calls a model from
- * the workspace's own connections and posts the reply. See
- * docs/CHANNELS_PLAN.md §16.
+ * Agents with instructions. The gateway stores a name, instructions, and a
+ * model from the workspace, and gives each one a Synapse space of its own.
  */
 import type { LOOP_AGENT_PERMISSIONS } from "./agent-tokens.js";
 import type { TokenUsage } from "./types.js";
@@ -64,7 +62,7 @@ export type BotLimits = {
 };
 
 export type Bot = {
-	/** Its identity in channels and Synapse, used wherever an agent token ID is. */
+	/** Its identity in Synapse, used wherever an agent token ID is. */
 	id: string;
 	workspaceId: string;
 	name: string;
@@ -79,7 +77,7 @@ export type Bot = {
 	 * which is the default; 1 also answers an agent that a person asked, and so on.
 	 */
 	agentHops: number;
-	/** Whether a reply may use Synapse memory and read the bot's other channels. */
+	/** Whether the bot may use Synapse memory when it is given tools. */
 	tools: boolean;
 	/** Allows outcomes on assigned cases when tools are enabled. Absent on older bots. */
 	organizationDecisions?: boolean;

@@ -13,9 +13,6 @@ import {
 	agentWebhookHeaderProblem,
 	agentWebhookHeaderValueProblem,
 	agentWebhookUrlProblem,
-	type Channel,
-	type ChannelActor,
-	type ChannelMessage,
 	type CreateAgentWebhookRequest,
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
 	orderedAgentWebhookGroups,
@@ -100,12 +97,6 @@ export type AgentWebhooksOptions = {
 		get(id: string): Promise<{ archivedAt: string | null } | null>;
 		defaultWorkspaceId(): Promise<string>;
 	};
-	/** Who wrote the first message of a thread. */
-	threadAuthor(
-		workspaceId: string,
-		channelId: string,
-		messageId: string,
-	): Promise<ChannelActor | null>;
 	transport: WebhookTransport;
 	/** Checks a host against private addresses before a pinned POST. */
 	resolver?: Resolver;
@@ -362,86 +353,6 @@ export class AgentWebhooks {
 
 	// Events: what wakes which agent.
 
-	/**
-	 * Called for every posted message. A mention wakes the agent mentioned, a
-	 * reply wakes the agent whose thread it is, and a new message from a
-	 * person or token wakes the agents that can post in the channel. An agent
-	 * is never woken by its own message, and another agent's message wakes
-	 * nobody unless it mentions them, so two agents cannot wake each other in
-	 * a loop by talking.
-	 */
-	async onMessage(
-		channel: Channel,
-		message: ChannelMessage,
-		/** A retried post, settled again: it may have been reported already. */
-		{ replay }: { replay: boolean } = { replay: false },
-	): Promise<void> {
-		if (channel.archivedAt || message.deletedAt) return;
-		const author = message.author;
-		const candidates = channel.agents
-			.map((agent) => agent.agentTokenId)
-			.filter((id) => !(author.kind === "agent" && author.id === id));
-		if (!candidates.length) return;
-		const webhooks = await this.options.repository.active(
-			channel.workspaceId,
-			candidates,
-		);
-		if (!webhooks.length) return;
-		const mentioned = new Set(
-			message.mentions
-				.filter((mention) => mention.kind === "agent")
-				.map((mention) => mention.id),
-		);
-		let threadAuthor: Promise<ChannelActor | null> | undefined;
-		for (const webhook of webhooks) {
-			const types: Array<
-				"channel.mention" | "channel.reply" | "channel.message"
-			> = [];
-			if (mentioned.has(webhook.agentId)) types.push("channel.mention");
-			// Like a new message, an agent's reply wakes nobody unless it mentions them.
-			else if (
-				message.threadId &&
-				author.kind !== "agent" &&
-				wants(webhook, "mentions")
-			) {
-				threadAuthor ??= this.options
-					.threadAuthor(channel.workspaceId, channel.id, message.threadId)
-					.catch(() => null);
-				const root = await threadAuthor;
-				if (root?.kind === "agent" && root.id === webhook.agentId)
-					types.push("channel.reply");
-			}
-			const access = channel.agents.find(
-				(agent) => agent.agentTokenId === webhook.agentId,
-			)?.access;
-			if (author.kind !== "agent" && access === "post")
-				types.push("channel.message");
-			const type = types.find((candidate) =>
-				wants(
-					webhook,
-					candidate === "channel.message" ? "messages" : "mentions",
-				),
-			);
-			if (!type) continue;
-			await this.enqueue(
-				webhook,
-				{
-					type,
-					at: message.createdAt,
-					channelId: channel.id,
-					channel: channel.name,
-					messageId: message.id,
-					seq: message.seq,
-					threadId: message.threadId,
-					author,
-				},
-				// One event per message and agent, so a retried post adds nothing.
-				`channel:${channel.id}:${message.seq}`,
-				replay,
-			);
-		}
-	}
-
 	/** Source outboxes retry targeted wakeups if the webhook queue is unavailable. */
 	private async targetedNotice(
 		workspaceId: string,
@@ -555,14 +466,12 @@ export class AgentWebhooks {
 		webhook: StoredAgentWebhook,
 		event: AgentWakeEvent,
 		key: string,
-		replay = false,
 	) {
 		const updated = await mutateWebhook(
 			this.options.repository,
 			webhook.workspaceId,
 			webhook.agentId,
-			(current) =>
-				enqueued(current, event, key, this.now(), this.timing, replay),
+			(current) => enqueued(current, event, key, this.now(), this.timing),
 			webhook,
 		);
 		if (updated) this.schedule(updated);

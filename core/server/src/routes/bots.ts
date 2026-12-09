@@ -117,19 +117,6 @@ export async function botRoutes(
 				);
 		},
 	);
-	server.get<{ Querystring: { channel: string } }>(
-		"/bots/activity",
-		{
-			schema: {
-				querystring: {
-					type: "object",
-					required: ["channel"],
-					properties: { channel: uuid },
-				},
-			},
-		},
-		(request) => bots.activity(workspaceId(request), request.query.channel),
-	);
 	server.get<{ Params: { bot: string } }>(
 		"/bots/:bot",
 		{ schema: { params: botParams } },

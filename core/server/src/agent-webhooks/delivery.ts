@@ -54,15 +54,6 @@ const KIND = {
 /** Who did something: a name and what kind of actor it is. */
 const who = (actor: AgentWakeActor) =>
 	`${line(actor.name)} (${KIND[actor.kind]})`;
-const range = (seqs: number[]) => {
-	const low = Math.min(...seqs);
-	const high = Math.max(...seqs);
-	return low === high ? `message ${low}` : `messages ${low}–${high}`;
-};
-const names = (list: string[]) =>
-	list.length <= 2
-		? list.join(" and ")
-		: `${list.slice(0, 2).join(", ")}, and ${list.length - 2} more`;
 const count = (n: number, one: string, many = `${one}s`) =>
 	`${n} ${n === 1 ? one : many}`;
 const SPACE = {
@@ -88,10 +79,6 @@ const NEXT = {
 		"Read each card above with board_read. Take a card with board_claim before you work on it.",
 	organization:
 		"Use organization_read_case with the case ID. Consume a work outcome once using its stable outcome ID.",
-	channels:
-		"Read each channel above with channels_read: it starts at your read mark, so it shows everything you have not handled. Mark what you handled with channels_mark_read.",
-	membership:
-		"Call channels_list to see the channels you are in now and what is unread in each.",
 	proposals:
 		"Call synapse_proposals to see each decision and its reason, and follow up on rejected ones.",
 	notes:
@@ -112,84 +99,9 @@ export function wakeText(
 	omitted: number,
 ): string {
 	const lines: string[] = [];
-	const messages = new Map<
-		string,
-		{ channel: string; seqs: number[]; authors: string[] }
-	>();
 	const next = new Set<keyof typeof NEXT>();
 	for (const event of events) {
 		switch (event.type) {
-			case "channel.mention":
-				next.add("channels");
-				lines.push(
-					`- ${who(event.author)} mentioned you in #${event.channel}, message ${event.seq}${event.threadId ? " in a thread" : ""}.`,
-				);
-				break;
-			case "channel.reply":
-				next.add("channels");
-				lines.push(
-					`- ${who(event.author)} replied in a thread you started in #${event.channel}, message ${event.seq}.`,
-				);
-				break;
-			case "channel.message": {
-				next.add("channels");
-				const group = messages.get(event.channelId) ?? {
-					channel: event.channel,
-					seqs: [],
-					authors: [],
-				};
-				group.seqs.push(event.seq);
-				const author = line(event.author.name, 40);
-				if (!group.authors.includes(author)) group.authors.push(author);
-				messages.set(event.channelId, group);
-				break;
-			}
-			case "channel.message_edited":
-				next.add("channels");
-				lines.push(
-					`- ${who(event.by)} edited message ${event.seq} in #${event.channel}${event.mentioned ? ", which mentions you" : ""}.`,
-				);
-				break;
-			case "channel.message_deleted":
-				next.add("channels");
-				lines.push(
-					`- ${who(event.by)} deleted message ${event.seq} in #${event.channel}${event.own ? ", which you wrote" : ""}.`,
-				);
-				break;
-			case "channel.joined":
-				next.add("membership");
-				lines.push(
-					`- ${who(event.by)} added you to #${event.channel} with ${event.access} access.`,
-				);
-				break;
-			case "channel.access_changed":
-				next.add("membership");
-				lines.push(
-					`- ${who(event.by)} changed your access to #${event.channel} from ${event.previousAccess} to ${event.access}.`,
-				);
-				break;
-			case "channel.left":
-				next.add("membership");
-				lines.push(`- ${who(event.by)} removed you from #${event.channel}.`);
-				break;
-			case "channel.updated": {
-				const changes = event.changes.map((change) =>
-					change === "name" && event.previousName
-						? `renamed it from #${event.previousName}`
-						: `changed its ${change}`,
-				);
-				lines.push(
-					`- ${who(event.by)} updated #${event.channel}: ${changes.join(", ")}.`,
-				);
-				break;
-			}
-			case "channel.archived":
-			case "channel.unarchived":
-				next.add("membership");
-				lines.push(
-					`- ${who(event.by)} ${event.type === "channel.archived" ? "archived" : "unarchived"} #${event.channel}.`,
-				);
-				break;
 			case "loop.assigned":
 				next.add("loops");
 				lines.push(
@@ -303,13 +215,9 @@ export function wakeText(
 				break;
 		}
 	}
-	for (const group of messages.values())
-		lines.push(
-			`- ${count(group.seqs.length, "new message")} in #${group.channel} (${range(group.seqs)}) from ${names(group.authors)}.`,
-		);
 	if (omitted)
 		lines.push(
-			`- ${omitted} more ${omitted === 1 ? "update" : "updates"} did not fit here; your channels, proposals, and Synapse show them.`,
+			`- ${omitted} more ${omitted === 1 ? "update" : "updates"} did not fit here; your proposals and Synapse show them.`,
 		);
 	const total = events.length + omitted;
 	// In the order of `NEXT`, whatever order the events came in.

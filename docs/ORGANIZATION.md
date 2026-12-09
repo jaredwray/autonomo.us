@@ -33,7 +33,7 @@ External agents use the existing MCP read and call grants. Deciding a case also 
 
 A request supplies a decision key, work ID, work revision, question, and optional evidence. The same immutable request returns the existing case. An action supplies its case ID, the `expectedRevision` that was reviewed, and `approve`, `request_changes`, or `handoff`. A request for changes includes a reason. A stale revision requires rereading the case. The outcome contains its stable ID, deciding actor, reason, source work ID, and revision.
 
-Use `work:<opaque-id>` for references owned by an external system. Resolve content through that system's permissions. Native `channel:<channel-id>:<message-id>` evidence is filtered using current access. On deployments supporting durable agent webhooks and pinned outbound delivery, the `organization` event group emits `decision.assigned` and `decision.outcome` wakeups. Retrieve the case for its current state and apply each outcome ID once.
+Use `work:<opaque-id>` for references owned by an external system. Resolve content through that system's permissions. Evidence on a case is a `work:` reference; anyone who can read the case can see it. On deployments supporting durable agent webhooks and pinned outbound delivery, the `organization` event group emits `decision.assigned` and `decision.outcome` wakeups. Retrieve the case for its current state and apply each outcome ID once.
 
 ## Storage and scale
 

@@ -4,7 +4,6 @@ import {
 	BOT_WEB_FOLLOW_UPS,
 	BOT_WEB_SCOPES,
 	type Bot,
-	type BotActivity,
 	type BotDetails,
 	type BotLimits,
 	type BotList,
@@ -20,10 +19,11 @@ import { BotError } from "./errors.js";
 import type { BotRepository } from "./repository.js";
 
 const HOUR_MS = 3_600_000;
+/** A pending run older than this was never started, so it is not in progress. */
+const PENDING_SHOWN_MS = 120_000;
 const RUNS_SHOWN = 50;
 const BOT_ID =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PENDING_SHOWN_MS = 120_000;
 const HOST_PATTERN =
 	/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -58,8 +58,8 @@ const whole = (
 };
 
 /**
- * The bots of a workspace: who they are and how they are limited. Running
- * them is the runner's job (runner.ts).
+ * The bots of a workspace: who they are and how they are limited. The
+ * gateway stores them and does not start replies.
  */
 export class BotService {
 	constructor(
@@ -403,30 +403,6 @@ export class BotService {
 			runs,
 			byBot,
 			failedRuns,
-		};
-	}
-
-	/** Bots working on a reply in a channel, for "is replying…". */
-	async activity(workspaceId: string, channelId: string): Promise<BotActivity> {
-		// A run nobody started within two minutes is not a reply in progress.
-		const runs = await this.repository.activeRuns(
-			workspaceId,
-			channelId,
-			this.at(),
-			new Date(this.now() - PENDING_SHOWN_MS).toISOString(),
-		);
-		if (!runs.length) return { replying: [] };
-		const names = new Map(
-			(await this.repository.listBots(workspaceId)).map((bot) => [
-				bot.id,
-				bot.name,
-			]),
-		);
-		return {
-			replying: [...new Set(runs.map((run) => run.botId))].flatMap((botId) => {
-				const name = names.get(botId);
-				return name ? [{ botId, name }] : [];
-			}),
 		};
 	}
 }

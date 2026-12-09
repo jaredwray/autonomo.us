@@ -2,8 +2,8 @@
  * Agents: everything in a workspace that takes part as an agent. An agent is
  * made in one of three ways, and that never changes afterwards:
  *
- * - `instructions`: the gateway runs it. It answers in channels with a model
- *   from the workspace's connections (see `bots.ts`).
+ * - `instructions`: the gateway stores its instructions and a model from the
+ *   workspace's connections (see `bots.ts`).
  * - `oauth`: an MCP app signs in to the gateway and a workspace admin
  *   approves it in the dashboard. Nothing is copied by hand.
  * - `token`: an MCP app is given an agent token (see `agent-tokens.ts`).
@@ -19,7 +19,7 @@ export const AGENT_KINDS: Record<AgentKind, string> = {
 };
 
 export type AgentSummary = {
-	/** Its identity in channels and Synapse. */
+	/** Its identity in Synapse and the rest of the workspace. */
 	id: string;
 	kind: AgentKind;
 	name: string;

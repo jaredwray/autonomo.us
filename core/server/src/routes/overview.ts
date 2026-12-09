@@ -14,7 +14,6 @@ import type { AgentTokenStore } from "../auth/agent-tokens.js";
 import type { ApiTokenStore } from "../auth/tokens.js";
 import type { BotService } from "../bots/bots.js";
 import type { BotWebRequestStore } from "../bots/web-requests.js";
-import type { ChannelService } from "../channels/channels.js";
 import { mongoErrorDetails } from "../mongo.js";
 import type { OAuthService } from "../oauth/oauth.js";
 import type { SynapseService } from "../synapse/synapse.js";
@@ -32,7 +31,6 @@ export type OverviewRouteOptions = {
 	botWebRequests: BotWebRequestStore;
 	oauth: OAuthService;
 	synapse: SynapseService;
-	channels: ChannelService;
 	proxies: ProxyStore;
 	web: WebService;
 	telemetry: TelemetryService;
@@ -162,7 +160,6 @@ async function overview(
 		connections,
 		siteRequests,
 		synapse,
-		channels,
 		proxies,
 		invites,
 		apiTokens,
@@ -190,24 +187,6 @@ async function overview(
 				return { proposals, decisions, notes };
 			},
 			{ proposals: 0, decisions: [], notes: [] },
-		),
-		section(
-			"channels",
-			async () =>
-				(
-					await options.channels.listChannels(
-						workspace.id,
-						{
-							actor: {
-								kind: "user",
-								id: member.id,
-								name: member.name || member.email,
-							},
-						},
-						{ archived: false },
-					)
-				).channels,
-			[],
 		),
 		section(
 			"proxies",
@@ -335,14 +314,6 @@ async function overview(
 								: [],
 				)
 				.sort(byName),
-			mentions: channels
-				.filter((channel) => channel.mentions > 0)
-				.map((channel) => ({
-					channelId: channel.id,
-					name: channel.name,
-					count: channel.mentions,
-				}))
-				.sort((a, b) => b.count - a.count || byName(a, b)),
 			invites,
 			expiringApiTokens:
 				apiTokens === null
@@ -363,7 +334,6 @@ async function overview(
 			id: run.id,
 			botId: run.botId,
 			name: botNames.get(run.botId) ?? "Removed agent",
-			channelId: run.channelId,
 			detail: run.detail,
 			createdAt: run.createdAt,
 		})),

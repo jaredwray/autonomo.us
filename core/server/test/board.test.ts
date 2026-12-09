@@ -141,7 +141,7 @@ describe("the board for people", () => {
 			status: 404,
 		});
 		// The board is for people: no API token holds its actions.
-		const token = await apiToken(["synapse:read", "channels:edit"]);
+		const token = await apiToken(["synapse:read", "synapse:edit"]);
 		expect(await refused("GET", base, { token })).toMatchObject({
 			status: 403,
 		});

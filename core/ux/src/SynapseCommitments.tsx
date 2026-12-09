@@ -154,9 +154,8 @@ function NewCommitmentForm({
 							onChange={(event) => setEvidence(event.target.value)}
 						/>
 						<span className="field-hint">
-							The message or note where it was promised: a note title, a{" "}
-							<code>[[link]]</code>, or a message reference such as{" "}
-							<code>channel:&lt;id&gt;#&lt;number&gt;</code>.
+							The note where it was promised: a note title or a{" "}
+							<code>[[link]]</code>.
 						</span>
 					</div>
 					{error && (

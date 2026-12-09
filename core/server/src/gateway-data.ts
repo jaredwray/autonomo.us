@@ -11,11 +11,6 @@ import {
 	BUDGET_USAGE_COLLECTION,
 } from "./budgets/store.js";
 import {
-	CHANNEL_MESSAGES_COLLECTION,
-	CHANNEL_READS_COLLECTION,
-	CHANNELS_COLLECTION,
-} from "./channels/mongo-repository.js";
-import {
 	LOOP_COLLECTION,
 	LOOP_OBSERVATIONS_COLLECTION,
 	LOOP_RUNS_COLLECTION,
@@ -94,9 +89,6 @@ export const GATEWAY_COLLECTIONS = [
 	SYNAPSE_FLAGS_COLLECTION,
 	SYNAPSE_REVISIONS_COLLECTION,
 	SYNAPSE_MAINTENANCE_COLLECTION,
-	CHANNELS_COLLECTION,
-	CHANNEL_MESSAGES_COLLECTION,
-	CHANNEL_READS_COLLECTION,
 	BOTS_COLLECTION,
 	BOT_RUNS_COLLECTION,
 	OAUTH_CLIENTS_COLLECTION,
@@ -145,7 +137,6 @@ export class GatewayData {
 				tokens: 0,
 				workspaces: 0,
 				notes: 0,
-				messages: 0,
 				usageEvents: 0,
 			};
 		const count = (name: string, filter = {}) =>
@@ -156,7 +147,6 @@ export class GatewayData {
 			agentTokens,
 			workspaces,
 			notes,
-			messages,
 			usageEvents,
 		] = await Promise.all([
 			count("gateway_providers"),
@@ -164,7 +154,6 @@ export class GatewayData {
 			count("gateway_agent_tokens"),
 			count("gateway_workspaces", { isDefault: { $ne: true } }),
 			mongo.collection(SYNAPSE_NOTES_COLLECTION).estimatedDocumentCount(),
-			mongo.collection(CHANNEL_MESSAGES_COLLECTION).estimatedDocumentCount(),
 			mongo.collection(TELEMETRY_COLLECTION).estimatedDocumentCount(),
 		]);
 		return {
@@ -172,7 +161,6 @@ export class GatewayData {
 			tokens: apiTokens + agentTokens,
 			workspaces,
 			notes,
-			messages,
 			usageEvents,
 		};
 	}
