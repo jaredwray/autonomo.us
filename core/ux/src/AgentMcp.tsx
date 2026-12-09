@@ -256,6 +256,7 @@ export function TokenAgent({
 	startEditing = false,
 	onSecret,
 	onBusyChange,
+	onHoldChange,
 	onChanged,
 }: {
 	token: AgentToken;
@@ -267,6 +268,8 @@ export function TokenAgent({
 	onSecret(value: AgentTokenSecret | null): void;
 	/** Told while a save or roll runs, so the drawer cannot close under it. */
 	onBusyChange?(busy: boolean): void;
+	/** Told while the webhook card holds a one-time secret. */
+	onHoldChange?(hold: boolean): void;
 	/** Something was saved: read the agents again and say so. */
 	onChanged(message: string): void;
 }) {
@@ -369,6 +372,7 @@ export function TokenAgent({
 					agentId={token.id}
 					agentName={token.name}
 					onChanged={onChanged}
+					onHoldChange={onHoldChange}
 				/>
 			)}
 			<History actions={actions} />
@@ -579,12 +583,15 @@ export function OAuthAgent({
 	token,
 	actions,
 	startEditing = false,
+	onHoldChange,
 	onChanged,
 }: {
 	token: AgentToken;
 	actions: AgentTokenAction[];
 	/** Opens with the edit form showing, for someone who chose Edit. */
 	startEditing?: boolean;
+	/** Told while the webhook card holds a one-time secret. */
+	onHoldChange?(hold: boolean): void;
 	/** Something was saved: read the agents again and say so. */
 	onChanged(message: string): void;
 }) {
@@ -794,6 +801,7 @@ export function OAuthAgent({
 					agentId={token.id}
 					agentName={token.name}
 					onChanged={onChanged}
+					onHoldChange={onHoldChange}
 				/>
 			)}
 			<History actions={actions} />

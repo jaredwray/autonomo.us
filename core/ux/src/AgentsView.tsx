@@ -206,6 +206,8 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 	 * returns, though the token is made or rolled all the same.
 	 */
 	const [saving, setSaving] = useState(false);
+	/** The webhook card is showing its one-time signing secret, or making one. */
+	const [holding, setHolding] = useState(false);
 	/** The agent whose Edit was chosen, so it opens with its form showing. */
 	const [editing, setEditing] = useState<string | null>(null);
 	const [route, setRoute] = useState(() =>
@@ -341,9 +343,11 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 			(item) => item.kind === "oauth" && !known.has(item.id),
 		);
 		if (!made) return;
+		// Its details come in a separate read; wait until both have it.
+		if (!settings?.tokens.some((token) => token.id === made.id)) return;
 		setCreating(null);
 		setNotice(`Created ${made.name}.`);
-	}, [creating, list]);
+	}, [creating, list, settings]);
 	useEffect(() => {
 		if (creating !== "oauth") return;
 		const check = () => {
@@ -606,8 +610,9 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 				// Its forms hold typing, so a stray click outside must not close it.
 				dismissible={false}
 				// A rolled token's value is shown once, until its own button is used.
-				// So is it while a roll runs, or the value would arrive to nobody.
-				locked={rolled !== null || saving}
+				// So is it while a roll runs, or the value would arrive to nobody,
+				// and while a webhook's signing secret is shown or being made.
+				locked={rolled !== null || saving || holding}
 				onClose={closeAgent}
 			>
 				{agent && (
@@ -635,6 +640,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 								startEditing={editing === agent.id}
 								onSecret={setSecret}
 								onBusyChange={setSaving}
+								onHoldChange={setHolding}
 								onChanged={changed}
 							/>
 						) : token?.auth === "oauth" ? (
@@ -643,6 +649,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 								token={token}
 								actions={history}
 								startEditing={editing === agent.id}
+								onHoldChange={setHolding}
 								onChanged={changed}
 							/>
 						) : !admin || error ? (

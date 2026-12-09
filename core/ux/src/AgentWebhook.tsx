@@ -140,12 +140,15 @@ function WebhookForm({
 	webhook,
 	onSaved,
 	onCancel,
+	onBusyChange,
 }: {
 	agentId: string;
 	/** The webhook to change; absent to add one. */
 	webhook?: AgentWebhook;
 	onSaved(result: { webhook: AgentWebhook; secret?: string }): void;
 	onCancel(): void;
+	/** Told while the save runs, since adding one returns its secret. */
+	onBusyChange(busy: boolean): void;
 }) {
 	const id = useId();
 	const rowKey = useRef(0);
@@ -160,6 +163,10 @@ function WebhookForm({
 	const [headers, setHeaders] = useState<HeaderRow[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	useEffect(() => {
+		onBusyChange(busy);
+		return () => onBusyChange(false);
+	}, [busy, onBusyChange]);
 	const routine = isClaudeRoutineUrl(url.trim());
 	const routineHeader =
 		headers.some(
@@ -470,11 +477,17 @@ export function AgentWebhookCard({
 	agentId,
 	agentName,
 	onChanged,
+	onHoldChange,
 }: {
 	agentId: string;
 	agentName: string;
 	/** Something was saved: the agent's history has a new line. */
 	onChanged(message: string): void;
+	/**
+	 * Told while a signing secret is shown or a request that returns one
+	 * runs, so whatever holds the card does not close and lose it.
+	 */
+	onHoldChange?(hold: boolean): void;
 }) {
 	const heading = useId();
 	const [webhook, setWebhook] = useState<AgentWebhook | null | undefined>();
@@ -482,7 +495,13 @@ export function AgentWebhookCard({
 	const [secret, setSecret] = useState<AgentWebhookSecret | null>(null);
 	const [result, setResult] = useState<AgentWebhookTestResult | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
+	const hold = secret !== null || busy || saving;
+	useEffect(() => {
+		onHoldChange?.(hold);
+		return () => onHoldChange?.(false);
+	}, [hold, onHoldChange]);
 	const sequence = useRef(0);
 	const refresh = useCallback(async () => {
 		const request = ++sequence.current;
@@ -555,6 +574,7 @@ export function AgentWebhookCard({
 					agentId={agentId}
 					webhook={webhook ?? undefined}
 					onCancel={() => setMode("view")}
+					onBusyChange={setSaving}
 					onSaved={(next) => {
 						if (next.secret)
 							setSecret({ webhook: next.webhook, secret: next.secret });
