@@ -7,8 +7,8 @@ import {
 } from "@autonomo.us/common";
 import { describe, expect, it } from "vitest";
 import {
-	post,
 	type PostTarget,
+	post,
 	retryAfterMs,
 	signature,
 	signDelivery,
@@ -630,9 +630,8 @@ describe("webhook delivery", () => {
 			publicWebhook(stored({ signatureStyle: "github" })).signatureStyle,
 		).toBe("github");
 		expect(
-			publicWebhook(
-				stored({ signatureStyle: "sha1" as unknown as "github" }),
-			).signatureStyle,
+			publicWebhook(stored({ signatureStyle: "sha1" as unknown as "github" }))
+				.signatureStyle,
 		).toBe("standard");
 	});
 
