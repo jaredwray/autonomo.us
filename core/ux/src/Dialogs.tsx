@@ -31,7 +31,10 @@ export function Modal({
 	className?: string;
 	/** Whether a click outside closes it. Off where typing would be lost. */
 	dismissible?: boolean;
-	/** Nothing closes it but its own content, for a value shown only once. */
+	/**
+	 * Nothing closes it or goes back but its own content: for a value shown
+	 * only once, or a request whose answer would otherwise reach nobody.
+	 */
 	locked?: boolean;
 	/** What takes focus on opening, instead of the first control. */
 	initialFocus?: RefObject<HTMLElement | null>;
@@ -55,7 +58,7 @@ export function Modal({
 					initialFocus={initialFocus}
 				>
 					<header className="dialog-header">
-						{onBack && (
+						{onBack && !locked && (
 							<button
 								type="button"
 								className="button dialog-back"
