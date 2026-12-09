@@ -307,13 +307,13 @@ describe("agent webhook delivery in process", () => {
 		await webhooks.close();
 	});
 
-	it("pauses a webhook whose saved header a newer rule reserves, and signs over that header", async () => {
+	it("pauses a webhook whose saved header a newer rule reserves, and no longer sends that header", async () => {
 		const { webhooks, repository, sent } = setUp({});
 		const agentId = randomUUID();
 		await webhooks.create(
 			WORKSPACE,
 			agentId,
-			{ url: "https://hooks.example.com/x", signatureStyle: "github" },
+			{ url: "https://hooks.example.com/x" },
 			"Jared",
 		);
 		// As saved before X-GitHub-* names were kept for the gateway.
@@ -328,7 +328,8 @@ describe("agent webhook delivery in process", () => {
 			stored.version,
 		);
 		await webhooks.test(WORKSPACE, agentId, "Jared");
-		expect(sent[0].headers["x-github-event"]).toBe("agent.wake");
+		expect(sent[0].headers["x-github-event"]).toBeUndefined();
+		expect(sent[0].headers["webhook-signature"]).toMatch(/^v1,/);
 		await expect(
 			webhooks.update(WORKSPACE, agentId, { enabled: false }),
 		).resolves.toMatchObject({

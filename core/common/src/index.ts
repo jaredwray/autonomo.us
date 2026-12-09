@@ -50,6 +50,7 @@ export {
 	DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
 	isAgentWebhookSignatureStyle,
 	isClaudeRoutineUrl,
+	isReservedAgentWebhookHeader,
 	orderedAgentWebhookGroups,
 	type UpdateAgentWebhookRequest,
 } from "./agent-webhooks.js";

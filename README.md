@@ -659,14 +659,19 @@ already uses for GitHub or Stripe webhooks:
 | GitHub (`github`) | `X-Hub-Signature-256: sha256=<hex>`, plus `X-GitHub-Delivery` (the `webhook-id`) and `X-GitHub-Event: agent.wake` | `<raw body>` | the whole secret as text, `whsec_` included | GitHub webhook libraries, such as `@octokit/webhooks` |
 | Stripe (`stripe`) | `Stripe-Signature: t=<seconds>,v1=<hex>` | `<t>.<raw body>` | the whole secret as text, `whsec_` included | Stripe's `constructEvent` |
 
-Compare signatures in constant time and drop a `webhook-id` you have seen. With
-Standard Webhooks and Stripe, refuse a timestamp more than five minutes off;
-a GitHub-style signature carries no timestamp, so the `webhook-id` is the only
-guard against a replay. A webhook made before the setting existed signs as
+Compare signatures in constant time and drop a `webhook-id` you have seen, so a
+retry that already arrived is not handled twice. With Standard Webhooks and
+Stripe, also refuse a timestamp more than five minutes off: the timestamp is
+signed, which stops a captured POST from being replayed later. A GitHub-style
+signature covers only the body, not the timestamp or `webhook-id`
+(`X-GitHub-Delivery`), so anyone who captures a POST can send it again under a
+new id and it still verifies. Choose Stripe or Standard Webhooks when replays
+matter. A webhook made before the setting existed signs as
 Standard Webhooks. Changing the style keeps the secret: the next POST, a retry
 included, is signed the new way. The gateway sets these headers itself, so a
 custom header cannot be named `Stripe-Signature` or start with `Webhook-`,
-`X-Hub-`, or `X-GitHub-`.
+`X-Hub-`, or `X-GitHub-`; one saved before these names were reserved is no
+longer sent.
 
 Delivery:
 

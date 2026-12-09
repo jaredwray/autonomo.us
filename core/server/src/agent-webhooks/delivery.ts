@@ -10,6 +10,7 @@ import {
 	agentWebhookSignatureStyle,
 	agentWebhookUrlProblem,
 	BOARD_COLUMNS,
+	isReservedAgentWebhookHeader,
 } from "@autonomo.us/common";
 import type { FetchLike } from "../web/types.js";
 import {
@@ -458,7 +459,8 @@ export type PostTarget = {
 /**
  * Signs and sends one delivery, in the webhook's signature style as it
  * stands just before the POST. The custom headers and the auth key go first,
- * so the headers the gateway sets always win; the receiver's body is never
+ * so the headers the gateway sets always win, and a custom header whose name
+ * is now reserved is not sent; the receiver's body is never
  * read, and redirects are not followed.
  */
 export async function post(
@@ -523,8 +525,11 @@ export async function post(
 		to = current;
 	}
 	const headers: Record<string, string> = {};
+	// A header saved before a newer rule reserved its name is left out, so a
+	// signature header of another style can never ride along.
 	for (const header of to.headers)
-		headers[header.name.toLowerCase()] = header.value;
+		if (!isReservedAgentWebhookHeader(header.name))
+			headers[header.name.toLowerCase()] = header.value;
 	if (to.authKey) headers.authorization = `Bearer ${to.authKey}`;
 	const timestamp = String(Math.floor(options.now() / 1000));
 	Object.assign(

@@ -235,7 +235,7 @@ export const AGENT_WEBHOOK_SIGNATURE_STYLES = {
 	github: {
 		label: "GitHub",
 		header: "X-Hub-Signature-256",
-		hint: "Sends X-Hub-Signature-256: sha256=<hex> over the raw body, keyed by the whole secret as text, whsec_ included. GitHub webhook libraries verify it. It carries no timestamp, so drop a webhook-id you have already seen.",
+		hint: "Sends X-Hub-Signature-256: sha256=<hex> over the raw body, keyed by the whole secret as text, whsec_ included. GitHub webhook libraries verify it. Only the body is signed: no timestamp, and not the delivery id, so a captured POST can be sent again. Choose Stripe or Standard Webhooks when replays matter.",
 	},
 	stripe: {
 		label: "Stripe",
@@ -341,6 +341,20 @@ const PRIVATE_SUFFIXES = [
 ];
 
 /**
+ * Whether the gateway keeps a header name for itself: one of
+ * `AGENT_WEBHOOK_RESERVED_HEADERS`, or one that starts with a reserved prefix.
+ */
+export function isReservedAgentWebhookHeader(name: string): boolean {
+	const lower = name.toLowerCase();
+	return (
+		(AGENT_WEBHOOK_RESERVED_HEADERS as readonly string[]).includes(lower) ||
+		AGENT_WEBHOOK_RESERVED_HEADER_PREFIXES.some((prefix) =>
+			lower.startsWith(prefix),
+		)
+	);
+}
+
+/**
  * What is wrong with a custom header's name, or null. `withAuthKey`: the
  * webhook also has an auth key, which uses `Authorization`.
  */
@@ -352,15 +366,9 @@ export function agentWebhookHeaderProblem(
 		return `A header name is 1–${AGENT_WEBHOOK_LIMITS.headerNameLength} characters.`;
 	if (!HEADER_NAME.test(name))
 		return `${name} is not a header name. Use letters, digits, and dashes, such as X-Api-Key.`;
-	const lower = name.toLowerCase();
-	if (
-		(AGENT_WEBHOOK_RESERVED_HEADERS as readonly string[]).includes(lower) ||
-		AGENT_WEBHOOK_RESERVED_HEADER_PREFIXES.some((prefix) =>
-			lower.startsWith(prefix),
-		)
-	)
+	if (isReservedAgentWebhookHeader(name))
 		return `The gateway sets ${name} itself, so a webhook cannot set it.`;
-	if (withAuthKey && lower === "authorization")
+	if (withAuthKey && name.toLowerCase() === "authorization")
 		return "The auth key is sent as the Authorization header. Use the auth key or an Authorization header, not both.";
 	return null;
 }
