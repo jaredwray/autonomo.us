@@ -73,7 +73,6 @@ export function AdminView({
 		<div className="dashboard admin-page">
 			<header className="dashboard-header">
 				<div>
-					<p className="eyebrow">Gateway</p>
 					<h1>Admin</h1>
 					<p className="page-description">
 						Who and what can act on this gateway, and the workspaces they work

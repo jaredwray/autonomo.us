@@ -1274,7 +1274,6 @@ export function ProxiesView({
 		<div className="dashboard models-page proxies-page">
 			<header className="dashboard-header">
 				<div>
-					<p className="eyebrow">Gateway</p>
 					<h1>Proxies</h1>
 					<p className="page-description">
 						Services agents' web fetches go through when a site blocks plain

@@ -723,7 +723,6 @@ export function ModelsView({
 		<div className="dashboard models-page">
 			<header className="dashboard-header">
 				<div>
-					<p className="eyebrow">Gateway</p>
 					<h1>Models</h1>
 					<p className="page-description">
 						The language and video models your agents use, the policies on what
