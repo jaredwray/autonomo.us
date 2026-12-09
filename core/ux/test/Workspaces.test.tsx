@@ -324,4 +324,10 @@ it("opens each former address on its Admin tab, and keeps the tab when the works
 		).toBeDefined();
 	}
 	expect(screen.queryByText("Agent not found")).toBeNull();
+	// Navigating via the sidebar clears the unavailable-workspace banner.
+	fireEvent.click(screen.getByRole("link", { name: "Models", exact: true }));
+	await waitFor(() =>
+		expect(window.location.hash).toBe(`#/w/${defaultId}/models`),
+	);
+	expect(screen.queryByText(/That workspace isn't available/)).toBeNull();
 });

@@ -365,10 +365,16 @@ export function App() {
 		if (gate.state !== "ready" || signInId) return;
 		if (!selected) {
 			// No workspace to name. Admin opens all the same, so a former
-			// address of one of its tabs still takes the tab's name.
-			if (route.view === "admin" && route.renamed) {
-				window.history.replaceState(null, "", href("admin", null, route.rest));
-				setRoute({ ...route, renamed: false });
+			// address of one of its tabs or one naming a workspace still
+			// becomes `#/admin/<tab>`.
+			if (
+				route.view === "admin" &&
+				(route.renamed || route.workspaceId !== null)
+			) {
+				const rest =
+					route.workspaceId === null ? route.rest : adminTabRest(route.rest);
+				window.history.replaceState(null, "", href("admin", null, rest));
+				setRoute({ ...route, workspaceId: null, rest, renamed: false });
 			}
 			return;
 		}
@@ -403,7 +409,12 @@ export function App() {
 				setLanded((count) => count + 1);
 			}
 			// Rewritten once: afterwards the view keeps its own address.
-			else if (route.renamed) setRoute({ ...route, renamed: false });
+			else if (route.renamed || route.workspaceId === null)
+				setRoute({
+					...route,
+					workspaceId: route.workspaceId ?? selected.id,
+					renamed: false,
+				});
 		}
 	}, [gate.state, selected, route, signInId]);
 	const toggle = () => {
@@ -616,7 +627,7 @@ export function App() {
 								onClick={() =>
 									setRoute({
 										view: item,
-										workspaceId: route.workspaceId,
+										workspaceId,
 										rest: "",
 									})
 								}

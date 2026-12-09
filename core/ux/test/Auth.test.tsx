@@ -542,7 +542,9 @@ it("shows members a read-only team and sends signed-out users back to sign in", 
 		expect(window.location.hash).toBe("#/admin/workspaces");
 		expect(screen.queryByText(/You don't have access/)).toBeNull();
 	}
-	fireEvent.click(screen.getByRole("tab", { name: "Team" }));
+	// An Admin link that names a workspace drops the unavailable workspace id.
+	window.location.hash = "#/w/9b0a6d3e-58a1-4d0b-9d5a-0c1e2f3a4b5c/admin/team";
+	await waitFor(() => expect(window.location.hash).toBe("#/admin/team"));
 	await screen.findByRole("heading", { name: "Team" });
 
 	// Removing the member ends their session on the next request.
