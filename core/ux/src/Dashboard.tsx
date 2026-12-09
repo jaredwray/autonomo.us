@@ -442,7 +442,7 @@ function BreakdownTable({
 														<>
 															{" · "}
 															<a
-																href={`#/w/${encodeURIComponent(workspaceId)}/agents/${agent}`}
+																href={`#/w/${encodeURIComponent(workspaceId)}/admin/agents/${agent}`}
 															>
 																Open agent
 															</a>

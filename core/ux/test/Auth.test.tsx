@@ -11,8 +11,13 @@ import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
 import { clearCredential } from "../src/api.js";
-import { changeControl } from "./controls.js";
-import { PASSWORD, setUpOwner, stopServer } from "./session.js";
+import { changeControl, openAdmin } from "./controls.js";
+import {
+	defaultWorkspaceId,
+	PASSWORD,
+	setUpOwner,
+	stopServer,
+} from "./session.js";
 
 const closers: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -72,10 +77,19 @@ it("defaults a fresh gateway to first-run setup and keeps the owner signed in", 
 	change("Confirm password", PASSWORD);
 	fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
-	// Setup lands on Team, signed in as the first owner.
+	// Setup lands on Admin's Team tab, signed in as the first owner.
 	expect(await screen.findByRole("heading", { name: "Team" })).toBeDefined();
+	expect(
+		screen.getByRole("tab", { name: "Team" }).getAttribute("aria-selected"),
+	).toBe("true");
 	const members = within(screen.getByRole("region", { name: "Members" }));
 	const row = (await members.findByText("Ada Lovelace")).closest("tr");
+	// The address names the workspace once the session has listed it.
+	await waitFor(() =>
+		expect(window.location.hash).toMatch(/^#\/w\/[0-9a-f-]{36}\/admin\/team$/),
+	);
+	// The rewrite does not load Team again: the row read before it is still shown.
+	expect(row?.isConnected).toBe(true);
 	expect(row?.textContent).toContain("You");
 	expect(row?.textContent).toContain("Owner");
 	expect(row?.textContent).toContain("Created the gateway");
@@ -320,7 +334,7 @@ it("invites a member with a one-time link that creates their account", async () 
 	).toBeDefined();
 	// Workspace views always name their workspace in the URL.
 	expect(window.location.hash).toMatch(/^#\/w\/[0-9a-f-]{36}\/dashboard$/);
-	fireEvent.click(screen.getByRole("link", { name: "Team" }));
+	await openAdmin("Team");
 	const row = (
 		await within(
 			await screen.findByRole("region", { name: "Members" }),
@@ -497,10 +511,40 @@ it("shows members a read-only team and sends signed-out users back to sign in", 
 	expect(screen.queryByRole("button", { name: "Add member" })).toBeNull();
 	expect(screen.queryByRole("button", { name: "Edit Founder" })).toBeNull();
 	expect(screen.getByRole("button", { name: "Change password" })).toBeDefined();
-	// Members don't manage API tokens: the page is hidden and its link falls
-	// back. Agents they can see.
-	expect(screen.queryByRole("link", { name: "API Tokens" })).toBeNull();
-	expect(screen.getByRole("link", { name: "Agents" })).toBeDefined();
+	// The old Team link opens Admin's Team tab. This member is in no
+	// workspace, so the address names none.
+	expect(window.location.hash).toBe("#/admin/team");
+	expect(
+		screen.getByRole("link", { name: "Admin" }).getAttribute("aria-current"),
+	).toBe("page");
+	// With no workspace, Admin has only the tabs about the whole gateway.
+	expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+		"Team",
+		"Workspaces",
+	]);
+	for (const name of ["API Tokens", "Agents", "Team", "Workspaces"])
+		expect(screen.queryByRole("link", { name })).toBeNull();
+	// A link to a tab that needs a workspace opens Team and says why.
+	for (const former of ["#/api-tokens", "#/agents"]) {
+		window.location.hash = former;
+		expect(
+			await screen.findByText(
+				"You don't have access to a workspace yet. Ask an owner or admin to add you to one.",
+			),
+		).toBeDefined();
+		expect(
+			screen.getByRole("tab", { name: "Team" }).getAttribute("aria-selected"),
+		).toBe("true");
+		await waitFor(() => expect(window.location.hash).toBe("#/admin/team"));
+		fireEvent.click(screen.getByRole("tab", { name: "Workspaces" }));
+		await screen.findByRole("heading", { name: "Workspaces" });
+		expect(window.location.hash).toBe("#/admin/workspaces");
+		expect(screen.queryByText(/You don't have access/)).toBeNull();
+	}
+	// An Admin link that names a workspace drops the unavailable workspace id.
+	window.location.hash = "#/w/9b0a6d3e-58a1-4d0b-9d5a-0c1e2f3a4b5c/admin/team";
+	await waitFor(() => expect(window.location.hash).toBe("#/admin/team"));
+	await screen.findByRole("heading", { name: "Team" });
 
 	// Removing the member ends their session on the next request.
 	const team = (
@@ -517,8 +561,70 @@ it("shows members a read-only team and sends signed-out users back to sign in", 
 		url: `/v1/team/${member.id}`,
 		headers: { authorization: `Bearer ${owner}` },
 	});
-	fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+	fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
 	expect(await screen.findByRole("heading", { name: "Sign in" })).toBeDefined();
+});
+
+it("gives members Admin without Service Accounts, and opens Agents for a link to them", async () => {
+	const { server, url } = await start();
+	const owner = await setUpOwner(url, { signIn: false });
+	const workspaceId = await defaultWorkspaceId(url, owner);
+	const added = await server.inject({
+		method: "POST",
+		url: "/v1/team",
+		headers: { authorization: `Bearer ${owner}` },
+		payload: {
+			email: "member@example.com",
+			name: "Member",
+			role: "member",
+			password: PASSWORD,
+			workspace: { workspaceId, role: "member" },
+		},
+	});
+	expect(added.statusCode, added.body).toBe(201);
+	// The link from when Service Accounts was the API Tokens view.
+	window.history.replaceState(null, "", "#/api-tokens");
+	renderApp();
+	await screen.findByRole("heading", { name: "Sign in" });
+	change("Email", "member@example.com");
+	change("Password", PASSWORD);
+	fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+	expect(await screen.findByRole("heading", { name: "Agents" })).toBeDefined();
+	expect(
+		screen.getByText(
+			"Only owners and admins can open Service Accounts. Showing Agents.",
+		),
+	).toBeDefined();
+	expect(window.location.hash).toBe(`#/w/${workspaceId}/admin/agents`);
+	expect(
+		screen.getByRole("link", { name: "Admin" }).getAttribute("aria-current"),
+	).toBe("page");
+	expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+		"Agents",
+		"Team",
+		"Workspaces",
+	]);
+	expect(
+		screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected"),
+	).toBe("true");
+	expect(screen.queryByText(/No service accounts yet/)).toBeNull();
+	// The new address is refused the same way, in a workspace or not.
+	for (const address of [
+		`#/w/${workspaceId}/admin/service-accounts`,
+		"#/admin/service-accounts",
+		`#/w/${workspaceId}/api-tokens`,
+	]) {
+		fireEvent.click(screen.getByRole("tab", { name: "Team" }));
+		await screen.findByRole("heading", { name: "Team" });
+		expect(screen.queryByText(/Only owners and admins can open/)).toBeNull();
+		window.location.hash = address;
+		await screen.findByText(
+			"Only owners and admins can open Service Accounts. Showing Agents.",
+		);
+		await waitFor(() =>
+			expect(window.location.hash).toBe(`#/w/${workspaceId}/admin/agents`),
+		);
+	}
 });
 
 it("explains when the gateway cannot be reached and retries", async () => {

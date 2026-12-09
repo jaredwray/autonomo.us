@@ -11,7 +11,7 @@ import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
 import { clearCredential } from "../src/api.js";
-import { changeControl } from "./controls.js";
+import { changeControl, openAdmin } from "./controls.js";
 import {
 	defaultWorkspaceId,
 	PASSWORD,
@@ -62,6 +62,16 @@ it("creates a workspace, switches to it, and scopes every view to it", async () 
 	const { defaultId } = await start("#/workspaces");
 	// With one workspace the switcher shows its name without a menu.
 	await screen.findByRole("heading", { name: "Workspaces" });
+	expect(window.location.hash).toBe(`#/w/${defaultId}/admin/workspaces`);
+	expect(
+		screen.getByRole("link", { name: "Admin" }).getAttribute("aria-current"),
+	).toBe("page");
+	expect(
+		screen
+			.getByRole("tab", { name: "Workspaces" })
+			.getAttribute("aria-selected"),
+	).toBe("true");
+	expect(screen.queryByRole("link", { name: "Workspaces" })).toBeNull();
 	expect(screen.queryByRole("button", { name: /Switch workspace/ })).toBeNull();
 	fireEvent.click(await screen.findByRole("button", { name: "New workspace" }));
 	const form = within(
@@ -104,10 +114,10 @@ it("creates a workspace, switches to it, and scopes every view to it", async () 
 		screen.getByRole("button", { name: "Workspace: Hyphen. Switch workspace" }),
 	).toBeDefined();
 
-	// API tokens name their workspace and its base path.
-	fireEvent.click(screen.getByRole("link", { name: "API Tokens" }));
-	await screen.findByRole("heading", { name: "API Tokens" });
-	const scope = await screen.findByText(/Tokens in the/);
+	// Service accounts name their workspace and its base path.
+	await openAdmin("Service Accounts");
+	await screen.findByRole("heading", { name: "Service Accounts" });
+	const scope = await screen.findByText(/Service accounts in the/);
 	expect(scope.textContent).toContain("Hyphen");
 	expect(scope.textContent).not.toContain(defaultId);
 
@@ -119,13 +129,38 @@ it("creates a workspace, switches to it, and scopes every view to it", async () 
 	await screen.findByRole("button", {
 		name: "Workspace: Default. Switch workspace",
 	});
+	expect(window.location.hash).toBe(`#/w/${defaultId}/admin/service-accounts`);
+	expect(
+		(await screen.findByText(/Service accounts in the/)).textContent,
+	).toContain("Default");
+
+	// The switcher's last link opens Admin's Workspaces tab.
+	fireEvent.click(
+		screen.getByRole("button", {
+			name: "Workspace: Default. Switch workspace",
+		}),
+	);
+	fireEvent.click(screen.getByRole("link", { name: "Manage workspaces" }));
+	await screen.findByRole("heading", { name: "Workspaces" });
+	expect(window.location.hash).toBe(`#/w/${defaultId}/admin/workspaces`);
+	expect(
+		screen
+			.getByRole("tab", { name: "Workspaces" })
+			.getAttribute("aria-selected"),
+	).toBe("true");
+
 	fireEvent.click(screen.getByRole("link", { name: "Gateway" }));
 	expect(await screen.findByText("envstub/chat-model")).toBeDefined();
 	expect(window.location.hash).toBe(`#/w/${defaultId}/models`);
 });
 
 it("adds a member to a workspace from Team and lists their access", async () => {
-	const { url, token } = await start("#/team");
+	const { url, token, defaultId } = await start("#/team");
+	await screen.findByRole("heading", { name: "Team" });
+	expect(window.location.hash).toBe(`#/w/${defaultId}/admin/team`);
+	expect(
+		screen.getByRole("tab", { name: "Team" }).getAttribute("aria-selected"),
+	).toBe("true");
 	const created = await fetch(`${url}/v1/workspaces`, {
 		method: "POST",
 		headers: {
@@ -232,4 +267,67 @@ it("shows what needs the owner in each workspace, without opening it", async () 
 		expect((await row("Quiet")).textContent).toMatch(/Bob's token expires/),
 	);
 	expect(quiet.id).toBeTruthy();
+});
+
+it("opens each former address on its Admin tab, and keeps the tab when the workspace cannot be opened", async () => {
+	const { defaultId } = await start("#/api-tokens");
+	await screen.findByText(/No service accounts yet/);
+	const at = (tab: string) => `#/w/${defaultId}/admin/${tab}`;
+	const shows = (address: string, tab: string) =>
+		waitFor(() => {
+			expect(window.location.hash).toBe(address);
+			expect(
+				screen.getByRole("tab", { name: tab }).getAttribute("aria-selected"),
+			).toBe("true");
+		});
+	await shows(at("service-accounts"), "Service Accounts");
+	for (const [former, tab, now] of [
+		["#/team", "Team", at("team")],
+		[`#/w/${defaultId}/team`, "Team", at("team")],
+		["#/workspaces", "Workspaces", at("workspaces")],
+		[`#/w/${defaultId}/workspaces`, "Workspaces", at("workspaces")],
+		["#/agents", "Agents", at("agents")],
+		[`#/w/${defaultId}/agents`, "Agents", at("agents")],
+		["#/bots", "Agents", at("agents")],
+		[`#/w/${defaultId}/bots`, "Agents", at("agents")],
+		["#/agent-tokens", "Agents", at("agents")],
+		[`#/w/${defaultId}/agent-tokens`, "Agents", at("agents")],
+		["#/api-tokens", "Service Accounts", at("service-accounts")],
+		[`#/w/${defaultId}/api-tokens`, "Service Accounts", at("service-accounts")],
+		// Admin's own addresses, without a workspace or without a tab.
+		["#/admin/team", "Team", at("team")],
+		["#/admin/workspaces", "Workspaces", at("workspaces")],
+		["#/admin/service-accounts", "Service Accounts", at("service-accounts")],
+		["#/admin", "Agents", at("agents")],
+		[`#/w/${defaultId}/admin/team`, "Team", at("team")],
+		[`#/w/${defaultId}/admin`, "Agents", at("agents")],
+		[`#/w/${defaultId}/admin/team`, "Team", at("team")],
+		[`#/w/${defaultId}/admin/tokens`, "Agents", at("agents")],
+	]) {
+		window.location.hash = former;
+		await shows(now, tab);
+		expect(screen.queryByText(/That workspace isn't available/)).toBeNull();
+		expect(screen.queryByText(/Only owners and admins can open/)).toBeNull();
+	}
+	// A workspace this person is not in: the tab is kept, an agent there is not.
+	const other = "9b0a6d3e-58a1-4d0b-9d5a-0c1e2f3a4b5c";
+	for (const [address, tab, now] of [
+		[`#/w/${other}/admin/team`, "Team", at("team")],
+		[`#/w/${other}/api-tokens`, "Service Accounts", at("service-accounts")],
+		[`#/w/${other}/admin/agents/${other}`, "Agents", at("agents")],
+		[`#/w/${other}/workspaces`, "Workspaces", at("workspaces")],
+	]) {
+		window.location.hash = address;
+		await shows(now, tab);
+		expect(
+			screen.getByText("That workspace isn't available. Showing Default."),
+		).toBeDefined();
+	}
+	expect(screen.queryByText("Agent not found")).toBeNull();
+	// Navigating via the sidebar clears the unavailable-workspace banner.
+	fireEvent.click(screen.getByRole("link", { name: "Gateway", exact: true }));
+	await waitFor(() =>
+		expect(window.location.hash).toBe(`#/w/${defaultId}/models`),
+	);
+	expect(screen.queryByText(/That workspace isn't available/)).toBeNull();
 });

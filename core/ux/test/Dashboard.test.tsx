@@ -282,7 +282,7 @@ describe("Usage tab", () => {
 			within(helper)
 				.getByRole("link", { name: "Open agent" })
 				.getAttribute("href"),
-		).toBe(`#/w/ws-1/agents/${AGENT}`);
+		).toBe(`#/w/ws-1/admin/agents/${AGENT}`);
 		const legacy = within(callers)
 			.getByRole("button", { name: "legacy-script" })
 			.closest("td") as HTMLElement;
@@ -386,7 +386,7 @@ describe("Overview tab", () => {
 		expect(links.map(([, href]) => href)).toEqual(
 			expect.arrayContaining([
 				"#/w/ws-1/synapse/proposals",
-				`#/w/ws-1/agents/${AGENT}`,
+				`#/w/ws-1/admin/agents/${AGENT}`,
 			]),
 		);
 		expect(needs.textContent).toContain("2 Synapse proposals to review");
@@ -903,14 +903,14 @@ describe("overview items", () => {
 		expect(items.map((item) => [item.text, item.href])).toEqual([
 			[
 				expect.stringMatching(/^Alice's token expires /),
-				`#/w/ws%201/agents/${AGENT}`,
+				`#/w/ws%201/admin/agents/${AGENT}`,
 			],
 			[
-				expect.stringMatching(/^API token CI expires /),
-				"#/w/ws%201/api-tokens",
+				expect.stringMatching(/^Service account CI expires /),
+				"#/w/ws%201/admin/service-accounts",
 			],
-			["Reader asked to fetch 1 new site", `#/w/ws%201/agents/${AGENT}`],
-			["2 invite links not used yet", "#/team"],
+			["Reader asked to fetch 1 new site", `#/w/ws%201/admin/agents/${AGENT}`],
+			["2 invite links not used yet", "#/admin/team"],
 		]);
 		expect(items.find((item) => item.id === "invites")?.org).toBe(true);
 		expect(items.filter((item) => item.org)).toHaveLength(1);

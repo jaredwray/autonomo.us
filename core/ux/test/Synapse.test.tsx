@@ -925,7 +925,9 @@ it("shows members the proposals read-only", async () => {
 	});
 	await screen.findByRole("button", { name: "New note" });
 	expect(screen.getByRole("link", { name: "Synapse" })).toBeDefined();
-	expect(screen.queryByRole("link", { name: "API Tokens" })).toBeNull();
+	fireEvent.click(screen.getByRole("link", { name: "Admin" }));
+	await screen.findByRole("tab", { name: "Agents" });
+	expect(screen.queryByRole("tab", { name: "Service Accounts" })).toBeNull();
 });
 
 it("shows global notes in Shared as read-only until the workspace overrides them", async () => {

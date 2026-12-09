@@ -32,7 +32,7 @@ const SECTION_LABELS: Record<OverviewSection, string> = {
 	"site-requests": "site requests",
 	connections: "signed-in apps",
 	team: "invites",
-	"api-tokens": "API tokens",
+	"api-tokens": "service accounts",
 };
 
 function AttentionList({ items }: { items: AttentionItem[] }) {
@@ -230,7 +230,7 @@ function AgentsCard({
 						and at midnight UTC.
 					</p>
 				</div>
-				<a className="button" href={href(workspaceId, "agents")}>
+				<a className="button" href={href(workspaceId, "admin/agents")}>
 					All agents
 				</a>
 			</div>
@@ -253,7 +253,7 @@ function AgentsCard({
 										<td>
 											<a
 												className="analytics-link"
-												href={href(workspaceId, `agents/${agent.id}`)}
+												href={href(workspaceId, `admin/agents/${agent.id}`)}
 											>
 												{agent.name}
 											</a>
@@ -315,8 +315,9 @@ function AgentsCard({
 				</div>
 			) : (
 				<p className="empty-state">
-					No agents yet. <a href={href(workspaceId, "agents")}>Create one</a>{" "}
-					with instructions, or connect an MCP app.
+					No agents yet.{" "}
+					<a href={href(workspaceId, "admin/agents")}>Create one</a> with
+					instructions, or connect an MCP app.
 				</p>
 			)}
 		</section>
@@ -454,7 +455,7 @@ function Recent({
 							return (
 								<li key={run.id}>
 									{agents.has(run.botId) ? (
-										<a href={href(workspaceId, `agents/${run.botId}`)}>
+										<a href={href(workspaceId, `admin/agents/${run.botId}`)}>
 											{text}
 										</a>
 									) : (

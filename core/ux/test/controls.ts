@@ -1,4 +1,5 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { expect } from "vitest";
 
 /** Exercise custom dropdowns through the visible popup; keep native input events. */
 export function changeControl(
@@ -14,6 +15,19 @@ export function changeControl(
 	if (!option) throw new Error(`No dropdown option ${init.target.value}`);
 	fireEvent.pointerDown(option, { pointerType: "mouse" });
 	fireEvent.click(option);
+}
+
+/** Opens a tab of Admin from the sidebar. */
+export async function openAdmin(
+	tab: "Agents" | "Service Accounts" | "Team" | "Workspaces",
+) {
+	fireEvent.click(screen.getByRole("link", { name: "Admin" }));
+	fireEvent.click(await screen.findByRole("tab", { name: tab }));
+	await waitFor(() =>
+		expect(
+			screen.getByRole("tab", { name: tab }).getAttribute("aria-selected"),
+		).toBe("true"),
+	);
 }
 
 export function dropdownOptions(element: HTMLElement) {

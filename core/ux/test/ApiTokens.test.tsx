@@ -11,7 +11,7 @@ import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
 import { clearCredential } from "../src/api.js";
-import { changeControl, dropdownOptions } from "./controls.js";
+import { changeControl, dropdownOptions, openAdmin } from "./controls.js";
 import {
 	defaultWorkspaceId,
 	PASSWORD,
@@ -58,22 +58,38 @@ const change = (label: string, value: string) =>
 
 it("creates, edits, rolls with custom overlap, and revokes a token with a bottom action log", async () => {
 	const server = await start();
-	await screen.findByText(/No API tokens yet/);
+	await screen.findByText(/No service accounts yet/);
+	expect(window.location.hash).toMatch(
+		/^#\/w\/[0-9a-f-]{36}\/admin\/service-accounts$/,
+	);
 	expect(
-		screen
-			.getByRole("link", { name: "API Tokens" })
-			.getAttribute("aria-current"),
+		screen.getByRole("link", { name: "Admin" }).getAttribute("aria-current"),
 	).toBe("page");
 	expect(
-		screen.getByText(/Tokens and action history are temporary/),
+		screen
+			.getByRole("tab", { name: "Service Accounts" })
+			.getAttribute("aria-selected"),
+	).toBe("true");
+	expect(
+		screen.getByRole("heading", { name: "Service Accounts" }),
+	).toBeDefined();
+	expect(screen.queryByRole("link", { name: "API Tokens" })).toBeNull();
+	expect(screen.queryByText(/API token/i)).toBeNull();
+	expect(
+		screen.getByText(/Service accounts and action history are temporary/),
 	).toBeDefined();
 	fireEvent.click(
-		screen.getByRole("button", { name: "Create token", exact: true }),
+		screen.getByRole("button", { name: "Create service account", exact: true }),
 	);
-	const form = within(screen.getByRole("region", { name: "Create API token" }));
+	const form = within(
+		screen.getByRole("region", { name: "Create service account" }),
+	);
 	expect(
-		(form.getByRole("button", { name: "Create token" }) as HTMLButtonElement)
-			.disabled,
+		(
+			form.getByRole("button", {
+				name: "Create service account",
+			}) as HTMLButtonElement
+		).disabled,
 	).toBe(true);
 	expect(
 		dropdownOptions(screen.getByLabelText("TTL")).map(
@@ -84,9 +100,11 @@ it("creates, edits, rolls with custom overlap, and revokes a token with a bottom
 	change("Description", "My gateway client");
 	fireEvent.click(screen.getByRole("checkbox", { name: "Models: Read" }));
 	change("TTL", "never");
-	fireEvent.click(form.getByRole("button", { name: "Create token" }));
+	fireEvent.click(form.getByRole("button", { name: "Create service account" }));
 	const first = (
-		(await screen.findByLabelText("New API token")) as HTMLTextAreaElement
+		(await screen.findByLabelText(
+			"New service account token",
+		)) as HTMLTextAreaElement
 	).value;
 	expect(first).toMatch(/^aut_/);
 	expect(JSON.stringify(window.localStorage)).not.toContain(first);
@@ -94,13 +112,13 @@ it("creates, edits, rolls with custom overlap, and revokes a token with a bottom
 	fireEvent.click(
 		screen.getByRole("button", { name: "I’ve saved this token" }),
 	);
-	expect(screen.queryByLabelText("New API token")).toBeNull();
+	expect(screen.queryByLabelText("New service account token")).toBeNull();
 	await screen.findByRole("button", { name: "Edit Production" });
 	fireEvent.click(screen.getByRole("button", { name: "Edit Production" }));
 	change("Name", "Production app");
 	change("Description", "Updated client");
 	fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-	await screen.findByText("Token updated.");
+	await screen.findByText("Service account updated.");
 	fireEvent.click(
 		await screen.findByRole("button", { name: "Roll Production app" }),
 	);
@@ -111,7 +129,9 @@ it("creates, edits, rolls with custom overlap, and revokes a token with a bottom
 		screen.getByRole("button", { name: "Roll token", exact: true }),
 	);
 	const second = (
-		(await screen.findByLabelText("New API token")) as HTMLTextAreaElement
+		(await screen.findByLabelText(
+			"New service account token",
+		)) as HTMLTextAreaElement
 	).value;
 	expect(second).not.toBe(first);
 	for (const secret of [first, second])
@@ -128,7 +148,7 @@ it("creates, edits, rolls with custom overlap, and revokes a token with a bottom
 	);
 	await waitFor(() =>
 		expect(
-			screen.getByRole("region", { name: "Your tokens" }).textContent,
+			screen.getByRole("region", { name: "Your service accounts" }).textContent,
 		).toContain("Previous"),
 	);
 	fireEvent.click(
@@ -147,9 +167,9 @@ it("creates, edits, rolls with custom overlap, and revokes a token with a bottom
 		screen.getByRole("button", { name: "Revoke Production app" }),
 	);
 	fireEvent.click(
-		screen.getByRole("button", { name: "Revoke token", exact: true }),
+		screen.getByRole("button", { name: "Revoke service account", exact: true }),
 	);
-	await screen.findByText("Token revoked.");
+	await screen.findByText("Service account revoked.");
 	await waitFor(() =>
 		expect(
 			(
@@ -168,19 +188,23 @@ it("creates, edits, rolls with custom overlap, and revokes a token with a bottom
 				})
 			).statusCode,
 		).toBe(401);
-	const log = within(screen.getByRole("region", { name: "Token action log" }));
+	const log = within(
+		screen.getByRole("region", { name: "Service account action log" }),
+	);
 	for (const action of ["created", "updated", "rolled", "revoked"])
 		expect(log.getByText(action)).toBeDefined();
 	expect(
-		screen.getByRole("region", { name: "Token action log" }).nextElementSibling,
+		screen.getByRole("region", { name: "Service account action log" })
+			.nextElementSibling,
 	).toBeNull();
 	expect(
-		screen.getByRole("region", { name: "Token action log" }).textContent,
+		screen.getByRole("region", { name: "Service account action log" })
+			.textContent,
 	).not.toContain(first);
 	fireEvent.click(screen.getByRole("link", { name: "Gateway", exact: true }));
-	fireEvent.click(screen.getByRole("link", { name: "API Tokens" }));
+	await openAdmin("Service Accounts");
 	await screen.findByRole("button", { name: "Roll Production app" });
-	expect(screen.queryByLabelText("New API token")).toBeNull();
+	expect(screen.queryByLabelText("New service account token")).toBeNull();
 });
 
 it("requires sign-in, keeps passwords out of storage, and clears access on sign out", async () => {
@@ -194,7 +218,7 @@ it("requires sign-in, keeps passwords out of storage, and clears access on sign 
 	);
 	change("Password", PASSWORD);
 	fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-	await screen.findByText(/No API tokens yet/);
+	await screen.findByText(/No service accounts yet/);
 	expect(screen.queryByText(/Authentication is disabled/)).toBeNull();
 	for (const storage of [window.localStorage, window.sessionStorage])
 		expect(JSON.stringify(storage)).not.toContain(PASSWORD);
@@ -214,9 +238,9 @@ it("saves and edits resource permissions and enforces them on the issued credent
 	const server = await start();
 	const permission = (label: string) =>
 		screen.getByRole("checkbox", { name: label }) as HTMLInputElement;
-	await screen.findByText(/No API tokens yet/);
+	await screen.findByText(/No service accounts yet/);
 	fireEvent.click(
-		screen.getByRole("button", { name: "Create token", exact: true }),
+		screen.getByRole("button", { name: "Create service account", exact: true }),
 	);
 	change("Name", "Observer");
 	for (const checkbox of screen.getAllByRole("checkbox"))
@@ -225,13 +249,14 @@ it("saves and edits resource permissions and enforces them on the issued credent
 	fireEvent.click(permission("Routing: Read"));
 	fireEvent.click(permission("Telemetry: Read"));
 	fireEvent.click(
-		within(screen.getByRole("region", { name: "Create API token" })).getByRole(
-			"button",
-			{ name: "Create token" },
-		),
+		within(
+			screen.getByRole("region", { name: "Create service account" }),
+		).getByRole("button", { name: "Create service account" }),
 	);
 	const secret = (
-		(await screen.findByLabelText("New API token")) as HTMLTextAreaElement
+		(await screen.findByLabelText(
+			"New service account token",
+		)) as HTMLTextAreaElement
 	).value;
 	const headers = { authorization: `Bearer ${secret}` };
 	expect(
@@ -276,7 +301,7 @@ it("saves and edits resource permissions and enforces them on the issued credent
 	fireEvent.click(permission("Routing: Edit"));
 	fireEvent.click(permission("Telemetry: Read"));
 	fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-	await screen.findByText("Token updated.");
+	await screen.findByText("Service account updated.");
 	expect(
 		(
 			await server.inject({
@@ -294,7 +319,7 @@ it("saves and edits resource permissions and enforces them on the issued credent
 		(await server.inject({ url: "/v1/telemetry/summary", headers })).statusCode,
 	).toBe(403);
 	fireEvent.click(screen.getByRole("link", { name: "Gateway", exact: true }));
-	fireEvent.click(screen.getByRole("link", { name: "API Tokens" }));
+	await openAdmin("Service Accounts");
 	await screen.findByText("Routing: Edit");
 	fireEvent.click(screen.getByRole("button", { name: "Edit Observer" }));
 	expect(permission("Routing: Edit").checked).toBe(true);
@@ -303,7 +328,7 @@ it("saves and edits resource permissions and enforces them on the issued credent
 	for (const label of ["Models: Read", "Routing: Edit", "Routing: Read"])
 		fireEvent.click(permission(label));
 	fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-	await screen.findByText("Token updated.");
+	await screen.findByText("Service account updated.");
 	expect((await server.inject({ url: "/v1/models", headers })).statusCode).toBe(
 		403,
 	);

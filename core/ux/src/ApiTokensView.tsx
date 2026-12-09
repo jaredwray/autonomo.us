@@ -58,14 +58,20 @@ const permissionGroups = [
 	},
 ] as const;
 
+// The dashboard calls an API token a service account: a named caller with
+// its own permissions, which signs in with a token. The API, its paths, and
+// the code keep the name API token.
 const config: TokenViewConfig<ApiTokenPermission> = {
-	title: "API Tokens",
-	tokenLabel: "API",
-	description: "Manage credentials for the applications using your gateway.",
+	title: "Service Accounts",
+	tokenLabel: "service account",
+	recordLabel: "service account",
+	description:
+		"Service accounts let applications and scripts call your gateway. Each has its own token and permissions.",
 	namePlaceholder: "Production gateway",
-	emptyMessage: "No API tokens yet. Create a token to connect an application.",
+	emptyMessage:
+		"No service accounts yet. Create one to connect an application.",
 	permissionHint:
-		"Applies within this workspace, except Synapse, which the whole gateway shares for now. Edit includes Read. Uncheck all permissions for no access. Run allows chat and decisions. Synapse: Edit also covers import and export; proposals are decided by people only. Proxies: Edit changes proxy keys and the ladder. Web: Fetch reads pages through the ladder, including paid proxies, within the workspace's limits. Video: Edit changes video provider keys and limits. Video: Generate starts videos on the workspace's providers, within its limits. Budgets: Edit changes what models may spend. Only owners and admins can manage API tokens.",
+		"Applies within this workspace, except Synapse, which the whole gateway shares for now. Edit includes Read. Uncheck all permissions for no access. Run allows chat and decisions. Synapse: Edit also covers import and export; proposals are decided by people only. Proxies: Edit changes proxy keys and the ladder. Web: Fetch reads pages through the ladder, including paid proxies, within the workspace's limits. Video: Edit changes video provider keys and limits. Video: Generate starts videos on the workspace's providers, within its limits. Budgets: Edit changes what models may spend. Only owners and admins can manage service accounts.",
 	permissions: API_TOKEN_PERMISSIONS,
 	permissionGroups,
 	api: {
