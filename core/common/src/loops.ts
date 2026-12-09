@@ -23,18 +23,50 @@ export type LoopWorkflow = {
 	decisionKey: string;
 	steps: LoopStep[];
 };
+/** What the server fills in when a loop's settings leave something out. */
+export const LOOP_DEFAULTS = {
+	staleAfterMinutes: 1440,
+	triggerCount: 1,
+	decisionKey: "loop-change",
+	metricSource: "Reported observations",
+	steps: {
+		decision: { id: "review", name: "Review the proposed change" },
+		action: { id: "action", name: "Carry out the approved change" },
+		verify: { id: "verify", name: "Verify the outcome" },
+	},
+} as const;
+
+/** A step as sent: the id defaults to a slug of the name, a decision's assignee to none. */
+export type LoopStepInput = Omit<LoopStep, "id" | "assignee"> & {
+	id?: string;
+	assignee?: OrgActorRef | null;
+};
+/** A workflow as sent. Anything left out gets a default; see `LOOP_DEFAULTS`. */
+export type LoopWorkflowInput = {
+	triggerCount?: number;
+	decisionKey?: string;
+	steps?: LoopStepInput[];
+	/** Without `steps`: who does the work. */
+	actor?: OrgActorRef;
+	/** Without `steps`: who verifies it. */
+	verifier?: OrgActorRef;
+};
+export type LoopMetricInput = Pick<LoopMetric, "direction" | "target"> &
+	Partial<Pick<LoopMetric, "name" | "source" | "staleAfterMinutes">>;
 export type CreateLoop = {
 	name: string;
 	goal: string;
-	ownerPositionId: string;
-	metric: LoopMetric;
-	workflow: LoopWorkflow;
+	/** Defaults to the caller's position when they hold exactly one. */
+	ownerPositionId?: string;
+	metric: LoopMetricInput;
+	workflow: LoopWorkflowInput;
 };
 export type PublishLoopWorkflow = {
 	expectedVersion: number;
 	target?: number;
 	staleAfterMinutes?: number;
-	workflow: LoopWorkflow;
+	/** A count or key left out keeps the loop's current one. */
+	workflow: LoopWorkflowInput;
 };
 export type LoopObservationInput = {
 	eventId: string;
@@ -58,7 +90,11 @@ export type LoopMetricPoint = {
 	denominator: number;
 	value: number | null;
 };
-export type LoopSummary = Omit<CreateLoop, "workflow"> & {
+export type LoopSummary = {
+	name: string;
+	goal: string;
+	ownerPositionId: string;
+	metric: LoopMetric;
 	id: string;
 	ownerName: string;
 	version: number;
@@ -105,8 +141,8 @@ export type LoopRunCommand = {
 };
 
 export type LoopPreviewInput = {
-	ownerPositionId: string;
-	workflow: LoopWorkflow;
+	ownerPositionId?: string;
+	workflow: LoopWorkflowInput;
 	observations: Pick<
 		LoopObservationInput,
 		"eventId" | "workId" | "workRevision" | "trigger"

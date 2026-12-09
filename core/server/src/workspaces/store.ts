@@ -4,6 +4,7 @@ import type {
 	UpdateWorkspaceRequest,
 	Workspace,
 	WorkspaceAction,
+	WorkspaceFeatures,
 } from "@autonomo.us/common";
 import {
 	controlPlaneConnection,
@@ -51,8 +52,10 @@ export class WorkspaceError extends Error {
 	}
 }
 
-type WorkspaceRecord = Omit<Workspace, "id"> & {
+type WorkspaceRecord = Omit<Workspace, "id" | "features"> & {
 	_id: string;
+	/** A missing `loops` has not been decided yet (a workspace from before features). */
+	features?: Partial<WorkspaceFeatures>;
 	revision: number;
 	actions: WorkspaceAction[];
 };
@@ -75,6 +78,7 @@ export function publicWorkspace(record: WorkspaceRecord): Workspace {
 		createdBy: record.createdBy,
 		updatedAt: record.updatedAt,
 		archivedAt: record.archivedAt,
+		features: { loops: record.features?.loops === true },
 	};
 }
 
@@ -135,6 +139,8 @@ export class WorkspaceStore {
 			createdBy,
 			updatedAt: at,
 			archivedAt: null,
+			// A new workspace starts with loops off; an admin turns them on.
+			features: { loops: false },
 			actions: [
 				{
 					id: randomUUID(),
@@ -225,6 +231,54 @@ export class WorkspaceStore {
 		await this.defaultWorkspaceId();
 	}
 
+	/**
+	 * A workspace's features as they are stored, or null for no workspace. A
+	 * missing `loops` has not been decided yet.
+	 */
+	async features(id: string): Promise<Partial<WorkspaceFeatures> | null> {
+		await this.defaultWorkspaceId();
+		const record = this.mongo
+			? await this.storage(() => this.workspaces().findOne({ _id: id }))
+			: this.memory.get(id);
+		return record ? { ...record.features } : null;
+	}
+
+	/**
+	 * Turns a feature on or off. `quiet` stores the value without an entry in
+	 * the workspace's history, for the gateway deciding a default.
+	 */
+	setFeature(
+		id: string,
+		feature: keyof WorkspaceFeatures,
+		enabled: boolean,
+		actorName: string,
+		options: {
+			detail?: string;
+			quiet?: boolean;
+			/** Only when nobody has decided it yet: a default never undoes a choice. */
+			undecided?: boolean;
+		} = {},
+	): Promise<Workspace> {
+		const label = { loops: "Loops" }[feature];
+		return this.change(id, (record) =>
+			record.features?.[feature] === enabled ||
+			(options.undecided && record.features?.[feature] !== undefined)
+				? null
+				: {
+						set: { features: { ...record.features, [feature]: enabled } },
+						action: options.quiet
+							? null
+							: {
+									action: enabled ? "feature_enabled" : "feature_disabled",
+									actorName,
+									detail:
+										options.detail ??
+										`${label} turned ${enabled ? "on" : "off"}.`,
+								},
+					},
+		);
+	}
+
 	async get(id: string): Promise<Workspace | null> {
 		await this.defaultWorkspaceId();
 		const record = this.mongo
@@ -286,7 +340,8 @@ export class WorkspaceStore {
 		id: string,
 		apply: (record: WorkspaceRecord) => {
 			set: Partial<WorkspaceRecord>;
-			action: Omit<WorkspaceAction, "id" | "timestamp">;
+			/** Null records nothing in the workspace's history. */
+			action: Omit<WorkspaceAction, "id" | "timestamp"> | null;
 		} | null,
 	): Promise<Workspace> {
 		for (let attempt = 0; attempt < 5; attempt++) {
@@ -297,7 +352,7 @@ export class WorkspaceStore {
 			const change = apply(current);
 			if (!change) return publicWorkspace(current);
 			const at = new Date(this.now()).toISOString();
-			const action: WorkspaceAction = {
+			const action: WorkspaceAction | null = change.action && {
 				id: randomUUID(),
 				timestamp: at,
 				...change.action,
@@ -310,13 +365,17 @@ export class WorkspaceStore {
 						{
 							$set: set,
 							$inc: { revision: 1 },
-							$push: {
-								actions: {
-									$each: [action],
-									$position: 0,
-									$slice: MAX_ACTIONS,
-								},
-							},
+							...(action
+								? {
+										$push: {
+											actions: {
+												$each: [action],
+												$position: 0,
+												$slice: MAX_ACTIONS,
+											},
+										},
+									}
+								: {}),
 						},
 						{ returnDocument: "after" },
 					),
@@ -330,7 +389,9 @@ export class WorkspaceStore {
 				...current,
 				...set,
 				revision: current.revision + 1,
-				actions: [action, ...current.actions].slice(0, MAX_ACTIONS),
+				actions: action
+					? [action, ...current.actions].slice(0, MAX_ACTIONS)
+					: current.actions,
 			};
 			this.memory.set(id, next);
 			return publicWorkspace(next);

@@ -34,8 +34,10 @@ export type OrganizationDirectory = {
 
 const hostedLoopAct = (bot: Pick<Bot, "tools" | "loopPermissions">) =>
 	bot.tools && bot.loopPermissions?.includes("loops:act") === true;
+/** An agent performs loop steps from the board (`board:act`) or the legacy tools. */
 const agentLoopAct = (grants: readonly AgentTokenPermission[]) =>
-	grants.includes("mcp:call") && grants.includes("loops:act");
+	grants.includes("mcp:call") &&
+	(grants.includes("loops:act") || grants.includes("board:act"));
 
 export function organizationDirectory(
 	workspaces: WorkspaceStore,

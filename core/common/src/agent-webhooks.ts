@@ -35,8 +35,8 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 	},
 	loops: {
 		area: "workspace",
-		label: "Loop assignments",
-		hint: "A loop workflow step is ready for this agent to perform or verify.",
+		label: "Loop assignments (legacy)",
+		hint: "A loop workflow step is ready for this agent to perform or verify. Sent only to an agent without the Board: Work cards grant: choose Board cards instead, where loop steps arrive as cards.",
 		types: ["loop.assigned"],
 	},
 	board: {
@@ -44,6 +44,12 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 		label: "Board cards",
 		hint: "A card is assigned to this agent, a person answers its question, or a person sends its card back for more work. Only an agent with the Board: Work cards grant is woken.",
 		types: ["card.assigned", "card.answered", "card.returned"],
+	},
+	threads: {
+		area: "workspace",
+		label: "Board threads",
+		hint: "Someone mentions this agent in a board thread. Only an agent with the Board: Talk in threads grant is woken.",
+		types: ["thread.mentioned"],
 	},
 	proposals: {
 		area: "synapse",
@@ -161,6 +167,8 @@ export function agentWakeEventGroup(
 		case "card.answered":
 		case "card.returned":
 			return "board";
+		case "thread.mentioned":
+			return "threads";
 		case "decision.assigned":
 		case "decision.outcome":
 			return "organization";
@@ -472,6 +480,22 @@ export type AgentWakeEvent =
 			column: BoardColumn;
 			/** The card's revision after the change. */
 			revision: number;
+			by: AgentWakeActor;
+	  }
+	| {
+			/**
+			 * Someone mentioned the agent in a board thread. It carries no message
+			 * text: the agent reads the thread with `board_thread_read`.
+			 */
+			type: "thread.mentioned";
+			at: string;
+			/** `T-7`, as `board_thread_read` takes it. */
+			threadId: string;
+			/** The card the thread is about, or null for a board thread. */
+			cardId: string | null;
+			subject: string;
+			/** The message that mentioned the agent. */
+			seq: number;
 			by: AgentWakeActor;
 	  }
 	| {

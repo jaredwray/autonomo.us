@@ -1,12 +1,15 @@
-import type {
-	CreateLoop,
-	DecisionRule,
-	LoopDetail,
-	LoopMetric,
-	LoopStep,
-	LoopWorkflow,
-	OrgIdentity,
-	PublishLoopWorkflow,
+import {
+	type CreateLoop,
+	type DecisionRule,
+	LOOP_DEFAULTS,
+	type LoopDetail,
+	type LoopMetric,
+	type LoopMetricInput,
+	type LoopStep,
+	type LoopWorkflow,
+	type LoopWorkflowInput,
+	type OrgIdentity,
+	type PublishLoopWorkflow,
 } from "@autonomo.us/common";
 import { useId, useState } from "react";
 import { loopsRequest } from "./api.js";
@@ -19,29 +22,21 @@ import {
 } from "./OrganizationControls.js";
 import { orgLink, useOrgRead } from "./organization-state.js";
 
-function initialWorkflow(): LoopWorkflow {
+/** The three steps a new loop starts with, as the server builds them. */
+function initialWorkflow(
+	actor: OrgIdentity | null = null,
+	verifier: OrgIdentity | null = null,
+): LoopWorkflow {
+	const ref = (who: OrgIdentity | null) =>
+		who ? { kind: who.kind, id: who.id } : null;
+	const { decision, action, verify } = LOOP_DEFAULTS.steps;
 	return {
-		triggerCount: 1,
+		triggerCount: LOOP_DEFAULTS.triggerCount,
 		decisionKey: "",
 		steps: [
-			{
-				id: "review",
-				kind: "decision",
-				name: "Review the proposed change",
-				assignee: null,
-			},
-			{
-				id: "action",
-				kind: "action",
-				name: "Carry out the approved change",
-				assignee: null,
-			},
-			{
-				id: "verify",
-				kind: "verify",
-				name: "Verify the outcome",
-				assignee: null,
-			},
+			{ ...decision, kind: "decision", assignee: null },
+			{ ...action, kind: "action", assignee: ref(actor) },
+			{ ...verify, kind: "verify", assignee: ref(verifier) },
 		],
 	};
 }
@@ -98,10 +93,13 @@ function WorkflowFields({
 	workspace,
 	workflow,
 	onChange,
+	defaults = false,
 }: {
 	workspace: string;
 	workflow: LoopWorkflow;
 	onChange: (w: LoopWorkflow) => void;
+	/** A new loop: the count and key may be left for the server's defaults. */
+	defaults?: boolean;
 }) {
 	const [selected, setSelected] = useState(workflow.steps[0].id);
 	const people = useOrgRead<{ identities: OrgIdentity[] }>(
@@ -159,7 +157,7 @@ function WorkflowFields({
 						type="number"
 						min="1"
 						step="1"
-						required
+						required={!defaults}
 						max={100}
 						value={workflow.triggerCount || ""}
 						onChange={(e) =>
@@ -173,10 +171,12 @@ function WorkflowFields({
 				<label>
 					Decision rule key
 					<input
-						required
+						required={!defaults}
 						maxLength={80}
 						list={ruleList}
-						placeholder="visual-continuity"
+						placeholder={
+							defaults ? LOOP_DEFAULTS.decisionKey : "visual-continuity"
+						}
 						value={workflow.decisionKey}
 						onChange={(e) =>
 							onChange({ ...workflow, decisionKey: e.target.value })
@@ -333,6 +333,292 @@ function workflowError(workflow: LoopWorkflow) {
 		return "Assign verification to someone independent of the action and tasks.";
 }
 
+/**
+ * A new loop from six answers: name, goal, target, who does the work, and who
+ * verifies it. Everything else waits under Advanced, and the server fills
+ * what is left out.
+ */
+function NewLoopForm({
+	workspace,
+	onSaved,
+	cancel,
+}: {
+	workspace: string;
+	onSaved: (l: LoopDetail) => void;
+	cancel: () => void;
+}) {
+	const [direction, setDirection] =
+		useState<LoopMetric["direction"]>("at_least");
+	const [actor, setActor] = useState<OrgIdentity | null>(null);
+	const [verifier, setVerifier] = useState<OrgIdentity | null>(null);
+	const [advanced, setAdvanced] = useState(false);
+	const [workflow, setWorkflow] = useState<LoopWorkflow>(() =>
+		initialWorkflow(),
+	);
+	/** Once steps are edited under Advanced, they are what is sent. */
+	const [stepsEdited, setStepsEdited] = useState(false);
+	const [owner, setOwner] = useState("");
+	/** Fields the server said have no default for this person. */
+	const [needs, setNeeds] = useState({ owner: false, rule: false });
+	const [error, setError] = useState("");
+	const action = useOrgAction();
+	const pickerValue = (who: OrgIdentity | null) =>
+		who ? { kind: who.kind, id: who.id, name: who.name } : null;
+	const sent = (): LoopWorkflowInput => {
+		const shared = {
+			...(workflow.triggerCount !== LOOP_DEFAULTS.triggerCount &&
+			workflow.triggerCount
+				? { triggerCount: workflow.triggerCount }
+				: {}),
+			...(workflow.decisionKey.trim()
+				? { decisionKey: workflow.decisionKey.trim() }
+				: {}),
+		};
+		return stepsEdited
+			? { ...shared, steps: workflow.steps }
+			: {
+					...shared,
+					...(actor ? { actor: { kind: actor.kind, id: actor.id } } : {}),
+					...(verifier
+						? { verifier: { kind: verifier.kind, id: verifier.id } }
+						: {}),
+				};
+	};
+	const ownerField = (
+		<PositionPicker
+			workspace={workspace}
+			label="Accountable position"
+			occupiedOnly
+			optional={!needs.owner}
+			value={owner}
+			onChange={setOwner}
+		/>
+	);
+	const ruleField = (
+		<label>
+			Decision rule key
+			<input
+				required
+				maxLength={80}
+				value={workflow.decisionKey}
+				onChange={(e) =>
+					setWorkflow({ ...workflow, decisionKey: e.target.value })
+				}
+			/>
+		</label>
+	);
+	return (
+		<form
+			className="card org-form loop-form"
+			onSubmit={(e) => {
+				e.preventDefault();
+				const issue = stepsEdited
+					? workflowError(workflow)
+					: !actor || !verifier
+						? "Choose who does the work and who verifies it."
+						: actor.kind === verifier.kind && actor.id === verifier.id
+							? "Choose a verifier other than the person or agent doing the work."
+							: "";
+				setError(issue ?? "");
+				if (issue) return;
+				const data = new FormData(e.currentTarget);
+				const field = (key: string) => String(data.get(key) ?? "").trim();
+				const metric: LoopMetricInput = {
+					direction,
+					target: Number(field("target")),
+					...(field("metric") ? { name: field("metric") } : {}),
+					...(field("source") ? { source: field("source") } : {}),
+					...(field("stale")
+						? { staleAfterMinutes: Number(field("stale")) }
+						: {}),
+				};
+				const body: CreateLoop = {
+					name: field("name"),
+					goal: field("goal"),
+					...(owner ? { ownerPositionId: owner } : {}),
+					metric,
+					workflow: sent(),
+				};
+				void action.run(async () => {
+					try {
+						onSaved(
+							await loopsRequest<LoopDetail>(workspace, "", {
+								method: "POST",
+								body,
+							}),
+						);
+					} catch (cause) {
+						const message = cause instanceof Error ? cause.message : "";
+						// No default for this person: ask for the field up front.
+						if (message.startsWith("Choose the accountable position"))
+							setNeeds((n) => ({ ...n, owner: true }));
+						if (message.startsWith("Choose a decision rule"))
+							setNeeds((n) => ({ ...n, rule: true }));
+						throw cause;
+					}
+				});
+			}}
+		>
+			<h2>New loop</h2>
+			<label>
+				Loop name
+				<input
+					name="name"
+					required
+					maxLength={140}
+					placeholder="Shot continuity"
+				/>
+			</label>
+			<label>
+				Goal
+				<textarea
+					name="goal"
+					required
+					maxLength={1000}
+					placeholder="Increase the share of shots accepted on their first render."
+				/>
+			</label>
+			<div className="loop-field-grid">
+				<label>
+					Target
+					<Dropdown
+						aria-label="Target direction"
+						value={direction}
+						onValueChange={(v) => setDirection(v as LoopMetric["direction"])}
+					>
+						<option value="at_least">At least</option>
+						<option value="at_most">At most</option>
+					</Dropdown>
+				</label>
+				<label>
+					Target (%)
+					<input
+						name="target"
+						required
+						type="number"
+						min="0"
+						max="100"
+						step="any"
+					/>
+				</label>
+			</div>
+			{stepsEdited ? (
+				<p className="loop-muted">
+					Who does the work and who verifies it: set in Advanced.
+				</p>
+			) : (
+				<>
+					<OccupantPicker
+						loopAct
+						workspace={workspace}
+						label="Who does the work"
+						value={pickerValue(actor)}
+						onChange={setActor}
+					/>
+					<OccupantPicker
+						loopAct
+						workspace={workspace}
+						label="Who verifies it"
+						value={pickerValue(verifier)}
+						onChange={setVerifier}
+					/>
+				</>
+			)}
+			{needs.owner && ownerField}
+			{needs.rule && ruleField}
+			<details
+				className="loop-advanced"
+				open={advanced}
+				onToggle={(e) => {
+					const open = e.currentTarget.open;
+					setAdvanced(open);
+					// The step editor starts from the two answers above.
+					if (open && !stepsEdited)
+						setWorkflow((w) => ({
+							...initialWorkflow(actor, verifier),
+							triggerCount: w.triggerCount,
+							decisionKey: w.decisionKey,
+						}));
+				}}
+			>
+				<summary>Advanced</summary>
+				{advanced && (
+					<>
+						{!needs.owner && ownerField}
+						<div className="loop-field-grid">
+							<label>
+								Metric name
+								<input
+									name="metric"
+									maxLength={140}
+									placeholder="The loop's name"
+								/>
+							</label>
+							<label>
+								Data source
+								<input
+									name="source"
+									maxLength={140}
+									placeholder={LOOP_DEFAULTS.metricSource}
+								/>
+							</label>
+							<label>
+								Mark data stale after (minutes)
+								<input
+									name="stale"
+									type="number"
+									min="1"
+									max="525600"
+									step="1"
+									placeholder={String(LOOP_DEFAULTS.staleAfterMinutes)}
+								/>
+							</label>
+						</div>
+						<WorkflowFields
+							workspace={workspace}
+							workflow={workflow}
+							defaults
+							onChange={(next) => {
+								if (next.steps !== workflow.steps) setStepsEdited(true);
+								setWorkflow(next);
+							}}
+						/>
+						<LoopPreviewPanel
+							workspace={workspace}
+							ownerPositionId={owner}
+							workflow={
+								stepsEdited || !actor || !verifier
+									? {
+											...sent(),
+											actor: undefined,
+											verifier: undefined,
+											steps: workflow.steps,
+										}
+									: sent()
+							}
+						/>
+					</>
+				)}
+			</details>
+			{(error || action.error) && <p role="alert">{error || action.error}</p>}
+			<div className="org-actions">
+				<button className="button primary" type="submit" disabled={action.busy}>
+					Create loop
+				</button>
+				<button
+					className="button"
+					type="button"
+					disabled={action.busy}
+					onClick={cancel}
+				>
+					Cancel
+				</button>
+			</div>
+		</form>
+	);
+}
+
+/** A new loop, or a new version of a loop's workflow. */
 export function LoopDesigner({
 	workspace,
 	loop,
@@ -344,13 +630,34 @@ export function LoopDesigner({
 	onSaved: (l: LoopDetail) => void;
 	cancel: () => void;
 }) {
-	const [workflow, setWorkflow] = useState<LoopWorkflow>(
-		() => loop?.workflow ?? initialWorkflow(),
+	if (!loop)
+		return (
+			<NewLoopForm workspace={workspace} onSaved={onSaved} cancel={cancel} />
+		);
+	return (
+		<WorkflowEditor
+			workspace={workspace}
+			loop={loop}
+			onSaved={onSaved}
+			cancel={cancel}
+		/>
 	);
-	const [baseVersion] = useState(loop?.version ?? 0);
-	const [owner, setOwner] = useState("");
-	const [direction, setDirection] =
-		useState<LoopMetric["direction"]>("at_least");
+}
+
+/** A new version of a loop's workflow, its target, and its staleness. */
+function WorkflowEditor({
+	workspace,
+	loop,
+	onSaved,
+	cancel,
+}: {
+	workspace: string;
+	loop: LoopDetail;
+	onSaved: (l: LoopDetail) => void;
+	cancel: () => void;
+}) {
+	const [workflow, setWorkflow] = useState<LoopWorkflow>(() => loop.workflow);
+	const [baseVersion] = useState(loop.version);
 	const [error, setError] = useState("");
 	const action = useOrgAction();
 	return (
@@ -358,107 +665,29 @@ export function LoopDesigner({
 			className="card org-form loop-form"
 			onSubmit={(e) => {
 				e.preventDefault();
-				const issue =
-					workflowError(workflow) ||
-					(!loop && !owner ? "Choose an accountable position." : "");
-				setError(issue);
+				const issue = workflowError(workflow);
+				setError(issue ?? "");
 				if (issue) return;
 				const data = new FormData(e.currentTarget);
 				const field = (key: string) => String(data.get(key) ?? "").trim();
 				void action.run(async () => {
-					const body: CreateLoop | PublishLoopWorkflow = loop
-						? {
-								expectedVersion: baseVersion,
-								workflow,
-								target: Number(field("target")),
-								staleAfterMinutes: Number(field("stale")),
-							}
-						: {
-								name: field("name"),
-								goal: field("goal"),
-								ownerPositionId: owner,
-								workflow,
-								metric: {
-									name: field("metric"),
-									source: field("source"),
-									direction,
-									target: Number(field("target")),
-									staleAfterMinutes: Number(field("stale")),
-								},
-							};
+					const body: PublishLoopWorkflow = {
+						expectedVersion: baseVersion,
+						workflow,
+						target: Number(field("target")),
+						staleAfterMinutes: Number(field("stale")),
+					};
 					onSaved(
 						await loopsRequest<LoopDetail>(
 							workspace,
-							loop ? `/${encodeURIComponent(loop.id)}/workflow` : "",
-							{ method: loop ? "PUT" : "POST", body },
+							`/${encodeURIComponent(loop.id)}/workflow`,
+							{ method: "PUT", body },
 						),
 					);
 				});
 			}}
 		>
-			<h2>{loop ? `Edit workflow v${baseVersion}` : "New loop"}</h2>
-			{!loop && (
-				<>
-					<label>
-						Loop name
-						<input
-							name="name"
-							required
-							maxLength={140}
-							placeholder="Shot continuity"
-						/>
-					</label>
-					<label>
-						Outcome
-						<textarea
-							name="goal"
-							required
-							maxLength={1000}
-							placeholder="Increase the share of shots accepted on their first render."
-						/>
-					</label>
-					<PositionPicker
-						workspace={workspace}
-						label="Accountable position"
-						occupiedOnly
-						value={owner}
-						onChange={setOwner}
-					/>
-					<div className="loop-field-grid">
-						<label>
-							Metric name
-							<input
-								name="metric"
-								required
-								maxLength={140}
-								placeholder="First-pass acceptance"
-							/>
-						</label>
-						<label>
-							Data source
-							<input
-								name="source"
-								required
-								maxLength={140}
-								placeholder="Studio QC"
-							/>
-						</label>
-						<label>
-							Target direction
-							<Dropdown
-								aria-label="Target direction"
-								value={direction}
-								onValueChange={(v) =>
-									setDirection(v as LoopMetric["direction"])
-								}
-							>
-								<option value="at_least">At least</option>
-								<option value="at_most">At most</option>
-							</Dropdown>
-						</label>
-					</div>
-				</>
-			)}
+			<h2>Edit workflow v{baseVersion}</h2>
 			<div className="loop-field-grid">
 				<label>
 					Target (%)
@@ -469,7 +698,7 @@ export function LoopDesigner({
 						min="0"
 						max="100"
 						step="any"
-						defaultValue={loop?.metric.target}
+						defaultValue={loop.metric.target}
 					/>
 				</label>
 				<label>
@@ -481,11 +710,10 @@ export function LoopDesigner({
 						min="1"
 						max="525600"
 						step="1"
-						defaultValue={loop?.metric.staleAfterMinutes ?? 1440}
+						defaultValue={loop.metric.staleAfterMinutes}
 					/>
 				</label>
 			</div>
-			{!loop && <h3>Workflow</h3>}
 			<WorkflowFields
 				workspace={workspace}
 				workflow={workflow}
@@ -493,19 +721,17 @@ export function LoopDesigner({
 			/>
 			<LoopPreviewPanel
 				workspace={workspace}
-				ownerPositionId={loop?.ownerPositionId ?? owner}
+				ownerPositionId={loop.ownerPositionId}
 				workflow={workflow}
 			/>
 			{(error || action.error) && <p role="alert">{error || action.error}</p>}
-			{loop && (
-				<p className="loop-muted">
-					Publishing applies this version to future runs. Active runs follow the
-					version that started them.
-				</p>
-			)}
+			<p className="loop-muted">
+				Publishing applies this version to future runs. Active runs follow the
+				version that started them.
+			</p>
 			<div className="org-actions">
 				<button className="button primary" type="submit" disabled={action.busy}>
-					{loop ? "Publish workflow" : "Create loop"}
+					Publish workflow
 				</button>
 				<button
 					className="button"

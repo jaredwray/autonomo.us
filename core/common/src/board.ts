@@ -36,9 +36,20 @@ export const BOARD_LIMITS = {
 	claimMinutes: 30,
 } as const;
 
-/** A person or an agent, with the name it had when it acted. */
-export type BoardActor = { kind: "user" | "agent"; id: string; name: string };
-export type BoardAssigneeRef = Pick<BoardActor, "kind" | "id">;
+/**
+ * A person or an agent, with the name it had when it acted. `system` is the
+ * gateway acting for a loop: it creates and moves loop cards, and is never an
+ * assignee.
+ */
+export type BoardActor = {
+	kind: "user" | "agent" | "system";
+	id: string;
+	name: string;
+};
+/** Someone a card can be given to, or a thread can mention. */
+export type BoardAssigneeRef = { kind: "user" | "agent"; id: string };
+/** A person or an agent: who can hold a card. */
+export type BoardMember = BoardActor & { kind: "user" | "agent" };
 
 /**
  * An agent's hold on a card it is working on, so two agents never work the
@@ -52,6 +63,37 @@ export type BoardClaim = {
 };
 /** What the agent working a card asked before it could go on. */
 export type BoardQuestion = { text: string; by: BoardActor; at: string };
+
+/**
+ * Present on a card that follows a loop run. The run decides the card's
+ * column, assignee, and claim: such a card is moved by the run, not by hand.
+ */
+export type BoardCardLoop = {
+	loopId: string;
+	loopName: string;
+	runId: string;
+	workId: string;
+	workRevision: string;
+	/** The run revision this card shows. A step command is made on it. */
+	runRevision: number;
+	status: "active" | "completed" | "failed" | "changes_requested";
+	/** The current step; null once the run has ended. */
+	step: {
+		id: string;
+		kind: "decision" | "action" | "task" | "verify";
+		name: string;
+		/** 1-based position, and the number of steps. */
+		index: number;
+		of: number;
+		maxCostCents?: number;
+	} | null;
+	/** The organization case of the run's decision. */
+	caseId: string | null;
+	/** The latest `work:` evidence on the run, for the next step's assignee. */
+	evidence?: string;
+	/** Only to the actor that holds the step's claim: the provider idempotency key. */
+	executionKey?: string;
+};
 
 export type BoardActivity = {
 	at: string;
@@ -84,7 +126,7 @@ export type BoardCardSummary = {
 	/** The start of the brief. */
 	preview: string;
 	column: BoardColumn;
-	assignee: BoardActor | null;
+	assignee: BoardMember | null;
 	claim: BoardClaim | null;
 	question: BoardQuestion | null;
 	createdBy: BoardActor;
@@ -94,6 +136,10 @@ export type BoardCardSummary = {
 	movedAt: string;
 	/** Goes up with every change. A change names the revision it was made on. */
 	revision: number;
+	/** The loop run the card follows, when it follows one. */
+	loop?: BoardCardLoop;
+	/** Open threads about the card, counted when the board is read. */
+	openThreads?: number;
 };
 export type BoardCard = BoardCardSummary & {
 	brief: string;
@@ -109,15 +155,23 @@ export type Board = {
 	/** Done cards the list leaves out. */
 	doneOmitted: number;
 	persistence: "mongodb" | "memory";
+	/** Open threads, and those with messages the caller has not read. */
+	threads?: { open: number; unread: number };
 };
 
 /** Someone a card can be given to. */
-export type BoardAssignee = BoardActor & {
+export type BoardAssignee = BoardMember & {
 	/**
 	 * False for an agent that lacks the grants to work a card (`mcp:read`,
 	 * `mcp:call`, and `board:act`): it cannot be assigned one.
 	 */
 	canAct: boolean;
+	/**
+	 * False for an agent that lacks the grants to talk in threads (`mcp:read`,
+	 * `mcp:call`, and `board:talk`): it cannot be mentioned. Always true for a
+	 * person.
+	 */
+	canTalk: boolean;
 };
 export type BoardAssignees = { assignees: BoardAssignee[] };
 
@@ -140,12 +194,136 @@ export type MoveBoardCardRequest = {
 	note?: string;
 	/** An agent moving its card to Needs you: what it needs to know. */
 	question?: string;
+	/** A loop card moved to In review: the `work:` reference to what was done. */
+	evidence?: string;
+	/** A loop card's action moved to In review: what it cost, in USD cents. */
+	costCents?: number;
+};
+/** The verifier of a loop card records whether the work passed. */
+export type VerifyBoardCardRequest = {
+	expectedRevision: number;
+	result: "pass" | "fail";
+	evidence: string;
+	note?: string;
 };
 export type AnswerBoardCardRequest = {
 	expectedRevision: number;
 	answer: string;
 };
 export type NoteBoardCardRequest = { text: string };
+
+/**
+ * Threads: conversations on the board between people and agents, about a
+ * card or about the board itself. A card can have many, and anyone can be in
+ * many at once.
+ */
+export const BOARD_THREAD_LIMITS = {
+	subjectLength: 200,
+	/** A message; the same as a note. */
+	messageLength: 4000,
+	/** Messages a thread holds. A full thread is resolved and a new one opened. */
+	messages: 200,
+	/** Open threads in a workspace, on one card, and opened by one agent. */
+	openThreads: 200,
+	openPerCard: 20,
+	openPerAgent: 20,
+	participants: 50,
+	/** People and agents one message may mention. */
+	mentions: 5,
+	/** Agent messages in a row before a person must reply or continue the thread. */
+	agentTurns: 20,
+	/** Messages one agent may post to one thread in `agentWindowMinutes`. */
+	agentMessagesPerWindow: 10,
+	agentWindowMinutes: 10,
+	/** How much of a message a thread list shows. */
+	previewLength: 240,
+	/** Messages one read returns at most. */
+	readPage: 50,
+	/** Threads one list returns at most, latest first. */
+	listed: 300,
+} as const;
+
+export type BoardThreadMessage = {
+	/** 1, 2, 3 within the thread. Order is by seq. */
+	seq: number;
+	at: string;
+	by: BoardActor;
+	text: string;
+	/** Who the message is for. Only these are woken. */
+	mentions: BoardMember[];
+	/** The seq this answers, for display. */
+	replyTo?: number;
+};
+export type BoardThreadParticipant = BoardMember & {
+	/** The latest seq that mentioned them; 0 when none has. */
+	mentionedSeq: number;
+};
+export type BoardThreadSummary = {
+	/** `T-7`: numbered per workspace, never reused. */
+	id: string;
+	number: number;
+	/** The card it is about, or null for a thread on the board itself. */
+	cardId: string | null;
+	subject: string;
+	status: "open" | "resolved";
+	createdBy: BoardActor;
+	createdAt: string;
+	updatedAt: string;
+	resolved: { by: BoardActor; at: string; note?: string } | null;
+	participants: BoardThreadParticipant[];
+	/** The seq of the latest message. */
+	messageCount: number;
+	lastMessage: {
+		seq: number;
+		at: string;
+		by: BoardActor;
+		preview: string;
+	} | null;
+	/** True when agents must wait for a person to reply or continue it. */
+	paused: boolean;
+	revision: number;
+	/** For the caller: messages past its read cursor. */
+	unread: number;
+	/** For the caller: whether an unread message mentions it. */
+	mentioned: boolean;
+};
+export type BoardThread = BoardThreadSummary & {
+	/** Oldest first: every message, or the page a read asked for. */
+	messages: BoardThreadMessage[];
+};
+export type BoardThreads = { threads: BoardThreadSummary[] };
+
+export type OpenBoardThreadRequest = {
+	subject: string;
+	text: string;
+	/** The card it is about; left out for a thread on the board. */
+	card?: string;
+	mention?: BoardAssigneeRef[];
+};
+export type PostBoardThreadMessageRequest = {
+	text: string;
+	mention?: BoardAssigneeRef[];
+	replyTo?: number;
+};
+export type ResolveBoardThreadRequest = { note?: string };
+export type ReadBoardThreadRequest = { seq: number };
+
+const THREAD_ID = /^T-([1-9]\d{0,8})$/i;
+export function boardThreadId(number: number): string {
+	return `T-${number}`;
+}
+/** The number in a thread id such as `T-7` or `t-7`, or null. */
+export function boardThreadNumber(id: string): number | null {
+	const match = THREAD_ID.exec(id.trim());
+	return match ? Number(match[1]) : null;
+}
+/** A message as one line, for a thread list. */
+export function boardThreadPreview(text: string): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > BOARD_THREAD_LIMITS.previewLength
+		? `${flat.slice(0, BOARD_THREAD_LIMITS.previewLength - 1)}…`
+		: flat;
+}
 
 const CARD_ID = /^B-([1-9]\d{0,8})$/i;
 export function boardCardId(number: number): string {

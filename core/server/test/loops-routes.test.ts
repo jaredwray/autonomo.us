@@ -8,6 +8,7 @@ import type {
 	OrgPosition,
 } from "@autonomo.us/common";
 import { afterEach, expect, it } from "vitest";
+import { LOOPS_OFF_MESSAGE } from "../src/loops/feature.js";
 import { startChannels } from "./channel-helpers.js";
 
 const closers: Array<() => Promise<unknown>> = [];
@@ -114,7 +115,10 @@ it("binds observations to scoped API and MCP credentials and protects management
 		pendingDecisions: 0,
 	});
 	const ineligible = structuredClone(input);
-	ineligible.workflow.steps[1].assignee = { kind: "agent", id: readAgent.id };
+	(ineligible.workflow.steps ?? [])[1].assignee = {
+		kind: "agent",
+		id: readAgent.id,
+	};
 	expect(
 		(await a.refused("POST", `${base}/loops`, { body: ineligible })).status,
 	).toBe(400);
@@ -227,6 +231,14 @@ it("binds observations to scoped API and MCP credentials and protects management
 		201,
 	);
 	const foreign = `/v1/${other.id}/loops/${loop.id}`;
+	// A new workspace has loops off; with them on, the loop is still not there.
+	expect(await a.refused("GET", foreign)).toEqual({
+		status: 409,
+		message: LOOPS_OFF_MESSAGE,
+	});
+	await a.ok("PUT", `/v1/workspaces/${other.id}/features`, {
+		body: { loops: true },
+	});
 	expect((await a.refused("GET", foreign)).status).toBe(404);
 	expect(
 		(

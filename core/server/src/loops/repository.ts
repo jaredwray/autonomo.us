@@ -1,5 +1,5 @@
 import type {
-	CreateLoop,
+	LoopMetric,
 	LoopObservation,
 	LoopRun,
 	LoopWorkflow,
@@ -16,7 +16,12 @@ import {
 export const LOOP_COLLECTION = "workspace_loops";
 export const LOOP_OBSERVATIONS_COLLECTION = "workspace_loop_observations";
 export const LOOP_RUNS_COLLECTION = "workspace_loop_runs";
-export type Definition = CreateLoop & {
+export type Definition = {
+	name: string;
+	goal: string;
+	ownerPositionId: string;
+	metric: LoopMetric;
+	workflow: LoopWorkflow;
 	id: string;
 	workspaceId: string;
 	version: number;
@@ -65,7 +70,15 @@ export interface LoopRepository {
 		now: number,
 		until: number,
 	): Promise<boolean>;
-	acknowledgeAssignment(record: RunRecord): Promise<void>;
+	/** Clears `field` while the run is still at the revision read. */
+	acknowledgeAssignment(
+		record: RunRecord,
+		field?: AssignmentClock,
+	): Promise<void>;
+	/** Marks active runs stored before board cards so the sweep gives them one. */
+	backfillBoardSync(): Promise<void>;
+	/** Every workspace that has at least one loop. */
+	workspacesWithLoops(): Promise<string[]>;
 	list(w: string): Promise<Definition[]>;
 	get(w: string, id: string): Promise<Definition | null>;
 	save(definition: Definition, expected: number): Promise<boolean>;
@@ -239,9 +252,22 @@ export class MemoryLoopRepository implements LoopRepository {
 		found[field] = until;
 		return true;
 	}
-	async acknowledgeAssignment(row: RunRecord) {
+	async acknowledgeAssignment(
+		row: RunRecord,
+		field: AssignmentClock = "wakeAt",
+	) {
 		const found = this.stored(row);
-		if (found) found.wakeAt = null;
+		if (found) found[field] = null;
+	}
+	async workspacesWithLoops() {
+		return [
+			...new Set([...this.definitions.values()].map((d) => d.workspaceId)),
+		].sort();
+	}
+	async backfillBoardSync() {
+		for (const row of this.records.values())
+			if (row.boardSyncAt === undefined && row.run.status === "active")
+				row.boardSyncAt = 0;
 	}
 	private matching(w: string, id: string) {
 		return [...this.records.values()].filter(
@@ -320,6 +346,10 @@ export class MongoLoopRepository implements LoopRepository {
 			this.work().createIndex(
 				{ wakeAt: 1 },
 				{ partialFilterExpression: { wakeAt: { $type: "number" } } },
+			),
+			this.work().createIndex(
+				{ boardSyncAt: 1 },
+				{ partialFilterExpression: { boardSyncAt: { $type: "number" } } },
 			),
 			this.work().createIndex({
 				workspaceId: 1,
@@ -556,10 +586,24 @@ export class MongoLoopRepository implements LoopRepository {
 		);
 		return result.modifiedCount === 1;
 	}
-	async acknowledgeAssignment(row: RunRecord) {
+	async acknowledgeAssignment(
+		row: RunRecord,
+		field: AssignmentClock = "wakeAt",
+	) {
 		await this.work().updateOne(this.sameRunRevision(row), {
-			$set: { wakeAt: null },
+			$set: { [field]: null },
 		});
+	}
+	async workspacesWithLoops() {
+		await this.ready();
+		return ((await this.defs().distinct("workspaceId")) as string[]).sort();
+	}
+	async backfillBoardSync() {
+		await this.ready();
+		await this.work().updateMany(
+			{ boardSyncAt: { $exists: false }, "run.status": "active" },
+			{ $set: { boardSyncAt: 0 } },
+		);
 	}
 	async runs(w: string, id: string, limit: number) {
 		await this.ready();

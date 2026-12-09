@@ -47,7 +47,7 @@ export function LoopRuns({
 	);
 }
 
-function RunAction({
+export function RunAction({
 	workspace,
 	run,
 	userId,

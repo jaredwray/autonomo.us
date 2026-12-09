@@ -26,6 +26,14 @@ export const BOARD_WORK_GRANTS = [
 ] as const satisfies readonly AgentTokenPermission[];
 const canWork = (permissions: readonly AgentTokenPermission[]) =>
 	BOARD_WORK_GRANTS.every((grant) => permissions.includes(grant));
+/** What an agent needs to talk in threads and be mentioned in one. */
+export const BOARD_TALK_GRANTS = [
+	"mcp:read",
+	"mcp:call",
+	"board:talk",
+] as const satisfies readonly AgentTokenPermission[];
+const canTalk = (permissions: readonly AgentTokenPermission[]) =>
+	BOARD_TALK_GRANTS.every((grant) => permissions.includes(grant));
 
 /**
  * People are the workspace's members. Agents are the ones that use MCP, by
@@ -47,6 +55,7 @@ export function boardDirectory(
 							id: member.id,
 							name: member.name || member.email,
 							canAct: true,
+							canTalk: true,
 						}
 					: null;
 			}
@@ -63,6 +72,7 @@ export function boardDirectory(
 				id: agent.id,
 				name: agent.name,
 				canAct: canWork(agent.permissions),
+				canTalk: canTalk(agent.permissions),
 			};
 		},
 		async list(workspaceId) {
@@ -82,6 +92,7 @@ export function boardDirectory(
 							id: member.id,
 							name: member.name || member.email,
 							canAct: true,
+							canTalk: true,
 						}),
 					)
 					.sort(byName),
@@ -93,6 +104,7 @@ export function boardDirectory(
 							id: agent.id,
 							name: agent.name,
 							canAct: canWork(agent.permissions),
+							canTalk: canTalk(agent.permissions),
 						}),
 					)
 					.sort(byName),
