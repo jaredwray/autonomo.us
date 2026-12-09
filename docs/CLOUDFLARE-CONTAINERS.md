@@ -2,7 +2,7 @@
 
 ## Architecture and security
 
-The development Worker keeps the same origin, static dashboard assets, SPA fallback, API routes, CORS and OAuth public URLs. API traffic now reaches the repository's full Node 26.13.1 Linux image through a Durable Object. Existing MongoDB data, sessions, bearer tokens, OAuth grants and collections remain in place. `PUBLIC_URL` is authoritative for HTTPS discovery even though internal container traffic is HTTP.
+The development Worker keeps the same origin, static dashboard assets, SPA fallback, API routes, CORS and OAuth public URLs. API traffic now reaches the repository's full Node 26.15.0 Linux image through a Durable Object. Existing MongoDB data, sessions, bearer tokens, OAuth grants and collections remain in place. `PUBLIC_URL` is authoritative for HTTPS discovery even though internal container traffic is HTTP.
 
 This uses the native `ctx.container` API, `scheduling_policy: durable_object`, a named digest-pinned image, and SQLite Durable Object exports. HTTP and cron target the fixed DO name `gateway-v1`. This is one routed instance, not autoscaling. Do not allocate a new name per request. Future pools must preserve shared MongoDB state and leases, bound connections, and test overlapping delivery. No application data or callback secrets live on ephemeral disk or in DO storage.
 
@@ -116,9 +116,9 @@ fetch or an intercepting proxy cannot substitute for it.
 
 ## Node LTS support change
 
-This revision drops Node 22/24 support. Only Node `>=26.13.1 <27` is supported,
+This revision drops Node 22/24 support. Only Node `>=26.15.0 <27` is supported,
 including published packages and build tools; pnpm enforces the engine range.
-The image pins the official Node 26.13.1 Alpine digest. Test, browser, release,
+The image pins the official Node 26.15.0 Alpine digest. Test, browser, release,
 model-update and deploy workflows read `.nvmrc`. Corepack 0.36.0 is installed
 explicitly because Node 26 no longer bundles it. Docker uses a SHA-256-verified
 Corepack artifact in a shared base stage, without npm or lifecycle scripts; CI
@@ -133,7 +133,7 @@ secrets. Old installations are not upgraded automatically. No database migration
 is needed. For runtime rollback use the previous application/image revision;
 the current source and its legacy Worker build tools require Node 26.
 
-Sources: [Node 26.13.1 LTS security release](https://nodejs.org/en/blog/release/v26.13.1)
+Sources: [Node 26.15.0 LTS security release](https://nodejs.org/en/blog/release/v26.15.0)
 and [Corepack installation](https://github.com/nodejs/corepack#installation).
 
 ## Operator prerequisites and migration
