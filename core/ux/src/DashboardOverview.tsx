@@ -1,6 +1,5 @@
 import {
 	AGENT_KINDS,
-	type ChannelSummary,
 	OVERVIEW_BUDGET_WARNING,
 	type OverviewAgent,
 	type OverviewSection,
@@ -29,7 +28,6 @@ const SEVERITY_LABELS: Record<AttentionItem["severity"], string> = {
 };
 const SECTION_LABELS: Record<OverviewSection, string> = {
 	synapse: "Synapse",
-	channels: "channels",
 	proxies: "proxies",
 	"site-requests": "site requests",
 	connections: "signed-in apps",
@@ -82,7 +80,7 @@ function NeedsYou({
 				<AttentionList items={yours} />
 			) : (
 				<p className="needs-you-clear">
-					Nothing needs you. Mentions, reviews, and problems show up here.
+					Nothing needs you. Reviews and problems show up here.
 				</p>
 			)}
 			{others.length > 0 && (
@@ -318,8 +316,8 @@ function AgentsCard({
 			) : (
 				<p className="empty-state">
 					No agents yet.{" "}
-					<a href={href(workspaceId, "admin/agents")}>Create one</a> to answer
-					in channels, or connect an MCP app.
+					<a href={href(workspaceId, "admin/agents")}>Create one</a> with
+					instructions, or connect an MCP app.
 				</p>
 			)}
 		</section>
@@ -434,21 +432,14 @@ function SpendBySource({
 
 function Recent({
 	overview,
-	channels,
 	workspaceId,
 }: {
 	overview: WorkspaceOverview;
-	channels: ChannelSummary[] | null;
 	workspaceId: string;
 }) {
-	const channelName = new Map(channels?.map((item) => [item.id, item.name]));
 	const agents = new Set(overview.agents.map((agent) => agent.id));
-	const unread = (channels ?? []).filter(
-		(channel) => channel.unread && !channel.mentions,
-	);
 	const empty =
 		!overview.failedRuns.length &&
-		!unread.length &&
 		!overview.recentNotes.length &&
 		!overview.recentDecisions.length;
 	return (
@@ -460,8 +451,7 @@ function Recent({
 					<h3 className="recent-heading">Replies that failed</h3>
 					<ul className="recent-list">
 						{overview.failedRuns.map((run) => {
-							const where = channelName.get(run.channelId);
-							const text = `${run.name} could not reply${where ? ` in #${where}` : ""}`;
+							const text = `${run.name} could not reply`;
 							return (
 								<li key={run.id}>
 									{agents.has(run.botId) ? (
@@ -478,28 +468,6 @@ function Recent({
 								</li>
 							);
 						})}
-					</ul>
-				</>
-			)}
-			{unread.length > 0 && (
-				<>
-					<h3 className="recent-heading">Unread channels</h3>
-					<ul className="recent-list">
-						{unread.map((channel) => (
-							<li key={channel.id}>
-								<a
-									href={href(
-										workspaceId,
-										`channels/${encodeURIComponent(channel.name)}`,
-									)}
-								>
-									#{channel.name}
-								</a>
-								{channel.lastMessageAt && (
-									<small>{ago(channel.lastMessageAt)}</small>
-								)}
-							</li>
-						))}
 					</ul>
 				</>
 			)}
@@ -568,7 +536,6 @@ export function OverviewPanel({
 	analytics,
 	analyticsError,
 	runsCurrent = true,
-	channels,
 	workspaceId,
 	children,
 }: {
@@ -578,7 +545,6 @@ export function OverviewPanel({
 	analyticsError?: string | null;
 	/** False while the period changed and its reply counts are on their way. */
 	runsCurrent?: boolean;
-	channels: ChannelSummary[] | null;
 	workspaceId: string;
 	/** The activity chart, which the Usage tab shares. */
 	children?: ReactNode;
@@ -684,11 +650,7 @@ export function OverviewPanel({
 					analytics={analytics}
 					workspaceId={workspaceId}
 				/>
-				<Recent
-					overview={overview}
-					channels={channels}
-					workspaceId={workspaceId}
-				/>
+				<Recent overview={overview} workspaceId={workspaceId} />
 			</div>
 			{children}
 		</>

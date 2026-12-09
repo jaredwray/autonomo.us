@@ -46,7 +46,7 @@ function stored(extra: Partial<StoredAgentWebhook> = {}): StoredAgentWebhook {
 		secret: TEST_SECRET,
 		authKey: null,
 		headers: [],
-		events: ["mentions", "messages", "proposals"],
+		events: ["proposals"],
 		status: "active",
 		disabledReason: null,
 		consecutiveFailures: 0,
@@ -68,121 +68,76 @@ function stored(extra: Partial<StoredAgentWebhook> = {}): StoredAgentWebhook {
 		...extra,
 	};
 }
-const message = (
-	seq: number,
-	type: AgentWakeEvent["type"] = "channel.message",
-) =>
-	({
-		type,
-		at: iso(NOW),
-		channelId: "c1",
-		channel: "general",
-		messageId: `m${seq}`,
-		seq,
-		threadId: null,
-		author: { kind: "user", id: "u1", name: "Ada" },
-	}) as AgentWakeEvent;
+const decision = (n: number): AgentWakeEvent => ({
+	type: "proposal.decided",
+	at: iso(NOW),
+	proposalId: `p${n}`,
+	action: "update",
+	title: "Note",
+	status: "approved",
+	decidedBy: "Jared",
+});
+const note = (
+	title: string,
+	type:
+		| "synapse.note_created"
+		| "synapse.note_updated"
+		| "synapse.note_deleted" = "synapse.note_updated",
+): AgentWakeEvent => ({
+	type,
+	at: iso(NOW),
+	space: "shared",
+	title,
+	previousTitle: null,
+	by: { kind: "user", id: "u1", name: "Jared" },
+});
 
 describe("webhook state", () => {
 	it("opens a POST one gap after the first event and folds later ones in", () => {
 		let webhook = stored();
-		webhook = enqueued(webhook, message(1), "k1", NOW, timing) ?? webhook;
+		webhook = enqueued(webhook, decision(1), "k1", NOW, timing) ?? webhook;
 		expect(webhook.dueAt).toBe(iso(NOW + 5_000));
 		webhook =
-			enqueued(webhook, message(2), "k2", NOW + 3_000, timing) ?? webhook;
+			enqueued(webhook, decision(2), "k2", NOW + 3_000, timing) ?? webhook;
 		expect(webhook.dueAt).toBe(iso(NOW + 5_000));
 		expect(webhook.queue).toHaveLength(2);
 		// The same event again changes nothing.
-		expect(enqueued(webhook, message(2), "k2", NOW, timing)).toBeNull();
+		expect(enqueued(webhook, decision(2), "k2", NOW, timing)).toBeNull();
 		expect(
-			enqueued(switched(webhook, false), message(3), "k3", NOW, timing),
+			enqueued(switched(webhook, false), decision(3), "k3", NOW, timing),
 		).toBeNull();
 	});
 
-	it("recognizes a retried post however much happened since", () => {
+	it("remembers a recent event and accepts it again once it falls out of memory", () => {
 		const wide = { ...timing, eventsPerDelivery: 1000 };
-		const add = (
-			webhook: StoredAgentWebhook,
-			event: AgentWakeEvent,
-			key: string,
-			replay = false,
-		) => enqueued(webhook, event, key, NOW, wide, replay);
-		const inChannel = (channelId: string, seq: number) =>
-			({
-				...message(seq),
-				channelId,
-				messageId: `${channelId}-${seq}`,
-			}) as AgentWakeEvent;
-		let webhook = add(stored(), inChannel("quiet", 7), "channel:quiet:7");
+		const add = (webhook: StoredAgentWebhook, n: number) =>
+			enqueued(webhook, decision(n), `proposal:p${n}`, NOW, wide);
+		let webhook = add(stored(), 0);
 		if (!webhook) throw new Error("not enqueued");
-		// 250 events elsewhere, in a busy channel and as decisions, push the
-		// quiet channel's key out of the recent keys.
-		for (let seq = 1; seq <= 200; seq++)
-			webhook =
-				add(webhook, inChannel("busy", seq), `channel:busy:${seq}`) ?? webhook;
-		for (let n = 1; n <= 50; n++)
-			webhook =
-				add(
-					webhook,
-					{
-						type: "proposal.decided",
-						at: iso(NOW),
-						proposalId: `p${n}`,
-						action: "update",
-						title: "Note",
-						status: "approved",
-						decidedBy: "Jared",
-					},
-					`proposal:p${n}`,
-				) ?? webhook;
-		expect(webhook.recentKeys).not.toContain("channel:quiet:7");
-		expect(webhook.channelSeqs.quiet).toEqual([7]);
-		expect(webhook.channelSeqs.busy).toHaveLength(50);
-		// The quiet channel's post, retried, is still known.
-		expect(
-			add(webhook, inChannel("quiet", 7), "channel:quiet:7", true),
-		).toBeNull();
-		// So is a busy channel's retried post older than every one it remembers.
-		expect(
-			add(webhook, inChannel("busy", 3), "channel:busy:3b", true),
-		).toBeNull();
-		// A first report that old is late, not a retry: it is never dropped.
-		expect(
-			add(webhook, inChannel("busy", 3), "channel:busy:3b"),
-		).not.toBeNull();
-		// A post reported late, behind newer ones, is still new.
-		const quiet = add(webhook, inChannel("quiet", 150), "channel:quiet:150");
-		expect(
-			add(quiet ?? webhook, inChannel("quiet", 30), "channel:quiet:30"),
-		).not.toBeNull();
-		expect(
-			add(webhook, inChannel("busy", 190), "channel:busy:190b"),
-		).toBeNull();
-		expect(
-			add(
-				{ ...webhook, recentKeys: [] },
-				inChannel("busy", 201),
-				"channel:busy:201",
-			),
-		).not.toBeNull();
+		for (let n = 1; n <= 200; n++) webhook = add(webhook, n) ?? webhook;
+		expect(webhook.recentKeys).not.toContain("proposal:p0");
+		expect(webhook.recentKeys).toContain("proposal:p1");
+		expect(webhook.channelSeqs).toEqual({});
+		// The first event's key aged out, so the same decision is new again.
+		expect(add(webhook, 0)).not.toBeNull();
+		// A key still remembered is the same event.
+		expect(add(webhook, 200)).toBeNull();
 	});
 
-	it("keeps mentions when the queue is full, counting what it drops", () => {
-		let webhook = stored();
-		for (const seq of [1, 2, 3])
+	it("keeps an asking event when the queue is full, counting what it drops", () => {
+		let webhook = stored({ events: ["proposals", "shared-notes"] });
+		for (const title of ["One", "Two", "Three"])
 			webhook =
-				enqueued(webhook, message(seq), `k${seq}`, NOW, timing) ?? webhook;
-		webhook = enqueued(webhook, message(4), "k4", NOW, timing) ?? webhook;
-		expect(webhook.queue.map((event) => "seq" in event && event.seq)).toEqual([
-			1, 2, 3,
-		]);
-		webhook =
-			enqueued(webhook, message(5, "channel.mention"), "k5", NOW, timing) ??
-			webhook;
+				enqueued(webhook, note(title), `n-${title}`, NOW, timing) ?? webhook;
+		webhook = enqueued(webhook, note("Four"), "n-Four", NOW, timing) ?? webhook;
+		expect(
+			webhook.queue.map((event) => "title" in event && event.title),
+		).toEqual(["One", "Two", "Three"]);
+		webhook = enqueued(webhook, decision(5), "k5", NOW, timing) ?? webhook;
 		expect(webhook.queue.map((event) => event.type)).toEqual([
-			"channel.message",
-			"channel.message",
-			"channel.mention",
+			"synapse.note_updated",
+			"synapse.note_updated",
+			"proposal.decided",
 		]);
 		expect(webhook.omitted).toBe(2);
 		expect(publicWebhook(webhook).pendingEvents).toBe(5);
@@ -204,7 +159,7 @@ describe("webhook state", () => {
 		expect(enqueued(chosen, note, "n1", NOW, timing)?.queue).toEqual([note]);
 		// The same event in the agent's own space is another group's.
 		expect(enqueued(chosen, own, "n2", NOW, timing)).toBeNull();
-		expect(enqueued(chosen, message(1), "k1", NOW, timing)).toBeNull();
+		expect(enqueued(chosen, decision(1), "k1", NOW, timing)).toBeNull();
 		expect(
 			enqueued(
 				chosen,
@@ -215,83 +170,30 @@ describe("webhook state", () => {
 			),
 		).toBeNull();
 		expect(
-			publicWebhook(stored({ events: ["web", "proposals", "mentions"] }))
-				.events,
-		).toEqual(["mentions", "proposals", "web"]);
+			publicWebhook(stored({ events: ["web", "proposals"] })).events,
+		).toEqual(["proposals", "web"]);
 	});
 
 	it("drops a bulk event, not one that asks something, when the queue is full", () => {
-		const by = { kind: "user", id: "u1", name: "Jared" } as const;
-		const edited = (seq: number): AgentWakeEvent => ({
-			type: "channel.message_edited",
-			at: iso(NOW),
-			channelId: "c1",
-			channel: "general",
-			messageId: `m${seq}`,
-			seq,
-			threadId: null,
-			by,
-			mentioned: false,
-		});
-		let webhook = stored({
-			events: ["message-changes", "membership", "shared-notes"],
-		});
-		// Two edits of one message are two events: only posts repeat by number.
-		for (const key of ["e1", "e2"])
-			webhook = enqueued(webhook, edited(7), key, NOW, timing) ?? webhook;
-		webhook =
-			enqueued(
-				webhook,
-				{
-					type: "synapse.note_created",
-					at: iso(NOW),
-					space: "shared",
-					title: "Ada",
-					previousTitle: null,
-					by,
-				},
-				"n1",
-				NOW,
-				timing,
-			) ?? webhook;
+		let webhook = stored({ events: ["proposals", "shared-notes"] });
+		for (const key of ["e1", "e2", "n1"])
+			webhook =
+				enqueued(
+					webhook,
+					note("Ada", "synapse.note_created"),
+					key,
+					NOW,
+					timing,
+				) ?? webhook;
 		expect(webhook.queue).toHaveLength(3);
-		expect(webhook.channelSeqs).toEqual({});
-		webhook =
-			enqueued(
-				webhook,
-				{
-					type: "channel.joined",
-					at: iso(NOW),
-					channelId: "c2",
-					channel: "film-qc",
-					access: "post",
-					by,
-				},
-				"j1",
-				NOW,
-				timing,
-			) ?? webhook;
-		expect(webhook.queue.map((event) => event.type)).toEqual([
-			"channel.message_edited",
-			"synapse.note_created",
-			"channel.joined",
-		]);
-		expect(webhook.omitted).toBe(1);
-		// Another bulk event finds no room and is only counted.
-		webhook = enqueued(webhook, edited(8), "e3", NOW, timing) ?? webhook;
-		expect(webhook.queue).toHaveLength(3);
+		const asks = decision(1);
+		webhook = enqueued(webhook, asks, "d1", NOW, timing) ?? webhook;
+		webhook = enqueued(webhook, note("Later"), "n2", NOW, timing) ?? webhook;
+		expect(webhook.queue.at(-1)).toEqual(asks);
+		expect(
+			webhook.queue.filter((event) => event.type === "proposal.decided"),
+		).toEqual([asks]);
 		expect(webhook.omitted).toBe(2);
-		// An edit that mentions the agent asks something: it takes a bulk
-		// event's place, and nothing takes its own.
-		const asks = { ...edited(9), mentioned: true } as AgentWakeEvent;
-		webhook = enqueued(webhook, asks, "e4", NOW, timing) ?? webhook;
-		webhook = enqueued(webhook, edited(10), "e5", NOW, timing) ?? webhook;
-		expect(webhook.queue).toEqual([
-			expect.objectContaining({ type: "synapse.note_created" }),
-			expect.objectContaining({ type: "channel.joined" }),
-			asks,
-		]);
-		expect(webhook.omitted).toBe(4);
 	});
 
 	it("makes up a POST from the events the agent's grants still let it hear", () => {
@@ -303,14 +205,7 @@ describe("webhook state", () => {
 			change: "policy",
 			by,
 		};
-		const joined: AgentWakeEvent = {
-			type: "channel.joined",
-			at,
-			channelId: "c1",
-			channel: "general",
-			access: "post",
-			by,
-		};
+		const shared = note("Ada");
 		const renamed: AgentWakeEvent = {
 			type: "agent.updated",
 			at,
@@ -319,27 +214,27 @@ describe("webhook state", () => {
 			by,
 		};
 		const mcp = ["mcp:read", "mcp:call"];
-		// The first three groups and the agent's own events need no grant.
-		for (const event of [message(1), message(2, "channel.mention"), renamed])
+		// A proposal and the agent's own events need no grant. Shared notes need MCP.
+		for (const event of [decision(1), renamed])
 			expect(mayHear(event, [])).toBe(true);
-		expect(mayHear(joined, ["mcp:read"])).toBe(false);
-		expect(mayHear(joined, mcp)).toBe(true);
+		expect(mayHear(shared, ["mcp:read"])).toBe(false);
+		expect(mayHear(shared, mcp)).toBe(true);
 		expect(mayHear(web, mcp)).toBe(false);
 		expect(mayHear(web, [...mcp, "web:fetch"])).toBe(true);
 
 		let webhook = stored({
-			events: ["messages", "membership", "web", "agent"],
+			events: ["shared-notes", "web", "agent"],
 		});
-		for (const [key, event] of Object.entries({ web, joined, renamed }))
+		for (const [key, event] of Object.entries({ web, shared, renamed }))
 			webhook = enqueued(webhook, event, key, NOW, timing) ?? webhook;
 		const due = NOW + 5_000;
 		// With its grants, everything goes; with the web grant gone, the rest.
 		expect(
 			claimed(webhook, "l1", due, timing, "Scout", [...mcp, "web:fetch"])
 				?.delivery?.events,
-		).toEqual([web, joined, renamed]);
+		).toEqual([web, shared, renamed]);
 		const narrowed = claimed(webhook, "l1", due, timing, "Scout", mcp);
-		expect(narrowed?.delivery?.events).toEqual([joined, renamed]);
+		expect(narrowed?.delivery?.events).toEqual([shared, renamed]);
 		expect(narrowed?.webhook.queue).toEqual([]);
 		// With nothing left to say, nothing is sent and nothing waits.
 		const only = enqueued(stored({ events: ["web"] }), web, "w", NOW, timing);
@@ -354,7 +249,7 @@ describe("webhook state", () => {
 
 	it("claims under a lease, retries with backoff, and gives up after the last attempt", () => {
 		const queued =
-			enqueued(stored(), message(1), "k1", NOW, timing) ?? stored();
+			enqueued(stored(), decision(1), "k1", NOW, timing) ?? stored();
 		expect(claimed(queued, "early", NOW, timing)).toBeNull();
 		const first = claimed(queued, "a", NOW + 5_000, timing);
 		expect(first?.delivery).toMatchObject({ attempts: 1, omitted: 0 });
@@ -421,7 +316,7 @@ describe("webhook state", () => {
 	});
 
 	it("keeps the agent's name from the first attempt for every retry", () => {
-		const queued = enqueued(stored(), message(1), "k1", NOW, timing);
+		const queued = enqueued(stored(), decision(1), "k1", NOW, timing);
 		if (!queued) throw new Error("not enqueued");
 		const first = claimed(queued, "a", NOW + 5_000, timing, "Scout");
 		expect(first?.delivery?.agentName).toBe("Scout");
@@ -442,7 +337,7 @@ describe("webhook state", () => {
 			delivery: {
 				id: "msg_1",
 				createdAt: iso(NOW),
-				events: [message(1)],
+				events: [decision(1)],
 				omitted: 0,
 				attempts: 3,
 			},
@@ -463,7 +358,7 @@ describe("webhook state", () => {
 	it("waits as a 429 asks, hands back a POST stopped for shutdown, and stops on 410", () => {
 		const queued = enqueued(
 			stored(),
-			message(1),
+			decision(1),
 			"k1",
 			NOW,
 			timing,
@@ -627,9 +522,6 @@ describe("webhook delivery", () => {
 		const text = wakeText(
 			"Scout",
 			[
-				message(41, "channel.mention"),
-				{ ...message(42), author: { kind: "api-token", id: "t", name: "CI" } },
-				message(43),
 				{
 					type: "proposal.decided",
 					at: iso(NOW),
@@ -639,19 +531,19 @@ describe("webhook delivery", () => {
 					status: "rejected",
 					decidedBy: "Jared",
 				},
+				note("Brand", "synapse.note_created"),
 			],
 			2,
 		);
 		expect(text).toBe(
 			[
-				"autonomo.us woke Scout with 6 updates:",
-				"- Ada (person) mentioned you in #general, message 41.",
+				"autonomo.us woke Scout with 4 updates:",
 				'- Jared rejected your proposal to update "Ada Lovelace" in the shared Synapse.',
-				"- 2 new messages in #general (messages 42–43) from CI and Ada.",
-				"- 2 more updates did not fit here; your channels, proposals, and Synapse show them.",
+				'- Jared (person) created "Brand" in the shared Synapse.',
+				"- 2 more updates did not fit here; your proposals and Synapse show them.",
 				"",
-				"Read each channel above with channels_read: it starts at your read mark, so it shows everything you have not handled. Mark what you handled with channels_mark_read.",
 				"Call synapse_proposals to see each decision and its reason, and follow up on rejected ones.",
+				'Read a note above with synapse_read (space "shared" for the shared and global Synapse) before relying on what you remember of it.',
 			].join("\n"),
 		);
 	});
@@ -659,26 +551,53 @@ describe("webhook delivery", () => {
 	it("words every kind of event, and says once what to do about each kind", () => {
 		const by = { kind: "user", id: "u1", name: "Jared" } as const;
 		const at = iso(NOW);
-		const place = { at, channelId: "c1", channel: "film-qc", by };
-		const about = { ...place, messageId: "m7", seq: 7, threadId: null };
 		const events: AgentWakeEvent[] = [
-			{ ...about, type: "channel.message_edited", mentioned: true },
-			{ ...about, type: "channel.message_deleted", own: true },
-			{ ...place, type: "channel.joined", access: "post" },
 			{
-				...place,
-				type: "channel.access_changed",
-				access: "read",
-				previousAccess: "post",
+				type: "loop.assigned",
+				at,
+				loopId: "loop-1",
+				runId: "run-1",
+				stepIndex: 2,
 			},
-			{ ...place, type: "channel.left" },
 			{
-				...place,
-				type: "channel.updated",
-				changes: ["name", "topic"],
-				previousName: "qc",
+				type: "card.assigned",
+				at,
+				cardId: "B-12",
+				title: "Cut the trailer",
+				column: "working",
+				revision: 3,
+				by,
 			},
-			{ ...place, type: "channel.archived" },
+			{
+				type: "card.answered",
+				at,
+				cardId: "B-12",
+				title: "Cut the trailer",
+				column: "needs_you",
+				revision: 4,
+				by,
+			},
+			{
+				type: "card.returned",
+				at,
+				cardId: "B-12",
+				title: "Cut the trailer",
+				column: "todo",
+				revision: 5,
+				by,
+			},
+			{
+				type: "decision.assigned",
+				at,
+				caseId: "case-1",
+				outcomeId: null,
+			},
+			{
+				type: "decision.outcome",
+				at,
+				caseId: "case-1",
+				outcomeId: "out-1",
+			},
 			{
 				type: "synapse.note_updated",
 				at,
@@ -735,14 +654,13 @@ describe("webhook delivery", () => {
 			{ type: "web.changed", at, change: "policy", by },
 		];
 		expect(wakeText("Scout", events, 0).split("\n")).toEqual([
-			"autonomo.us woke Scout with 17 updates:",
-			"- Jared (person) edited message 7 in #film-qc, which mentions you.",
-			"- Jared (person) deleted message 7 in #film-qc, which you wrote.",
-			"- Jared (person) added you to #film-qc with post access.",
-			"- Jared (person) changed your access to #film-qc from post to read.",
-			"- Jared (person) removed you from #film-qc.",
-			"- Jared (person) updated #film-qc: renamed it from #qc, changed its topic.",
-			"- Jared (person) archived #film-qc.",
+			"autonomo.us woke Scout with 16 updates:",
+			"- A workflow step is ready in loop run run-1.",
+			'- Jared (person) assigned you card B-12, "Cut the trailer".',
+			'- Jared (person) answered your question on card B-12, "Cut the trailer".',
+			'- Jared (person) sent card B-12, "Cut the trailer", back to To do.',
+			"- Decision case case-1 is assigned to you.",
+			"- Decision case case-1 received outcome out-1.",
 			'- Jared (person) renamed "Ada" to "Ada Lovelace" in the shared Synapse.',
 			'- Jared (person) deleted "Scratch" in your own Synapse space.',
 			"- CI (token) imported notes into the global Synapse: 12 created, 3 changed.",
@@ -754,8 +672,9 @@ describe("webhook delivery", () => {
 			"- Jared (person) changed the workspace's models: its routing.",
 			"- Jared (person) changed the workspace's web access: its policy.",
 			"",
-			"Read each channel above with channels_read: it starts at your read mark, so it shows everything you have not handled. Mark what you handled with channels_mark_read.",
-			"Call channels_list to see the channels you are in now and what is unread in each.",
+			"Call loops_assignments to retrieve your current loop assignments.",
+			"Read each card above with board_read. Take a card with board_claim before you work on it.",
+			"Use organization_read_case with the case ID. Consume a work outcome once using its stable outcome ID.",
 			'Read a note above with synapse_read (space "shared" for the shared and global Synapse) before relying on what you remember of it.',
 			"Your grants decide which tools you have: list your tools again before you rely on one.",
 			"Call models_list to see the models you can use now.",

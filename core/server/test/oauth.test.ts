@@ -250,7 +250,6 @@ describe("OAuth sign-in to the MCP endpoint", () => {
 				scopes_supported: [
 					"mcp:read",
 					"mcp:call",
-					"channels:manage",
 					"web:fetch",
 					"models:chat",
 					"video:generate",
@@ -671,7 +670,7 @@ describe("OAuth sign-in to the MCP endpoint", () => {
 				body: {
 					name: "Shared agent",
 					description: "Two apps",
-					permissions: ["mcp:read", "mcp:call", "channels:manage"],
+					permissions: ["mcp:read", "mcp:call", "synapse:curate"],
 				},
 			},
 			201,
@@ -710,7 +709,7 @@ describe("OAuth sign-in to the MCP endpoint", () => {
 				started,
 				back.searchParams.get("code") as string,
 			);
-			expect(issued.body.scope).toBe("mcp:read mcp:call channels:manage");
+			expect(issued.body.scope).toBe("mcp:read mcp:call synapse:curate");
 			tokens.push(issued.body.access_token as string);
 		}
 		const listed = await ok<AgentList>("GET", "/v1/agents");
@@ -945,7 +944,7 @@ describe("OAuth sign-in to the MCP endpoint", () => {
 				(await refused(method, path, { token: member.token, body })).status,
 			).toBe(403);
 		// No token of either kind reaches these routes.
-		const api = await apiToken(["channels:edit", "synapse:edit"]);
+		const api = await apiToken(["synapse:read", "synapse:edit"]);
 		for (const path of ["/v1/agents", "/v1/agent-tokens"])
 			expect((await refused("GET", path, { token: api })).status).toBe(403);
 		expect(

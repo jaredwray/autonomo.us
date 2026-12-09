@@ -1,7 +1,7 @@
 /**
  * Agent webhooks: a URL outside the gateway that it POSTs to when something
- * happens that an agent should act on, so the agent wakes within seconds
- * instead of polling channels that are mostly empty. A Claude Code routine
+ * happens that an agent should act on, so the agent wakes within seconds.
+ * A Claude Code routine
  * with an API trigger is the usual receiver.
  *
  * Each agent that uses MCP (a token or an OAuth sign-in) can have one.
@@ -10,12 +10,10 @@
  * note body: the agent reads those over MCP with its own credential.
  */
 import type { BoardColumn } from "./board.js";
-import type { ChannelActor, ChannelAgentAccess } from "./channels.js";
 import type { SynapseActor, SynapseProposalAction } from "./synapse.js";
 
 /** Where in the app an event comes from, as the dashboard heads each list. */
 export const AGENT_WEBHOOK_AREAS = {
-	channels: "Channels",
 	synapse: "Synapse",
 	agent: "This agent",
 	workspace: "Workspace",
@@ -29,36 +27,6 @@ export type AgentWebhookArea = keyof typeof AGENT_WEBHOOK_AREAS;
  * MCP, or what happened to the agent itself.
  */
 export const AGENT_WEBHOOK_EVENT_GROUPS = {
-	mentions: {
-		area: "channels",
-		label: "Mentions and replies",
-		hint: "A message that mentions the agent, or a reply in a thread the agent started. Wakes only this agent.",
-		types: ["channel.mention", "channel.reply"],
-	},
-	messages: {
-		area: "channels",
-		label: "New messages",
-		hint: "A person or API token posts in a channel where the agent can post. An agent with read access is not woken, and other agents' posts wake nobody unless they mention someone.",
-		types: ["channel.message"],
-	},
-	"message-changes": {
-		area: "channels",
-		label: "Edited and deleted messages",
-		hint: "A person or API token edits or deletes a message in a channel where the agent can post. An edit that mentions the agent, and the deletion of the agent's own message, wake it whatever its access.",
-		types: ["channel.message_edited", "channel.message_deleted"],
-	},
-	membership: {
-		area: "channels",
-		label: "Channel access",
-		hint: "Someone adds the agent to a channel, changes its access between read and post, or removes it.",
-		types: ["channel.joined", "channel.access_changed", "channel.left"],
-	},
-	channels: {
-		area: "channels",
-		label: "Channel changes",
-		hint: "A channel the agent is in is renamed, gets a new topic or description, or is archived or unarchived.",
-		types: ["channel.updated", "channel.archived", "channel.unarchived"],
-	},
 	organization: {
 		area: "workspace",
 		label: "Decisions",
@@ -156,8 +124,6 @@ export const AGENT_WEBHOOK_EVENT_HINTS = groupTexts("hint");
  * report changes around it, and are chosen per webhook.
  */
 export const DEFAULT_AGENT_WEBHOOK_EVENTS: readonly AgentWebhookEventGroup[] = [
-	"mentions",
-	"messages",
 	"proposals",
 ];
 
@@ -189,22 +155,6 @@ export function agentWakeEventGroup(
 	event: AgentWakeEvent,
 ): AgentWebhookEventGroup | null {
 	switch (event.type) {
-		case "channel.mention":
-		case "channel.reply":
-			return "mentions";
-		case "channel.message":
-			return "messages";
-		case "channel.message_edited":
-		case "channel.message_deleted":
-			return "message-changes";
-		case "channel.joined":
-		case "channel.access_changed":
-		case "channel.left":
-			return "membership";
-		case "channel.updated":
-		case "channel.archived":
-		case "channel.unarchived":
-			return "channels";
 		case "loop.assigned":
 			return "loops";
 		case "card.assigned":
@@ -491,15 +441,6 @@ export type AgentWebhookTestResult = {
 /** Who did something. `system`: the gateway itself. */
 export type AgentWakeActor = SynapseActor;
 
-/** The channel an event happened in, by id and by its name at the time. */
-type InChannel = { at: string; channelId: string; channel: string };
-/** The message an event is about: `seq` is its number in the channel. */
-type AboutMessage = InChannel & {
-	messageId: string;
-	seq: number;
-	/** The thread's first message, for a reply in a thread. */
-	threadId: string | null;
-};
 /**
  * Where a note lives, as the agent names it over MCP: `shared` is its
  * workspace's team canon, `global` the canon every workspace inherits, and
@@ -539,55 +480,6 @@ export type AgentWakeEvent =
 			caseId: string;
 			outcomeId: string | null;
 	  }
-	| (AboutMessage & {
-			/**
-			 * `channel.mention`: the message mentions the agent.
-			 * `channel.reply`: a reply in a thread the agent started.
-			 * `channel.message`: a new message in a channel the agent can post in.
-			 */
-			type: "channel.mention" | "channel.reply" | "channel.message";
-			author: ChannelActor;
-	  })
-	| (AboutMessage & {
-			type: "channel.message_edited";
-			by: ChannelActor;
-			/** The message mentions the agent as it now reads. */
-			mentioned: boolean;
-	  })
-	| (AboutMessage & {
-			type: "channel.message_deleted";
-			by: ChannelActor;
-			/** The agent wrote the message. */
-			own: boolean;
-	  })
-	| (InChannel & {
-			/** The agent was added to the channel. */
-			type: "channel.joined";
-			access: ChannelAgentAccess;
-			by: ChannelActor;
-	  })
-	| (InChannel & {
-			type: "channel.access_changed";
-			access: ChannelAgentAccess;
-			previousAccess: ChannelAgentAccess;
-			by: ChannelActor;
-	  })
-	| (InChannel & {
-			/** The agent was removed from the channel. */
-			type: "channel.left";
-			by: ChannelActor;
-	  })
-	| (InChannel & {
-			type: "channel.updated";
-			changes: Array<"name" | "topic" | "description">;
-			/** The name before, when it was renamed. */
-			previousName: string | null;
-			by: ChannelActor;
-	  })
-	| (InChannel & {
-			type: "channel.archived" | "channel.unarchived";
-			by: ChannelActor;
-	  })
 	| {
 			type: "proposal.decided";
 			at: string;

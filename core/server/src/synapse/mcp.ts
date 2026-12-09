@@ -111,8 +111,7 @@ const date = (description: string): PropertySchema => ({
 });
 const reference: PropertySchema = {
 	type: "string",
-	description:
-		"Where it was said: a note title, a [[link]], or a message reference such as channel:<channel id>#<message number>.",
+	description: "Where it was said: a note title or a [[link]].",
 	maxLength: 500,
 };
 

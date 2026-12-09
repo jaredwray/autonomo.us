@@ -34,6 +34,78 @@ async function start() {
 	return server;
 }
 
+it("drops retired channel grants when reading a stored token and rejects them on a new one", async () => {
+	const api = new ApiTokenStore();
+	const agents = new AgentTokenStore();
+	const issued = await api.create(
+		WS,
+		{ ...input, permissions: ["models:read", "inference:run"] },
+		"owner",
+	);
+	const agent = await agents.create(
+		WS,
+		{ ...input, permissions: ["mcp:read", "mcp:call"] },
+		"owner",
+	);
+	const grant = (store: object, id: string, permissions: string[]) => {
+		const records = (
+			store as unknown as { records: Map<string, { permissions: string[] }> }
+		).records;
+		const record = records.get(id);
+		if (!record) throw new Error(`Missing token ${id}.`);
+		record.permissions = permissions;
+	};
+	grant(api, issued.token.id, [
+		"models:read",
+		"inference:run",
+		"channels:read",
+		"channels:edit",
+	]);
+	grant(agents, agent.token.id, ["mcp:read", "mcp:call", "channels:manage"]);
+	expect((await api.settings(WS, true)).tokens[0]?.permissions).toEqual([
+		"models:read",
+		"inference:run",
+	]);
+	expect((await api.authenticate(issued.secret))?.permissions).toEqual([
+		"models:read",
+		"inference:run",
+	]);
+	expect((await agents.settings(WS, true)).tokens[0]?.permissions).toEqual([
+		"mcp:read",
+		"mcp:call",
+	]);
+	expect((await agents.authenticate(agent.secret))?.permissions).toEqual([
+		"mcp:read",
+		"mcp:call",
+	]);
+	await api.update(WS, issued.token.id, { ...input }, "owner");
+	expect(
+		(
+			api as unknown as { records: Map<string, { permissions: string[] }> }
+		).records.get(issued.token.id)?.permissions,
+	).toEqual(["models:read", "inference:run"]);
+	await expect(
+		api.create(
+			WS,
+			{
+				...input,
+				permissions: ["channels:read"] as unknown as ["models:read"],
+			},
+			"owner",
+		),
+	).rejects.toThrow("Choose valid, unique token permissions.");
+	await expect(
+		agents.create(
+			WS,
+			{
+				...input,
+				permissions: ["channels:manage"] as unknown as ["mcp:read"],
+			},
+			"owner",
+		),
+	).rejects.toThrow("Choose valid, unique token permissions.");
+});
+
 it("keeps agent authentication separate, defaults to no grants, and applies permission edits to all values", async () => {
 	const agents = new AgentTokenStore();
 	const api = new ApiTokenStore();

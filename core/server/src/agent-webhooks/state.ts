@@ -41,12 +41,6 @@ export const DEFAULT_TIMING: WebhookTiming = {
 
 /** Keys kept to recognize an event that is reported twice. */
 const RECENT_KEYS = 200;
-/**
- * Messages remembered per channel, so a retried post is recognized however
- * much happens elsewhere. A retried post older than every one remembered was
- * reported long ago. A first report is never dropped, however late it comes.
- */
-const CHANNEL_WINDOW = 50;
 
 /** Whether an active webhook chose this group of events. */
 export function wants(
@@ -72,9 +66,6 @@ const GROUP_GRANTS: Partial<Record<AgentWebhookEventGroup, readonly string[]>> =
 		organization: MCP_GRANTS,
 		loops: [...MCP_GRANTS, "loops:act"],
 		board: [...MCP_GRANTS, "board:act"],
-		"message-changes": MCP_GRANTS,
-		membership: MCP_GRANTS,
-		channels: MCP_GRANTS,
 		"shared-notes": MCP_GRANTS,
 		"own-notes": MCP_GRANTS,
 		models: [...MCP_GRANTS, "models:chat"],
@@ -97,26 +88,11 @@ export function mayHear(
 	);
 }
 
-/** A newly posted message, which a retried post can report twice. */
-type PostEvent = Extract<
-	AgentWakeEvent,
-	{ type: "channel.mention" | "channel.reply" | "channel.message" }
->;
-const isPost = (event: AgentWakeEvent): event is PostEvent =>
-	event.type === "channel.mention" ||
-	event.type === "channel.reply" ||
-	event.type === "channel.message";
-
 /**
- * Events that come in bulk and say little each: plain messages, edits, and
- * note changes. A full queue drops the oldest of them to keep an event that
- * asks something of the agent. An edit that mentions the agent asks, as a
- * mention does.
+ * Events that come in bulk and say little each: note changes. A full queue
+ * drops the oldest of them to keep an event that asks something of the agent.
  */
 const isBulk = (event: AgentWakeEvent) =>
-	event.type === "channel.message" ||
-	(event.type === "channel.message_edited" && !event.mentioned) ||
-	event.type === "channel.message_deleted" ||
 	event.type === "synapse.note_created" ||
 	event.type === "synapse.note_updated" ||
 	event.type === "synapse.note_deleted";
@@ -136,30 +112,12 @@ export function enqueued(
 	key: string,
 	now: number,
 	timing: WebhookTiming,
-	/** A retried post, settled again: it may have been reported already. */
-	replay = false,
 ): StoredAgentWebhook | null {
 	if (
 		!wants(webhook, agentWakeEventGroup(event)) ||
 		webhook.recentKeys.includes(key)
 	)
 		return null;
-	let channelSeqs = webhook.channelSeqs ?? {};
-	if (isPost(event)) {
-		// Ascending, so the first is the oldest remembered.
-		const seen = channelSeqs[event.channelId] ?? [];
-		if (
-			seen.includes(event.seq) ||
-			(replay && seen.length >= CHANNEL_WINDOW && event.seq < seen[0])
-		)
-			return null;
-		channelSeqs = {
-			...channelSeqs,
-			[event.channelId]: [...seen, event.seq]
-				.sort((a, b) => a - b)
-				.slice(-CHANNEL_WINDOW),
-		};
-	}
 	let queue = webhook.queue;
 	let omitted = webhook.omitted;
 	if (queue.length < timing.eventsPerDelivery) queue = [...queue, event];
@@ -174,7 +132,6 @@ export function enqueued(
 		queue,
 		omitted,
 		recentKeys: [...webhook.recentKeys, key].slice(-RECENT_KEYS),
-		channelSeqs,
 		// A delivery that is waiting or being sent keeps its own time.
 		dueAt: webhook.dueAt ?? iso(now + timing.gapMs),
 	};

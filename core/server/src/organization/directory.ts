@@ -8,7 +8,6 @@ import type {
 import type { AccountStore } from "../auth/accounts.js";
 import type { AgentTokenStore } from "../auth/agent-tokens.js";
 import type { BotRepository } from "../bots/repository.js";
-import type { ChannelService } from "../channels/channels.js";
 import type { OAuthService } from "../oauth/oauth.js";
 import type { WorkspaceStore } from "../workspaces/store.js";
 
@@ -43,7 +42,6 @@ export function organizationDirectory(
 	accounts: AccountStore,
 	tokens: AgentTokenStore,
 	bots: BotRepository,
-	channels: ChannelService,
 	oauth: OAuthService,
 ): OrganizationDirectory {
 	return {
@@ -154,30 +152,9 @@ export function organizationDirectory(
 				(a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
 			);
 		},
-		async evidence(w, actor, { ref }) {
+		async evidence(_w, _actor, { ref }) {
 			// work: is an opaque source-system identifier. It carries neither content nor a capability.
-			if (/^work:[A-Za-z0-9][A-Za-z0-9._:/-]{0,249}$/.test(ref)) return true;
-			const parts = /^channel:([\w-]{1,100}):([\w-]{1,100})$/.exec(ref);
-			if (!parts) return false;
-			const token = actor.kind === "agent" ? await tokens.find(actor.id) : null;
-			const manage =
-				!!token &&
-				token.status === "active" &&
-				token.permissions.includes("channels:manage") &&
-				(token.workspaceId ?? (await workspaces.defaultWorkspaceId())) === w;
-			return channels.canReferenceMessage(
-				w,
-				{
-					actor: { ...actor, name: actor.id },
-					...(actor.kind === "agent"
-						? {
-								agent: { manage },
-							}
-						: {}),
-				},
-				parts[1],
-				parts[2],
-			);
+			return /^work:[A-Za-z0-9][A-Za-z0-9._:/-]{0,249}$/.test(ref);
 		},
 	};
 }

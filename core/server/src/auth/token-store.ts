@@ -70,14 +70,30 @@ function normalizePermissions<Permission extends string>(
 	);
 }
 
+/**
+ * Grants saved before a permission left the catalog. Reading a token drops
+ * them. Creating or editing a token still rejects a grant that is not current.
+ */
+function storedPermissions<Permission extends string>(
+	permissions: readonly string[],
+	profile: TokenProfile<Permission>,
+): Permission[] {
+	return permissions.filter((permission): permission is Permission =>
+		Object.hasOwn(profile.permissions, permission),
+	);
+}
+
 function effectivePermissions<Permission extends string>(
 	record: TokenRecord<Permission>,
 	profile: TokenProfile<Permission>,
 ) {
 	return normalizePermissions(
-		record.permissions === undefined
-			? profile.defaultPermissions
-			: record.permissions,
+		storedPermissions(
+			record.permissions === undefined
+				? profile.defaultPermissions
+				: record.permissions,
+			profile,
+		),
 		profile,
 	);
 }

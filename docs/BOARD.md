@@ -24,7 +24,7 @@ Every member of a workspace sees the board and may create, edit, assign, move, a
 - A card in **Needs you** shows the agent's question. **Answer and send back** records the answer, moves the card to Working, and wakes the agent.
 - Moving an agent's card from Needs you, In review, or Done back to To do or Working wakes the agent, so a review that asks for changes reaches it. Say what is missing in a note first: the agent reads the card's activity.
 
-A card can be given to any member, and to any agent that uses MCP and holds the grants below. An agent without them is listed in the assignee field and cannot be chosen. Agents with instructions answer in channels and have no board tools, so they are not listed.
+A card can be given to any member, and to any agent that uses MCP and holds the grants below. An agent without them is listed in the assignee field and cannot be chosen. An agent with instructions is stored with a model and has no board tools, so it is not listed.
 
 Each card has a revision that goes up with every change. An edit, a move, or an answer names the revision it was made on, and one made on an older revision is refused with HTTP 409, so two people, or a person and an agent, never overwrite each other. The dashboard then shows the card as it is.
 

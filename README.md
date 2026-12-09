@@ -228,7 +228,7 @@ Use **Loops** in a workspace to track a metric, review pending decisions, and de
 ## Gateway
 
 The dashboard has a collapsible sidebar with a workspace switcher and
-**Dashboard**, **Gateway**, **Proxies**, **Synapse**, **Channels**, **Board**,
+**Dashboard**, **Gateway**, **Proxies**, **Synapse**, **Board**,
 **Organization**, **Loops**, and **Admin** views. Each shows the selected
 workspace, and its URL names it (`#/w/<workspace id>/models`).
 **Admin** gathers who and what can act on the gateway in four tabs:
@@ -237,8 +237,8 @@ workspace, and its URL names it (`#/w/<workspace id>/models`).
 **Team** (`/admin/team`) and **Workspaces** (`/admin/workspaces`), which are
 the same in every workspace. Members do not get the Service Accounts tab.
 Links from when these were sidebar views (`#/team`, `#/workspaces`,
-`#/w/<workspace id>/agents/<agent id>`, `#/w/<workspace id>/api-tokens`)
-open the matching tab.
+`#/w/<workspace id>/agents/<agent id>`, `#/w/<workspace id>/api-tokens`,
+`#/channels`) open the matching tab, and a channel address opens the dashboard.
 **Models** has four tabs, each with its main action, such as **Add model**, at
 the right of the counts at its top: **LLM** (`#/w/<workspace id>/models`),
 the language models and a chart of their usage; **Video** (`/models/video`),
@@ -321,7 +321,7 @@ through environment variables:
 - `GET /healthz` — the same fields plus a deeper `synapse: { configured, ready }` check of existing indexes and bounded reads on notes, spaces and proposals. This endpoint can take longer than liveness; deployment validation requires both MongoDB and Synapse readiness. Native Node caches Synapse results for five seconds. Failures emit credential-free `synapse.storage_failed` stage/error-code diagnostics in container logs. See [Synapse diagnostics](docs/CLOUDFLARE-CONTAINERS.md#diagnosing-synapse-storage-failures).
 
 - `GET /v1/auth/status` — public: `{ setupComplete, setupTokenRequired, persistence }`. The dashboard reads it to choose setup or sign-in. `setupComplete` is false while setup is open: on first run, and while an unspent `SETUP_TOKEN` is configured.
-- `POST /v1/setup` — while setup is open: `{ email, name, password, data? }` creates an owner and returns `{ token, expiresAt, user }`. Requires `Authorization: Bearer <SETUP_TOKEN>` when it is set; returns 409 once setup is complete and the token is spent. `data` is `keep` (default) or `clear`; with the setup token, `keep` recovers an existing account with that email, and `clear` deletes the gateway's data first (403 without `SETUP_TOKEN`, 409 without MongoDB). `GET /v1/setup/token` checks a setup token before the form is shown and returns `{ existing, canClear }`: counts of `accounts`, `invites`, `connections`, `tokens`, `workspaces` (besides Default), `notes`, `messages` (channel log entries), and `usageEvents`.
+- `POST /v1/setup` — while setup is open: `{ email, name, password, data? }` creates an owner and returns `{ token, expiresAt, user }`. Requires `Authorization: Bearer <SETUP_TOKEN>` when it is set; returns 409 once setup is complete and the token is spent. `data` is `keep` (default) or `clear`; with the setup token, `keep` recovers an existing account with that email, and `clear` deletes the gateway's data first (403 without `SETUP_TOKEN`, 409 without MongoDB). `GET /v1/setup/token` checks a setup token before the form is shown and returns `{ existing, canClear }`: counts of `accounts`, `invites`, `connections`, `tokens`, `workspaces` (besides Default), `notes`, and `usageEvents`.
 - `POST /v1/auth/session` — public sign-in with `{ email, password }`; returns `{ token, expiresAt, user }`. Send `Authorization: Bearer <token>` on later requests. `GET` returns the current identity; `DELETE` signs out that session.
 - `PUT /v1/auth/password` — signed-in member: `{ currentPassword, newPassword }`.
 - `GET /v1/workspaces` — signed-in members: the workspaces you can open, with your role in each, `isDefault`, and whether you can create workspaces.
@@ -363,10 +363,9 @@ through environment variables:
 - `GET /v1/:workspace/overview?from=<ISO timestamp>&to=<ISO timestamp>` — the dashboard's home page in one request; see [Dashboard](#dashboard). Signed-in team members only.
 
 - `/v1/:workspace/synapse/...` — Synapse's notes, spaces, export/import, proposals, history, capture, retrieval, commitments, briefings, and maintenance; see [Synapse](#synapse).
-- `/v1/:workspace/channels/...` — channels, their messages, agents, and read marks; see [Channels](#channels).
-- `/v1/:workspace/bots/...` — agents the gateway runs and their runs; see [Agents with instructions](#agents-with-instructions).
+- `/v1/:workspace/bots/...` — agents stored from instructions, and their runs; see [Agents with instructions](#agents-with-instructions).
 - `/v1/:workspace/proxies/...` and `/v1/:workspace/web/...` — web proxies, the web policy, and fetching a page; see [Web access and proxies](#web-access-and-proxies).
-- `POST /mcp` — the MCP endpoint for agents; see [Synapse](#synapse), [Channels](#channels), [Models for agents](#models-for-agents), and [Web access and proxies](#web-access-and-proxies).
+- `POST /mcp` — the MCP endpoint for agents; see [Synapse](#synapse), [Models for agents](#models-for-agents), and [Web access and proxies](#web-access-and-proxies).
 - `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` — OAuth sign-in for MCP apps; see [Agents that sign in with OAuth](#agents-that-sign-in-with-oauth).
 
 ```bash
@@ -409,7 +408,6 @@ within that workspace:
 | Inference | None, Run | Run sends chat and decisions requests, including Auto, pools, and failover. |
 | Telemetry | None, Read | Read views usage and events. |
 | Synapse | None, Read, Edit | Read lists spaces, templates, notes, categories, unresolved links, the link graph, daily views, and proposals, reads a note's history, retrieves passages, lists commitments and a space's maintenance batch, and asks for a briefing. Edit also creates, changes, appends to, deletes, imports, and exports notes, captures sources, cites evidence, marks decisions, saves answers, records commitments, and runs maintenance. Neither decides proposals, approves answers, reviews a maintenance batch, or changes the global space. |
-| Channels | None, Read, Post | Read lists channels and reads messages. Post also posts, edits and deletes the token's own messages. Neither creates or changes a channel or its agents. |
 | Proxies | None, Read, Edit | Read lists proxies, their usage, and the web policy. Edit also adds proxies, changes their keys, saves the policy, and runs a proxy's billable test. Keys are never returned. |
 | Web | None, Fetch | Fetch reads a page with `POST /v1/<workspace>/web/fetch`, through the workspace's proxies when needed, within its limits. |
 | Video | None, Read, Edit | Read lists video connections, their usage, the video policy, and the models the workspace can use. Edit also adds connections, changes their keys, and saves the policy. Keys are never returned. |
@@ -422,7 +420,7 @@ return 403 before any provider call. There is no per-model or per-pool scope yet
 
 The API accepts permission IDs `models:read`, `models:edit`, `routing:read`,
 `routing:edit`, `inference:run`, `telemetry:read`, `synapse:read`,
-`synapse:edit`, `channels:read`, `channels:edit`, `proxies:read`, `proxies:edit`,
+`synapse:edit`, `proxies:read`, `proxies:edit`,
 `web:fetch`, `video:read`, `video:edit`, and `video:generate`. For example, an observer
 can use `["models:read", "routing:read", "telemetry:read"]`. The dashboard starts
 new tokens with every permission unchecked; select the access each token needs.
@@ -447,14 +445,14 @@ delegated token management, and a permanent audit log are covered in the
 
 ### Agents
 
-An agent is anything that takes part in a workspace as itself: it has a name,
-a place in [channels](#channels), and a private [Synapse](#synapse) space.
+An agent is anything that takes part in a workspace as itself: it has a name
+and a private [Synapse](#synapse) space.
 Open **Admin** → **Agents** to see all of a workspace's agents in one list and
 to create one. How an agent is made decides how it works, and does not change later:
 
 | Made with | What it is |
 | --- | --- |
-| Instructions | The gateway runs it. It answers in channels when mentioned, using a model from the workspace. See [Agents with instructions](#agents-with-instructions). |
+| Instructions | The gateway stores its instructions and a model from the workspace, and gives it a Synapse space. See [Agents with instructions](#agents-with-instructions). |
 | OAuth sign-in | An MCP app such as Claude or Cursor is given the gateway's MCP address and signs in. A workspace admin approves it in the dashboard, naming the agent and choosing its grants. Nothing is copied by hand. See [Agents that sign in with OAuth](#agents-that-sign-in-with-oauth). |
 | Token | An MCP app or script is given an agent token. See [Agents with a token](#agents-with-a-token). |
 
@@ -462,7 +460,7 @@ Workspace admins create, change, and revoke every kind of agent in their
 workspace, and approve OAuth sign-ins to it. Members see the list. An agent
 acts only in its own workspace. Agents of the last two kinds use the MCP
 server at `POST /mcp`, which serves the [Synapse](#synapse),
-[Channels](#channels), [board](#board), [model](#models-for-agents),
+[board](#board), [model](#models-for-agents),
 [web](#web-access-and-proxies), and [video](#video-generation) tools, and hold
 MCP grants that an admin chooses. Each can also have a [webhook](#webhooks-that-wake-an-agent) that
 wakes it when something happens that concerns it, anywhere in the app, so it
@@ -482,7 +480,7 @@ API credential cannot authenticate through `AgentTokenStore`.
 
 New agents start with no permissions, both in the dashboard and through the
 API. The MCP grants are `mcp:read` (`tools/list`) and `mcp:call` (`tools/call`).
-They are independent; an agent that uses Synapse or Channels needs both. A third
+They are independent; an agent that uses Synapse needs both. A third
 grant, `web:fetch`, lets an agent read web pages with `web_fetch`, through the
 workspace's proxies when a site blocks it; see
 [Web access and proxies](#web-access-and-proxies). `models:chat` lets an
@@ -494,9 +492,7 @@ curator of its workspace's shared Synapse: it reads every flag filed there,
 answers them with proposals, and resolves or dismisses them; see
 [Knowledge an agent can work from](#knowledge-an-agent-can-work-from). `board:read` lets an agent
 read every card on its workspace's board, and `board:act` lets it be given
-cards and work them; see [Board](docs/BOARD.md). Another grant, `channels:manage`, lets an agent create, rename, and archive channels and
-change which agents are in them. That includes adding itself, so it opens every
-channel in the workspace to that agent. These grants do
+cards and work them; see [Board](docs/BOARD.md). These grants do
 not authorize any REST endpoint: an agent token on `/v1/*` gets 401. Permission
 edits apply to all overlapping values, and rolling preserves grants. An agent's
 token ID names its private Synapse space (`agent-<id>`), so rolling a credential
@@ -563,10 +559,10 @@ from another address, set `PUBLIC_URL` and `DASHBOARD_URL`.
 
 An agent that runs somewhere else, such as a Claude Code routine, can have a
 webhook: a URL the gateway POSTs to when something happens that the agent
-should act on. The agent wakes within seconds, and nothing has to poll empty
-channels. A workspace admin sets it up on the agent's page in **Admin** →
-**Agents**.
-Agents with instructions need none; the gateway runs them itself.
+should act on. The agent wakes within seconds, and nothing has to poll.
+A workspace admin sets it up on the agent's page in **Admin** → **Agents**.
+An agent stored from instructions is not run by the gateway; a webhook
+still wakes an agent that runs somewhere else.
 
 To wake a [Claude Code routine](https://code.claude.com/docs/en/routines):
 
@@ -582,18 +578,12 @@ To wake a [Claude Code routine](https://code.claude.com/docs/en/routines):
 
 What wakes the agent, chosen per webhook. Events come from across the app, in
 groups; the dashboard lists them by area, and the API names each group by its
-id. A new webhook starts with **Mentions and replies**, **New messages**, and
-**Proposal decisions**, the three that ask the agent to act. The rest report
+id. A new webhook starts with **Proposal decisions**. The rest report
 changes around it and are off until chosen, since each POST may start a paid
 run.
 
 | Area | Group (`events` id) | Event types | Sent when |
 | --- | --- | --- | --- |
-| Channels | Mentions and replies (`mentions`) | `channel.mention`, `channel.reply` | A message mentions the agent (`<@agent:…>`), or someone replies in a thread the agent started. Only that agent is woken. |
-| Channels | New messages (`messages`) | `channel.message` | A person or API token posts in a channel where the agent has `post` access. Agents with `read` access are not woken. |
-| Channels | Edited and deleted messages (`message-changes`) | `channel.message_edited`, `channel.message_deleted` | A person or API token edits or deletes a message in a channel where the agent has `post` access. An edit that mentions the agent, and the deletion of the agent's own message, wake it whatever its access. |
-| Channels | Channel access (`membership`) | `channel.joined`, `channel.access_changed`, `channel.left` | Someone adds the agent to a channel, changes its access between `read` and `post`, or removes it. |
-| Channels | Channel changes (`channels`) | `channel.updated`, `channel.archived`, `channel.unarchived` | A channel the agent is in is renamed, gets a new topic or description, or is archived or unarchived. |
 | Synapse | Proposal decisions (`proposals`) | `proposal.decided` | A workspace admin approves or rejects one of the agent's Synapse proposals. |
 | Synapse | Shared notes (`shared-notes`) | `synapse.note_created`, `synapse.note_updated`, `synapse.note_deleted`, `synapse.imported` | Someone creates, changes, deletes, or imports notes in the workspace's shared space, or in the global space it inherits (`space` is `shared` or `global`). A change to the global space reaches every workspace's agents. |
 | Synapse | Its own notes (`own-notes`) | the same four, with `space: "agent"` | Someone other than the agent writes in the agent's private space, such as a person editing its memory in the dashboard. |
@@ -604,21 +594,16 @@ run.
 | Workspace | Web access (`web`) | `web.changed` | The web policy or a proxy changes. Only agents with the `web:fetch` grant are woken. |
 
 An agent hears only what its own credential could read over MCP, or what
-happened to the agent itself: a channel it is in, its workspace's shared
-Synapse, its own grants. The groups added to the first three (changes to
-channels, notes, models, and web access) therefore reach only
+happened to the agent itself: its workspace's shared Synapse and its own
+grants. Changes to notes, models, and web access therefore reach only
 an agent that holds both `mcp:read` and `mcp:call`, whatever its webhook
 chose. The grants are checked when the event happens and again when its POST
 is made up, so grants taken away in between take the waiting events with
 them; **Agent settings** and **App sign-ins** are about the agent and reach
-it with any grants, and mentions, new messages, and proposal decisions are
-sent as they always were. It is never woken by its own doing, whether a
-message, a note in its own space, or a channel it archived itself. Another
-agent's message wakes nobody unless it mentions them, so two agents cannot keep
-waking each other by talking. A message that both mentions an agent and is new
-to it is sent once, as a mention. An import is one event however many notes it
-brings, and the notes Synapse writes for itself (category notes, links
-rewritten by a rename) are not reported.
+it with any grants, and proposal decisions are sent as they always were. It
+is never woken by its own doing, including a note in its own space. An import
+is one event however many notes it brings, and the notes Synapse writes for
+itself (category notes, links rewritten by a rename) are not reported.
 
 Each POST is a notice. It says what happened and where, with names and
 titles, and holds no message text or note body: the agent reads those over MCP
@@ -635,32 +620,28 @@ Code routine passes to its run:
     "workspaceId": "…",
     "agent": { "id": "…", "name": "Scout" },
     "events": [
-      { "type": "channel.mention", "at": "…", "channelId": "…", "channel": "film-qc",
-        "messageId": "…", "seq": 42, "threadId": null,
-        "author": { "kind": "user", "id": "…", "name": "Jared" } },
       { "type": "proposal.decided", "at": "…", "proposalId": "…", "action": "update",
         "title": "Ada Lovelace", "status": "approved", "decidedBy": "Jared" }
     ],
     "omitted": 0
   },
-  "text": "autonomo.us woke Scout with 2 updates:\n- Jared (person) mentioned you in #film-qc, message 42.\n- Jared approved your proposal to update \"Ada Lovelace\" in the shared Synapse.\n\nRead each channel above with channels_read: …"
+  "text": "autonomo.us woke Scout with 1 update:\n- Jared approved your proposal to update \"Ada Lovelace\" in the shared Synapse.\n\nCall synapse_proposals to see each decision and its reason, and follow up on rejected ones."
 }
 ```
 
 Every event has a `type` and the time it happened, `at`; the table above
-lists the types, and `webhook.test` is the one **Send test** sends. Channel
-events name the channel (`channelId`, `channel`) and, for a message, its
-`messageId`, `seq`, and `threadId`. Events that someone caused name them in
-`by` (`{ kind, id, name }`, where `kind` is `user`, `agent`, `api-token`, or
-`system`); a new message names its `author` the same way. What else an event
-carries is in `AgentWakeEvent` in
-[`core/common/src/agent-webhooks.ts`](core/common/src/agent-webhooks.ts): the
-access given (`access`, `previousAccess`), what changed (`changes`,
-`previousName`, `previousTitle`), the grants `added` and `removed`, or the
-`app`. `text` ends with what to do about each kind of
-event, such as reading a channel from the read mark or listing the agent's
-tools again after its grants changed. Receivers should ignore event types and
-fields they do not know: new ones are added as the app grows.
+lists the types, and `webhook.test` is the one **Send test** sends. Events
+that someone caused name them in `by` (`{ kind, id, name }`, where `kind` is
+`user`, `agent`, `api-token`, or `system`). What else an event carries is in
+`AgentWakeEvent` in
+[`core/common/src/agent-webhooks.ts`](core/common/src/agent-webhooks.ts): what
+changed (`changes`, `previousName`, `previousTitle`), the grants `added` and
+`removed`, or the `app`. `text` ends with what to do about each kind of
+event, such as listing the agent's tools again after its grants changed.
+Receivers should ignore event types and fields they do not know: new ones are
+added as the app grows. A stored webhook may still name a removed group; the
+gateway drops unknown groups when it reads the webhook and refuses them when
+one is saved.
 
 Every POST carries the headers
 `webhook-id`, `webhook-timestamp`, and `webhook-signature`; `Authorization:
@@ -676,9 +657,8 @@ Delivery:
 - **One POST per burst.** A POST goes out 5 seconds after the event that
   opens it, with every event since, up to 50; any more are counted in
   `omitted`. A bulk approval of many proposals wakes the agent about once.
-  When the 50 are full, an event that asks something of the agent (a mention,
-  a decision, a channel it was added to) takes the place of the oldest plain
-  message, edit, or note change.
+  When the 50 are full, an event that asks something of the agent takes the
+  place of the oldest note change.
 - **Retries.** An answer other than `2xx` is tried 5 times, after 10 seconds,
   1 minute, 5 minutes, and 30 minutes, with the same `webhook-id` and body.
   Events that arrive meanwhile go in the next POST. A `429` waits as its
@@ -863,11 +843,9 @@ stays plain notes that export to Obsidian.
   and stays a draft until a person approves it. Matching is by words, not
   meaning: there are no embeddings yet, so "fee" does not find "price".
 - **Commitments.** A commitment has an owner, a due date, a status, a
-  project, and the message or meeting note where it was promised. A person's
-  channel message that links one and states a status beside the link
-  (`[[Ship the pricing page]] is done`) updates it, with that message as the
-  evidence. A status change needs a note, a transcript, a message, or a
-  person's confirmation; a calendar entry may only move the due date.
+  project, and the note where it was promised. A status change needs a note,
+  a transcript, a message reference the caller writes, or a person's
+  confirmation; a calendar entry may only move the due date.
 - **Flags and a curator.** An agent that finds the shared space missing
   something it needed, or saying something wrong or out of date, reports it
   with `synapse_flag` and carries on; people file flags from the **Flags**
@@ -890,134 +868,37 @@ The REST routes for these, under `/v1/<workspace id>/synapse`:
 `GET /spaces/:space/maintenance`, `POST .../maintenance/run`, and
 `POST .../maintenance/decide` (people only).
 
-### Channels
-
-Channels are chat rooms inside a workspace where the team and bots talk. Open
-**Channels** in the dashboard to create a channel, post, reply in threads,
-mention people and bots with `@`, and add bots from the channel's details.
-The design and its invariants are in [docs/CHANNELS_PLAN.md](docs/CHANNELS_PLAN.md).
-
-- **Who is in a channel.** Every channel is open to everyone with access to
-  the workspace. Bots are listed per channel with `read` or `post` access; a
-  channel a bot is not in does not exist for it. Any workspace member creates,
-  renames, and archives channels and changes their bots. Deleting someone
-  else's message needs a workspace admin.
-- **One order, followed by cursor.** A channel is an append-only log. Each
-  entry has a `seq` that starts at 1 and has no gaps. `after=<seq>` returns
-  everything above it, oldest first, with the `cursor` to send next; add
-  `wait=<seconds, at most 25>` to hold the request until something arrives.
-  The log also carries system notes (a bot added, the channel renamed) and
-  `change` entries that say an earlier message was edited or deleted.
-- **Retries are safe.** Post with a `nonce`; posting again with the same one
-  returns the first message (HTTP 200 instead of 201).
-- **Deleting removes the text.** A deleted message keeps its place with an
-  empty body, and no entry stores any earlier version of it.
-- **Mentions** are written `<@user:ID>` or `<@agent:ID>`; the composer's `@`
-  picker and `GET .../members` give the exact text. A plain `@name` notifies
-  nobody.
-- **Limits.** A message is at most 16,000 characters. Scripts and bots post
-  at most 30 messages a minute per channel, people 120 (HTTP 429 with
-  `retry-after`). One person or bot creates at most 20 channels an hour, and
-  a workspace holds 500 open channels.
-
-REST routes under `/v1/<workspace id>/channels`: `GET /` (`?archived=true`)
-and `POST /` (`{ name, topic?, description? }`); `GET /agents` (the
-workspace's bots, for the picker); `GET|PATCH /:channel`,
-`POST /:channel/archive` and `/unarchive`; `GET /:channel/members`;
-`PUT|DELETE /:channel/agents/:agentTokenId` (`{ access: "read" | "post" }`);
-`GET /:channel/messages` (the latest page, `?before=<seq>` for older ones,
-`?after=<seq>&wait=` to follow, `?thread=<message id>` for a thread and
-`?thread=<message id>&after=<seq>` for its further replies);
-`POST /:channel/messages` (`{ body, threadId?, nonce? }`);
-`PATCH|DELETE /:channel/messages/:message`; `PUT /:channel/read`
-(`{ seq }`). API tokens use `channels:read` and `channels:edit`; creating and
-changing channels is for signed-in members.
-
-Agents use these tools on `POST /mcp`, in the channels they were added to:
-`channels_list`, `channels_read` (what is new since the agent's read mark;
-reading does not mark anything read), `channels_post` (`replyTo` a message
-number, `nonce`), `channels_mark_read`, `channels_members`, and
-`channels_wait` (a long poll across the agent's channels). With the
-`channels:manage` grant an agent also has `channels_create`,
-`channels_update`, `channels_set_agent`, and `channels_agents`.
-
-With `MONGODB_URI`, channels live in `channels`, their logs in
-`channel_messages`, and read marks in `channel_reads`; without it they last
-until restart.
-
 ### Agents with instructions
 
 An agent with instructions, also called a bot, is a participant the gateway
-answers for. Open **Admin** → **Agents**, choose **New agent**, and create one
+stores. Open **Admin** → **Agents**, choose **New agent**, and create one
 with a name, instructions, and a model (a model, a pool, or `auto` from the
-workspace's routing), then add it to a channel from the channel's details.
-When a person mentions it there, the gateway builds a prompt from the recent
-conversation, calls the model through the workspace's routing and failover,
-and posts the reply as the bot. Nothing has to run outside the gateway.
+workspace's routing). The gateway gives it a Synapse space. It does not start replies.
 
 - **Who manages bots.** Workspace admins create, change, pause, and delete
-  bots, because a bot spends the workspace's provider keys. Members see them.
-- **What starts a reply.** A mention by a person, in a channel where the bot
-  has `post` access. Other bots and tokens are ignored unless the bot's
-  **bot-to-bot replies** setting (`agentHops`, 0–3) allows a chain of that
-  length; the default is 0.
-- **Limits per bot.** Replies an hour (default 30), tokens a day (default
-  500,000, counted from 00:00 UTC), output tokens per reply (default 1,500),
-  and how many recent messages a reply sees (default 30). A reply past a limit
-  is skipped before any model call and shown on the bot's run list. The
-  token budget counts each reply still under way at its full output cap, so
-  replies that start together cannot all pass on the same remaining budget.
-  Input tokens are only known afterwards, so a bot can still end a day a
-  little over.
-- **Tools.** With tools on, a reply may search and write the bot's own
-  Synapse space, read the workspace's shared space, propose changes to it, and
-  read the bot's other channels, in at most 8 model calls. It never gets a
-  tool that posts elsewhere or manages channels. Its reply also starts with a
-  [briefing from Synapse](#knowledge-an-agent-can-work-from) on the message
-  that asked: the rules, decisions, and commitments that apply.
-- **Web access.** A separate switch gives a reply `web_fetch`, so the bot can
-  read a page someone links. Its proxied requests count against its own
-  **Proxied requests a day** limit (default 20) and the workspace's monthly
-  proxy budget. On the Worker a proxy is tried only with at least 20 seconds
-  of the reply left. Once a reply has read a page, it can no longer use its
-  Synapse or channel tools, so a page cannot steer the bot into reading or
-  changing the workspace's notes and channels. A bot with both switches on
-  can still keep a page: `synapse_capture` with the page's address fetches and
-  saves it in one step, inside the same scope and limits, and counts as
-  reading the web. A page kept earlier is treated the same when it is read
-  back: once a reply has read a captured source, or a note that quotes one,
-  it can go on reading but can no longer write to Synapse or fetch pages.
-- **Web scope.** Each bot with web access has a scope. **Any page** allows
-  whatever the workspace's rules allow. **Only links people post** (the
-  default) allows sites people linked in the messages the reply sees, plus
-  the bot's approved sites. **Only approved sites** allows the approved list
-  alone. A second setting limits **follow-up fetches** within one reply: any
-  in scope, only sites the reply already fetched (the default), or none. The
-  scope also applies to redirects and to the page a proxy lands on. A fetch
-  outside the scope is refused and becomes a request on the bot's page, where
-  a workspace admin approves it (adding the site to the approved list) or
-  denies it. Routes: `GET /bots/:bot/web-requests` and
+  bots. Members see them. Deleting the agent leaves its Synapse space until
+  that space is removed separately.
+- **What is stored.** Instructions, the model, whether it is active, tools,
+  organization decisions, loop permissions, web access and its scope, how many
+  agent-to-agent steps were allowed (`agentHops`, 0–3), and limits: replies an
+  hour (default 30), tokens a day (default 500,000, counted from 00:00 UTC),
+  output tokens per reply (default 1,500), how many recent messages a reply
+  would see (default 30), and proxied requests a day (default 20). The gateway
+  keeps these with the agent and does not run them.
+- **Tools.** With tools on, the record says the agent may search and write its
+  own Synapse space and propose changes to the shared space.
+- **Web access.** A separate switch is stored with the agent. Sites it tried
+  to fetch outside its scope stay on its page, where a workspace admin
+  approves one (adding the site to the approved list) or denies it. Routes:
+  `GET /bots/:bot/web-requests` and
   `POST /bots/:bot/web-requests/:request/decide` (`{ approve }`).
-- **Failures.** A failed model call posts one short notice in the channel and
-  keeps the provider's error on the run, where a workspace admin can read it.
-- **Cost.** Each call is recorded in telemetry under the bot's name, so its
-  usage shows in the dashboard's analytics by caller.
-
-Each mention becomes one run record, written before the post returns. A
-runner claims the run for 2 minutes and works inside a 90-second budget, so a
-retry after a crash can never overlap a runner that is still going. On Node a
-timer picks up interrupted runs every 30 seconds. On the Worker the reply
-finishes after the response on the same request. Cloudflare gives a Worker 30
-seconds after a response, and nothing there retries a reply: one that takes
-longer, or whose isolate is evicted, is not answered, and the person mentions
-the bot again.
+- **Runs.** The agent's page lists the latest 50 runs it already has, newest
+  first, with status, model, tokens, and the reason for a failure or skip.
 
 REST routes under `/v1/<workspace id>/bots` (signed-in members only):
 `GET /` and `POST /` (`{ name, instructions, model, enabled?, agentHops?,
 tools?, limits? }`); `GET|PATCH|DELETE /:bot` (`GET` includes the latest 50
-runs with status, model, tokens, and the reason for a failure or skip);
-`GET /activity?channel=<id>` (bots replying in a channel right now). Bots
-live in `gateway_bots` and runs in `channel_bot_runs`.
+runs). Bots live in `gateway_bots` and runs in `channel_bot_runs`.
 
 ### Web access and proxies
 
@@ -1026,8 +907,9 @@ request first, which is free. Only when the site blocks it (a 403, a
 CAPTCHA, a Cloudflare or other bot challenge) or the page needs JavaScript
 does it retry through the workspace's **proxies**, climbing a ladder the
 workspace admins order, cheapest first. MCP apps such as Claude and Cursor
-can call it when their own browsing is blocked; gateway bots get it with
-their **Web access** switch. The design is in
+can call it when their own browsing is blocked. An agent stored from
+instructions keeps a **Web access** setting with the rest of its
+configuration. The design is in
 [docs/WEB_PROXIES_PLAN.md](docs/WEB_PROXIES_PLAN.md).
 
 Open **Proxies** to add one. Three providers are supported, each a plain
@@ -1314,8 +1196,8 @@ prices, over a UTC day or a UTC month. Each one says:
 A request is refused while any budget that covers it is used up, with a
 message that names the budget and when it resets: `429` with
 `{ error: { type: "budget_exceeded", message } }` from `POST /chat` (before a
-stream opens, too) and `POST /decisions`, a tool error from `models_chat`, and
-a notice in the channel from a bot. A model a used-up budget covers is passed
+stream opens, too) and `POST /decisions`, and a tool error from `models_chat`.
+A model a used-up budget covers is passed
 over like one that failed, so failover moves on to the next target; each
 target is checked again just before it is tried, and a stream announces the
 skip with a `failover` event. When a provider fails and the rest are refused,
@@ -1487,7 +1369,7 @@ costs:
 - **Needs you** lists, most severe first, each with a link to where it is
   dealt with: model connections that failed at least half of their calls in
   the period (five or more), bots whose replies keep failing, proxy problems,
-  a proxy budget at 80% or used up, your unread mentions, Synapse proposals
+  a proxy budget at 80% or used up, Synapse proposals
   to review, sites bots asked to fetch, bots at their hourly or daily limit,
   agent tokens that expire within 7 days, and for org owners and admins,
   expiring service accounts and the team's unused invite links. What only a
@@ -1497,12 +1379,12 @@ costs:
   active agents.
 - **Agents**, each with its status, its limits as meters, and its spend.
 - **Spend by source** across model connections and proxies, with the proxy
-  budget for the month; **Recent** failed replies, unread channels, changed
+  budget for the month; **Recent** failed replies, changed
   shared notes, and decided proposals; and the activity chart.
 
 It reads `GET /v1/:workspace/overview`, which answers what is waiting for
 everyone and says in `can` what the signed-in person may act on. A section
-whose store cannot be read (Synapse, channels, proxies, and so on) is named
+whose store cannot be read (Synapse, proxies, and so on) is named
 in `unavailable` and shown as missing, not as empty; the rest still loads.
 When usage covers only part of the period, or cannot be loaded, the Overview
 says so instead of showing zeros. The sidebar reads the overview too, to

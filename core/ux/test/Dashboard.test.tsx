@@ -118,7 +118,6 @@ const overview = (
 		expiringAgents: [],
 		failingBots: [],
 		botsAtLimit: [],
-		mentions: [],
 		invites: 0,
 		expiringApiTokens: [],
 	},
@@ -369,7 +368,6 @@ describe("Overview tab", () => {
 				proxyProblems: [
 					{ name: "zenrows", kind: "credits", detail: "Out of credits." },
 				],
-				mentions: [{ channelId: "c1", name: "general", count: 1 }],
 				botsAtLimit: [{ id: AGENT, name: "Helper", limit: "tokens" }],
 			},
 			budget: { month: "2026-11", spentUsd: 21, limitUsd: 25 },
@@ -387,7 +385,6 @@ describe("Overview tab", () => {
 		expect(links[1]?.[0]).toContain("84% of the proxy budget is spent");
 		expect(links.map(([, href]) => href)).toEqual(
 			expect.arrayContaining([
-				"#/w/ws-1/channels/general",
 				"#/w/ws-1/synapse/proposals",
 				`#/w/ws-1/admin/agents/${AGENT}`,
 			]),
@@ -488,7 +485,6 @@ describe("Overview tab", () => {
 						id: "r1",
 						botId: AGENT,
 						name: "Helper",
-						channelId: "c1",
 						detail: "The provider failed.",
 						createdAt: new Date().toISOString(),
 					},
@@ -502,30 +498,7 @@ describe("Overview tab", () => {
 				],
 			}),
 		);
-		render(
-			<Dashboard
-				workspace={WORKSPACE}
-				channels={[
-					{
-						id: "c1",
-						workspaceId: "ws-1",
-						name: "film",
-						topic: "",
-						description: "",
-						agents: [],
-						createdAt: "2026-11-01T00:00:00Z",
-						createdBy: { kind: "user", id: "u", name: "U" },
-						updatedAt: "2026-11-01T00:00:00Z",
-						archivedAt: null,
-						revision: 1,
-						lastMessageAt: new Date().toISOString(),
-						readSeq: 0,
-						unread: true,
-						mentions: 0,
-					},
-				]}
-			/>,
-		);
+		render(<Dashboard workspace={WORKSPACE} />);
 		const totals = await screen.findByRole("region", {
 			name: "Workspace totals",
 		});
@@ -555,8 +528,7 @@ describe("Overview tab", () => {
 		).toBe("$0.00 of $25.00");
 
 		const recent = screen.getByRole("region", { name: "Recent" });
-		expect(recent.textContent).toContain("Helper could not reply in #film");
-		expect(recent.textContent).toContain("#film");
+		expect(recent.textContent).toContain("Helper could not reply");
 		expect(
 			within(recent)
 				.getByRole("link", { name: "Brand voice" })
@@ -691,7 +663,6 @@ describe("Overview tab, when something is missing or failing", () => {
 				waiting: {
 					...overview().waiting,
 					failingBots: [{ id: AGENT, name: "Herald", failed: 3, replies: 3 }],
-					mentions: [{ channelId: "c1", name: "general", count: 1 }],
 				},
 			}),
 		);
@@ -709,7 +680,9 @@ describe("Overview tab, when something is missing or failing", () => {
 			"Herald failed 3 of its last 3 replies",
 		);
 		expect(needs.textContent).not.toContain("Connection openai");
-		expect(links.at(-1)?.textContent).toContain("1 unread mention in #general");
+		expect(links.at(-1)?.textContent).toContain(
+			"Herald failed 3 of its last 3 replies",
+		);
 	});
 
 	it("says a zero budget turns proxies off, and links only what still exists", async () => {
@@ -722,7 +695,6 @@ describe("Overview tab, when something is missing or failing", () => {
 						id: "r1",
 						botId: AGENT,
 						name: "Removed agent",
-						channelId: "c1",
 						detail: null,
 						createdAt: new Date().toISOString(),
 					},
@@ -786,7 +758,6 @@ describe("Overview tab, when something is missing or failing", () => {
 							id: "r1",
 							botId: AGENT,
 							name: "Herald",
-							channelId: "c1",
 							detail: null,
 							createdAt: new Date().toISOString(),
 						},

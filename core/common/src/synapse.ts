@@ -661,7 +661,7 @@ export type SynapseCommitment = {
 	due: string | null;
 	status: SynapseCommitmentStatus;
 	project: string[];
-	/** The messages and notes it rests on: note titles, and message references such as `channel:<id>#<seq>`. */
+	/** The notes it rests on: note titles, or another reference the author recorded. */
 	evidence: string[];
 	/** Open or blocked, and past its due date. */
 	overdue: boolean;

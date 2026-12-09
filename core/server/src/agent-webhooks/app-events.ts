@@ -3,11 +3,7 @@ import type {
 	AgentWakeActor,
 	AgentWakeEvent,
 	AgentWakeSpace,
-	Channel,
-	ChannelActor,
-	ChannelMessage,
 } from "@autonomo.us/common";
-import type { ChannelChange } from "../channels/channels.js";
 import type { SynapseChange } from "../synapse/synapse.js";
 import { mayHear } from "./state.js";
 import type {
@@ -42,11 +38,11 @@ const sameActor = (
 ): boolean => actor.kind === "agent" && actor.id === agentId;
 
 /**
- * Everything in the app that an agent's webhook can report, besides messages
- * and proposal decisions (see `AgentWebhooks`): each method takes what a
- * service says changed and tells the agents it concerns. An agent is never
- * told about its own doing. What happens in channels, Synapse, and the
- * workspace reaches only agents whose grants let them read it over MCP
+ * Everything in the app that an agent's webhook can report, besides proposal
+ * decisions (see `AgentWebhooks`): each method takes what a service says
+ * changed and tells the agents it concerns. An agent is never told about its
+ * own doing. What happens in Synapse and the workspace reaches only agents
+ * whose grants let them read it over MCP
  * (`readers`), so a webhook never tells an agent more than its credential
  * could; what happens to the agent itself reaches it whatever its grants.
  * Nothing here throws: the change it reports has already happened.
@@ -86,142 +82,6 @@ export class AppEvents {
 		} catch {
 			// The change stands; a webhook that cannot hear of it must not undo it.
 		}
-	}
-
-	// Channels.
-
-	/**
-	 * A message was edited or deleted. A person's or API token's change wakes
-	 * the agents that can post in the channel, as a new message does. An edit
-	 * that mentions an agent, and the deletion of an agent's own message, wake
-	 * that agent whatever its access.
-	 */
-	onMessageChanged(
-		channel: Channel,
-		message: ChannelMessage,
-		change: {
-			kind: "edited" | "deleted";
-			/** The number of the log entry that records the change. */
-			seq: number;
-			at: string;
-			by: ChannelActor;
-		},
-	): Promise<void> {
-		return this.quietly(async () => {
-			const mentioned = new Set(
-				message.mentions
-					.filter((mention) => mention.kind === "agent")
-					.map((mention) => mention.id),
-			);
-			const targets = channel.agents
-				.filter((agent) => !sameActor(change.by, agent.agentTokenId))
-				.filter(
-					(agent) =>
-						(change.by.kind !== "agent" && agent.access === "post") ||
-						(change.kind === "edited" && mentioned.has(agent.agentTokenId)) ||
-						(change.kind === "deleted" &&
-							sameActor(message.author, agent.agentTokenId)),
-				)
-				.map((agent) => agent.agentTokenId);
-			const about = {
-				at: change.at,
-				channelId: channel.id,
-				channel: channel.name,
-				messageId: message.id,
-				seq: message.seq,
-				threadId: message.threadId,
-				by: change.by,
-			};
-			await this.options.webhooks.notify(
-				channel.workspaceId,
-				targets,
-				this.readers((agentId) => ({
-					event:
-						change.kind === "edited"
-							? {
-									...about,
-									type: "channel.message_edited",
-									mentioned: mentioned.has(agentId),
-								}
-							: {
-									...about,
-									type: "channel.message_deleted",
-									own: sameActor(message.author, agentId),
-								},
-					key: `channel-change:${channel.id}:${change.seq}`,
-				})),
-			);
-		});
-	}
-
-	/**
-	 * A channel or its agent list changed. The agent added, changed, or
-	 * removed hears of that; the agents in the channel hear of a new name,
-	 * topic, or description and of archiving.
-	 */
-	onChannelChanged(channel: Channel, change: ChannelChange): Promise<void> {
-		return this.quietly(async () => {
-			const place = {
-				at: change.at,
-				channelId: channel.id,
-				channel: channel.name,
-				by: change.actor,
-			};
-			// A channel's revision moves with every change, so it names this one.
-			const key = (type: string) =>
-				`channel:${channel.id}:${change.revision}:${type}`;
-			const { webhooks } = this.options;
-			const target = change.agent;
-			if (target) {
-				if (sameActor(change.actor, target.id)) return;
-				const { access, previousAccess } = target;
-				const event: AgentWakeEvent | null =
-					access && !previousAccess
-						? { ...place, type: "channel.joined", access }
-						: !access && previousAccess
-							? { ...place, type: "channel.left" }
-							: access && previousAccess && access !== previousAccess
-								? {
-										...place,
-										type: "channel.access_changed",
-										access,
-										previousAccess,
-									}
-								: null;
-				if (event)
-					await webhooks.notify(
-						channel.workspaceId,
-						[target.id],
-						this.readers(() => ({ event, key: key(event.type) })),
-					);
-				return;
-			}
-			const members = channel.agents
-				.map((agent) => agent.agentTokenId)
-				.filter((id) => !sameActor(change.actor, id));
-			if (change.lifecycle) {
-				const type = `channel.${change.lifecycle}` as const;
-				await webhooks.notify(
-					channel.workspaceId,
-					members,
-					this.readers(() => ({ event: { ...place, type }, key: key(type) })),
-				);
-			}
-			if (change.fields?.length)
-				await webhooks.notify(
-					channel.workspaceId,
-					members,
-					this.readers(() => ({
-						event: {
-							...place,
-							type: "channel.updated",
-							changes: change.fields ?? [],
-							previousName: change.previousName ?? null,
-						},
-						key: key("channel.updated"),
-					})),
-				);
-		});
 	}
 
 	// Synapse.

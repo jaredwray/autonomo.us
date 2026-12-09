@@ -12,8 +12,6 @@ import { SynapseError } from "./errors.js";
 import { appendSectionLine, propertyTargets } from "./evidence.js";
 import {
 	assertTitle,
-	extractLinks,
-	linkTarget,
 	PROPERTY_LIST_MAX_ITEMS,
 	titleKey,
 	titleProblem,
@@ -95,67 +93,6 @@ const list = (value: string | string[] | undefined) =>
 /** A name as a link, whether it came bare or already linked. */
 const linked = (name: string) =>
 	/^\[\[[^[\]]+\]\]$/.test(name) ? name : `[[${name}]]`;
-
-const STATUS_WORDS: Array<[string, SynapseCommitmentStatus]> = [
-	["reopened|re-opened|unblocked|open again", "open"],
-	["blocked|stuck", "blocked"],
-	["cancelled|canceled|dropped|called off", "cancelled"],
-	["done|complete|completed|finished|shipped|delivered", "done"],
-];
-const STATUS_PATTERNS = STATUS_WORDS.map(
-	([words, status]) =>
-		[
-			// After the link: "is done", ": blocked on legal", "now shipped".
-			new RegExp(
-				`^(?:(?:is|are|was|were|has been|have been|got)\\s+)?[:\\-–—=>→\\s]*(?:(?:now|been|marked|as)\\s+)*(?:${words})(?![\\p{L}\\p{N}])`,
-				"iu",
-			),
-			// Before the link: "Done:", "Marking blocked -".
-			new RegExp(
-				`^(?:[-*+>\\s]|\\p{Extended_Pictographic})*(?:(?:mark|marking|marked)\\s+)?(?:${words})\\s*[:\\-–—]?$`,
-				"iu",
-			),
-			status,
-		] as const,
-);
-
-/**
- * The status a line of a message states for the commitment it links, or
- * null. The words must sit right beside the link, as in "[[Ship the pricing
- * page]] is done" or "Blocked: [[Ship the pricing page]]", so that "will be
- * done by Friday" and "is it done?" change nothing.
- */
-export function statedStatus(
-	line: string,
-	title: string,
-): SynapseCommitmentStatus | null {
-	const text = line.trim();
-	if (text.endsWith("?")) return null;
-	const key = titleKey(title);
-	const link = [...text.matchAll(/!?\[\[([^[\]\n]*)\]\]/g)].find((match) => {
-		const target = linkTarget(match[1]);
-		return target !== null && titleKey(target) === key;
-	});
-	if (!link) return null;
-	const before = text.slice(0, link.index).trim();
-	const after = text.slice(link.index + link[0].length).trim();
-	for (const [afterLink, beforeLink, status] of STATUS_PATTERNS)
-		if (afterLink.test(after) || beforeLink.test(before)) return status;
-	return null;
-}
-
-/** A message posted in a channel, as commitments see it. */
-export type CommitmentMessage = {
-	channelId: string;
-	channelName: string;
-	seq: number;
-	body: string;
-	author: { kind: "user" | "agent" | "api-token"; id: string; name: string };
-};
-
-/** How a commitment cites a channel message. */
-export const messageReference = (message: { channelId: string; seq: number }) =>
-	`channel:${message.channelId}#${message.seq}`;
 
 /**
  * Commitments: obligations kept as notes in the Commitments category, each
@@ -389,63 +326,6 @@ export class SynapseCommitments {
 					throw error;
 			}
 		}
-	}
-
-	/**
-	 * A message was posted in a channel. A person's message that links a
-	 * commitment of the workspace's shared space, as `[[its title]]`, is
-	 * recorded on it; a status word on the same line ("done", "blocked",
-	 * "cancelled", "reopened") changes its status, with the message as the
-	 * evidence. An agent's or token's message is information, not a
-	 * confirmation, so it is recorded without changing the status.
-	 */
-	async onMessage(
-		space: SynapseSpaceId,
-		message: CommitmentMessage,
-	): Promise<SynapseCommitment[]> {
-		const targets = extractLinks([message.body]);
-		if (!targets.length) return [];
-		const reference = messageReference(message);
-		const actor: SynapseActor = {
-			kind: message.author.kind,
-			id: message.author.id,
-			name: message.author.name,
-		};
-		const lines = message.body.split("\n");
-		const updated: SynapseCommitment[] = [];
-		for (const target of targets.slice(0, 20)) {
-			// The workspace's own notes only: a message does not change Global.
-			const note = await this.synapse.repository.getNote(
-				space,
-				titleKey(target),
-			);
-			if (!note?.categoryKeys.includes(COMMITMENTS_KEY)) continue;
-			const line =
-				lines.find((item) =>
-					extractLinks([item]).some((link) => titleKey(link) === note.titleKey),
-				) ?? "";
-			const status =
-				message.author.kind === "user" ? statedStatus(line, note.title) : null;
-			try {
-				updated.push(
-					await this.record(
-						space,
-						note.title,
-						{
-							kind: "message",
-							evidence: reference,
-							text: `In #${message.channelName}: ${line.trim() || message.body.trim()}`,
-							...(status ? { status } : {}),
-						},
-						actor,
-					),
-				);
-			} catch (error) {
-				// One commitment that cannot take the message does not stop the rest.
-				if (!(error instanceof SynapseError)) throw error;
-			}
-		}
-		return updated;
 	}
 }
 

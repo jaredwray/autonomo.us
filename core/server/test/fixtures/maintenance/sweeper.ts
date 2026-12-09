@@ -12,7 +12,6 @@ const events = new McpEvents({
 	repository: new MongoEventRepository(mongo),
 	now: () => now,
 	authorized: async () => true,
-	threadAuthor: async () => null,
 	callback: {
 		post: async (_subscription, id, _body, _time, _challenge, beforeSend) => {
 			if (!(await beforeSend?.())) return { status: 0 };

@@ -12,21 +12,13 @@ The Node gateway implements the [OpenAI MCP Events integration](https://develope
 
 ## Events and authorization
 
-`events/list` returns `channel.message`, `channel.mention`, and `channel.reply`, with input and payload schemas. Discovery requires `mcp:read`; agents without `mcp:call` receive an empty catalog. Subscription and unsubscription require both grants.
+The catalog is empty. Channels were the only events, and channels are gone, so `events/list` returns no definitions for an agent that holds `mcp:call`, and an empty list for an agent without it. Discovery still requires `mcp:read`. `events/subscribe` rejects every name as invalid parameters, so a new subscription cannot be created. Unsubscribe of a name that is not in the catalog is rejected the same way.
 
-All events require an exact `channel_id` from `channels_list`. Optional `thread_id` restricts delivery to that root message's thread. The connected agent must belong to the channel; even a channel administrator cannot subscribe to a channel without membership. Read membership is sufficient. Channel, workspace, token permissions/status, and the OAuth connection (when used) are checked before subscription, enqueue, and sending. Archival, token revocation/expiration, disconnection, and membership removal stop delivery.
-
-- `channel.message`: new messages from people or API tokens.
-- `channel.mention`: messages explicitly mentioning the connected agent, including another agent's explicit mention.
-- `channel.reply`: replies from people or API tokens to a thread started by the connected agent.
-
-An agent's own messages never wake it. Ordinary messages from other agents are excluded. Explicit reciprocal mentions can still form a loop: configure the dot's behavior to avoid repeated replies and use the existing `channels_post` nonce for idempotent writes.
-
-Delivered data includes `channel_id`, `message_id`, `seq`, `thread_id`, and the author. It contains no message body or model instructions. Read the actual message through `channels_read`. Distinct subscriptions can deliver the same source message independently.
+The protocol, the subscription store, callback delivery, and the maintenance sweep stay. A subscription that was already queued can still be drained. Token permissions, workspace access, and the OAuth connection (when used) are still checked before a queued delivery is sent. Token revocation, expiration, and disconnection stop delivery. There is no replay cursor.
 
 ## Subscription lifecycle
 
-Example request (the callback and secret are supplied by ChatGPT, not invented by the agent):
+The request below is the shape the protocol still accepts. `channel.mention` is no longer in the catalog, so this subscribe is rejected.
 
 ```json
 {
@@ -53,7 +45,7 @@ The default and maximum lifetime is 24 hours. A positive integer `ttlMs` below t
 
 Unsubscribe with `events/unsubscribe` and the original `name`, `arguments`, and `delivery: { mode: "webhook", url: "..." }`. It returns `{}`, including when already absent. Stored signing credentials and queued work are cleared. A network request already sent cannot be recalled.
 
-These event types do not support replay. Non-null cursors are rejected. Events that occur while expired, disconnected, or while the application-to-queue hook cannot persist are not recoverable through this protocol. Persisted pending events survive process restarts. Consumers should reconcile with `channels_read` after interruptions. The queue holds at most 1,000 events per subscription; overflow cannot be recovered through a cursor. The latest 1,000 event IDs are remembered for producer deduplication, and queued events are also checked. Very old repeated source posts may be delivered again with the same deterministic event ID; receivers must deduplicate.
+These event types do not support replay. Non-null cursors are rejected. Events that occur while expired, disconnected, or while the application-to-queue hook cannot persist are not recoverable through this protocol. Persisted pending events survive process restarts. The queue holds at most 1,000 events per subscription; overflow cannot be recovered through a cursor. The latest 1,000 event IDs are remembered for producer deduplication, and queued events are also checked. Very old repeated source events may be delivered again with the same deterministic event ID; receivers must deduplicate.
 
 ## Callback security and delivery
 
@@ -72,17 +64,15 @@ Run:
 ```sh
 pnpm --filter @autonomo.us/common build
 pnpm --filter @autonomo.us/server build
-pnpm exec vitest run core/server/test/mcp-events.test.ts core/server/test/mcp-events-repository.test.ts core/server/test/mcp-events-transport.test.ts
+pnpm exec vitest run core/server/test/mcp-events-repository.test.ts core/server/test/mcp-events-transport.test.ts
 ```
 
-The integration suite uses the real authenticated HTTP gateway and a real TLS callback receiver with independent HMAC verification, then posts and reads a channel message, retries its nonce, and unsubscribes. Its test adapter maps the validated public destination to the local fixture receiver; production never makes that mapping. The PEM key under `test/fixtures/mcp-events` is a public test-only key. Security tests separately exercise private and mixed DNS addresses, rebinding, challenge failures, URL validation, and key validation. Lifecycle tests cover restart, rotation, expiry, bounded retries, permanent failures, OAuth disconnection and channel membership removal. MongoDB contract tests run when the standard test MongoDB is available (including CI) and otherwise report skipped tests.
+The repository and transport suites cover the subscription store and the pinned callback transport. The PEM key under `test/fixtures/mcp-events` is a public test-only key. Security tests separately exercise private and mixed DNS addresses, rebinding, challenge failures, URL validation, and key validation. Lifecycle tests cover restart, rotation, expiry, bounded retries, permanent failures, and OAuth disconnection. MongoDB contract tests run when the standard test MongoDB is available (including CI) and otherwise report skipped tests.
 
 After deployment by an operator:
 
-1. Connect or rescan the plugin against the Node `/mcp` endpoint and confirm events appear alongside tools.
-2. In ChatGPT Work/Cloud or a dot, ask it to watch a member channel's mentions and specify the desired response.
-3. Confirm subscription verification and creation, then post a matching mention and observe a signed delivery receiving 2xx and the dot waking.
-4. Post a nonmatching channel/thread event, then stop monitoring and confirm no further deliveries.
-5. Exercise refresh across restart, revocation/disconnection, duplicate delivery, and bursts with ChatGPT batching both on and off.
+1. Connect or rescan the plugin against the Node `/mcp` endpoint and confirm `events/list` returns no events.
+2. Confirm a subscribe of any name is rejected, including a name that used to be in the catalog.
+3. Exercise revocation and disconnection against any subscription that was already queued.
 
 A local receiver's 2xx proves transport acceptance, not that ChatGPT ran a task. Live ChatGPT wake-up and batching are deployment acceptance checks; no deployment or live subscription is performed by the test suite.

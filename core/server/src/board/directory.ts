@@ -29,7 +29,7 @@ const canWork = (permissions: readonly AgentTokenPermission[]) =>
 
 /**
  * People are the workspace's members. Agents are the ones that use MCP, by
- * token or OAuth sign-in: an agent with instructions answers in channels and
+ * token or OAuth sign-in: an agent with instructions is stored with a model and
  * has no board tools, so it is not listed.
  */
 export function boardDirectory(

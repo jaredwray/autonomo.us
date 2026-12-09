@@ -108,14 +108,6 @@ export function attentionItems(
 			yours: can.editProxies,
 			severity: "warning",
 		});
-	for (const mention of waiting.mentions)
-		items.push({
-			id: `mention:${mention.channelId}`,
-			text: `${plural(mention.count, "unread mention")} in #${mention.name}`,
-			href: href(`channels/${encodeURIComponent(mention.name)}`),
-			yours: true,
-			severity: "info",
-		});
 	if (waiting.proposals > 0)
 		items.push({
 			id: "proposals",

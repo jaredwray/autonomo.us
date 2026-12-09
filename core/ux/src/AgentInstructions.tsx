@@ -32,7 +32,6 @@ import {
 	fetchRouting,
 	updateBot,
 } from "./api.js";
-import { channelsHash } from "./channels-route.js";
 import { Dropdown } from "./Dropdown.js";
 import { attentionChanged } from "./overview-state.js";
 
@@ -81,7 +80,7 @@ const LIMIT_FIELDS: ReadonlyArray<{
 		key: "repliesPerHour",
 		label: "Replies an hour",
 		max: BOT_LIMITS.maxRepliesPerHour,
-		hint: "A mention past this is skipped, not queued.",
+		hint: "Stored with this agent.",
 	},
 	{
 		key: "tokensPerDay",
@@ -465,9 +464,7 @@ export function InstructionsForm({
 						placeholder="Helper"
 						onChange={(event) => setName(event.target.value)}
 					/>
-					<span className="field-hint">
-						What people type after @ to ask it. Unique in this workspace.
-					</span>
+					<span className="field-hint">Unique in this workspace.</span>
 				</div>
 				<div className="form-field">
 					<label htmlFor={`${id}-instructions`}>Instructions</label>
@@ -526,7 +523,7 @@ export function InstructionsForm({
 						/>
 						{enabled ? "Active" : "Paused"}
 						<span className="field-hint">
-							{enabled ? "Answers when mentioned." : "Answers nothing."}
+							{enabled ? "Active in this workspace." : "Paused."}
 						</span>
 					</label>
 					<label className="failover-enable">
@@ -538,8 +535,8 @@ export function InstructionsForm({
 						Use tools
 					</label>
 					<span className="field-hint">
-						Lets a reply search and write this agent's own Synapse space,
-						propose changes to the shared space, and read its other channels.
+						Lets this agent search and write its own Synapse space and propose
+						changes to the shared space.
 					</span>
 					<label className="failover-enable">
 						<input
@@ -613,8 +610,7 @@ export function InstructionsForm({
 						))}
 					</Dropdown>
 					<span className="field-hint">
-						0 answers people only. Higher values let a chain of agents answer
-						each other that many steps.
+						Stored with this agent. The gateway does not start replies.
 					</span>
 				</div>
 				<fieldset className="token-permission-fields bot-limits">
@@ -890,19 +886,8 @@ function WebRequests({
 	);
 }
 
-function RunsTable({
-	runs,
-	channels,
-}: {
-	runs: BotRun[];
-	channels: ReadonlyMap<string, string>;
-}) {
-	if (!runs.length)
-		return (
-			<p className="card-note">
-				No runs yet. Each mention of this agent in a channel becomes one.
-			</p>
-		);
+function RunsTable({ runs }: { runs: BotRun[] }) {
+	if (!runs.length) return <p className="card-note">No runs yet.</p>;
 	return (
 		<div className="table-scroll">
 			<table className="token-log-table bot-runs">
@@ -910,7 +895,6 @@ function RunsTable({
 					<tr>
 						<th>When</th>
 						<th>Status</th>
-						<th>Channel</th>
 						<th>Model</th>
 						<th>Tokens</th>
 						<th>Details</th>
@@ -918,7 +902,6 @@ function RunsTable({
 				</thead>
 				<tbody>
 					{runs.map((run) => {
-						const channel = channels.get(run.channelId);
 						return (
 							<tr key={run.id}>
 								<td>
@@ -929,7 +912,6 @@ function RunsTable({
 										{RUN_STATUS[run.status]}
 									</span>
 								</td>
-								<td>{channel ? `#${channel}` : "—"}</td>
 								<td>{run.model ?? "—"}</td>
 								<td>{run.usage ? count(run.usage.totalTokens) : "—"}</td>
 								<td>
@@ -961,7 +943,6 @@ export function InstructionsAgent({
 	id,
 	admin,
 	choices,
-	channels,
 	created,
 	onSaved,
 	onDeleted,
@@ -971,8 +952,6 @@ export function InstructionsAgent({
 	/** Whether this person may change the agent. */
 	admin: boolean;
 	choices: ModelChoice[] | null;
-	/** Channel names by id, to name the channel a run was in. */
-	channels: ReadonlyMap<string, string>;
 	/** The agent was made in this visit, so it gets the "what next" line. */
 	created: boolean;
 	onSaved(name: string): void;
@@ -1050,8 +1029,7 @@ export function InstructionsAgent({
 			</div>
 			{created && (
 				<p className="analytics-notice">
-					Next: add it to a channel from the channel's Details, then mention it
-					there. <a href={channelsHash(null)}>Open Channels</a>
+					This agent is ready. It keeps notes in its own Synapse space.
 				</p>
 			)}
 			{admin ? (
@@ -1081,9 +1059,7 @@ export function InstructionsAgent({
 			<div className="section-heading bot-runs-heading">
 				<div>
 					<h3>Recent runs</h3>
-					<p className="card-note">
-						The latest 50 mentions and what came of each, newest first.
-					</p>
+					<p className="card-note">The latest 50 runs, newest first.</p>
 				</div>
 				<button
 					className="button"
@@ -1094,14 +1070,14 @@ export function InstructionsAgent({
 					{loading ? "Loading…" : "Refresh"}
 				</button>
 			</div>
-			<RunsTable runs={bot.runs} channels={channels} />
+			<RunsTable runs={bot.runs} />
 			{admin && (
 				<div className="bot-delete">
 					{confirming ? (
 						<div className="synapse-inline-form">
 							<p>
-								Delete <strong>{bot.name}</strong>? It stays listed in channels
-								it was added to until removed there, and answers nothing.
+								Delete <strong>{bot.name}</strong>? Its Synapse space stays
+								until you remove that separately.
 							</p>
 							<div className="form-actions">
 								<button

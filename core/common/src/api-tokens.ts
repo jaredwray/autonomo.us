@@ -11,8 +11,6 @@ export const API_TOKEN_PERMISSIONS = {
 	"telemetry:read": "Telemetry: Read",
 	"synapse:read": "Synapse: Read",
 	"synapse:edit": "Synapse: Edit",
-	"channels:read": "Channels: Read",
-	"channels:edit": "Channels: Post",
 	"proxies:read": "Proxies: Read",
 	"proxies:edit": "Proxies: Edit",
 	"web:fetch": "Web: Fetch",

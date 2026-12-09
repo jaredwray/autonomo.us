@@ -127,30 +127,24 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 		card().queryByRole("button", { name: "Add anthropic-version" }),
 	).toBeNull();
 	type(card().getByLabelText("Auth key"), "sk-ant-oat01-routine");
-	for (const name of [
-		/^Mentions and replies/,
-		/^New messages/,
-		/^Proposal decisions/,
-	])
-		expect(
-			(card().getByRole("checkbox", { name }) as HTMLInputElement).checked,
-		).toBe(true);
+	expect(
+		(
+			card().getByRole("checkbox", {
+				name: /^Proposal decisions/,
+			}) as HTMLInputElement
+		).checked,
+	).toBe(true);
 	// The rest of the app is offered too, by area, and starts unchecked.
 	const box = (name: RegExp) =>
 		card().getByRole("checkbox", { name }) as HTMLInputElement;
-	for (const name of [
-		/^Channel access/,
-		/^Shared notes/,
-		/^Agent settings/,
-		/^Web access/,
-	])
+	for (const name of [/^Shared notes/, /^Agent settings/, /^Web access/])
 		expect(box(name).checked).toBe(false);
 	fireEvent.click(
 		card().getByRole("button", { name: "Select all This agent events" }),
 	);
 	expect(box(/^Agent settings/).checked).toBe(true);
 	expect(box(/^App sign-ins/).checked).toBe(true);
-	expect(box(/^Channel access/).checked).toBe(false);
+	expect(box(/^Proposal decisions/).checked).toBe(true);
 	fireEvent.click(
 		card().getByRole("button", { name: "Clear This agent events" }),
 	);
@@ -203,12 +197,10 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	expect(
 		card().getByText("Sends anthropic-version. Values are hidden."),
 	).toBeDefined();
-	fireEvent.click(card().getByRole("checkbox", { name: /^New messages/ }));
+	fireEvent.click(card().getByRole("checkbox", { name: /^Shared notes/ }));
 	fireEvent.click(card().getByRole("button", { name: "Save webhook" }));
 	await waitFor(() =>
-		expect(facts(card(), "Wakes on")).toBe(
-			"Mentions and replies, Proposal decisions",
-		),
+		expect(facts(card(), "Wakes on")).toBe("Proposal decisions, Shared notes"),
 	);
 	// The saved headers and key were kept.
 	expect(facts(card(), "Headers")).toBe("anthropic-version");
@@ -216,7 +208,7 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	const history = within(screen.getByRole("region", { name: "History" }));
 	expect(
 		await history.findByText(
-			"Webhook changed: wakes on mentions and replies, proposal decisions.",
+			"Webhook changed: wakes on proposal decisions, shared notes.",
 		),
 	).toBeDefined();
 

@@ -23,11 +23,11 @@ Official documentation consulted 2026-11-16:
 
 A Workers Cron Trigger calls the same DO every minute, independently of user traffic. It starts a sleeping/stopped container, waits for authenticated readiness at `GET /_internal/maintenance/ready` on the existing API listener (port 3000), then awaits bot/webhook recovery, a bounded MCP sweep, and all background work. All HTTP traffic uses one Fastify server and one port. Maintenance routes enforce a separate high-entropy token in constant time and reject every request marked as public ingress. Concurrent control sweeps coalesce.
 
-Node post-message delivery still starts promptly. Container mode disables detached 30-second interval sweeps: mutating HTTP requests arm a durable alarm before forwarding and re-arm after response headers, and that alarm only drains already-running background work (including bot reply chains) through the maintenance routes before the DO can become inactive. Public GET/HEAD/OPTIONS requests do not arm alarms. Request drains perform no initialization or recovery scans; only cron scans persisted queues. A post-response alarm-write failure is logged without masking a committed API response, and cron remains the independent recovery path. The maintenance invocation allows up to 14 minutes within the platform's scheduled/alarm execution budget. A 45-second inactivity timeout permits sleep only after those invocations finish. Standalone Node keeps its existing interval sweeps. Missed ticks, cold starts, capacity and outages can delay work: there is no hard one-minute SLA. A failed cron invocation rejects with a sanitized error; subsequent ticks revisit persisted Mongo work. Monitor scheduled failures and queue age/attempt counts without exporting callback URLs, bodies or signing keys. A successful sweep does not mean all callbacks returned 2xx.
+Node post-message delivery still starts promptly. Container mode disables detached 30-second interval sweeps: mutating HTTP requests arm a durable alarm before forwarding and re-arm after response headers, and that alarm only drains already-running background work (including queued webhook and MCP event work) through the maintenance routes before the DO can become inactive. Public GET/HEAD/OPTIONS requests do not arm alarms. Request drains perform no initialization or recovery scans; only cron scans persisted queues. A post-response alarm-write failure is logged without masking a committed API response, and cron remains the independent recovery path. The maintenance invocation allows up to 14 minutes within the platform's scheduled/alarm execution budget. A 45-second inactivity timeout permits sleep only after those invocations finish. Standalone Node keeps its existing interval sweeps. Missed ticks, cold starts, capacity and outages can delay work: there is no hard one-minute SLA. A failed cron invocation rejects with a sanitized error; subsequent ticks revisit persisted Mongo work. Monitor scheduled failures and queue age/attempt counts without exporting callback URLs, bodies or signing keys. A successful sweep does not mean all callbacks returned 2xx.
 
 The control sweep attempts at most one queued event for each of up to 50 due subscriptions. The normal Node sweep can drain more. MongoDB CAS leases coordinate these and other replicas. After a crash, the 60-second lease expires and a later sweep retries the stable event ID/body. A callback might have accepted just before the crash, so delivery is at least once and receivers must deduplicate. Existing backoff, six-attempt limit, expiry, subscription authorization and revocation checks remain intact.
 
-The existing enqueue hook is not a transactional outbox: messages whose hook fails before queue persistence cannot be recovered by this migration. MCP Events has no replay cursor. Reconcile with `channels_read` after interruptions; the existing queue limit and bounded deduplication window still apply. See [MCP Events](MCP-EVENTS.md).
+The existing enqueue hook is not a transactional outbox: messages whose hook fails before queue persistence cannot be recovered by this migration. MCP Events has no replay cursor. The catalog is empty, so nothing new is queued; a delivery already stored still drains. The existing queue limit and bounded deduplication window still apply. See [MCP Events](MCP-EVENTS.md).
 
 The DO checks the running image digest and runtime-settings fingerprint. On a change it signals SIGTERM, waits up to 20 seconds, then forces termination if necessary. Node has a 15-second graceful-close deadline. Requests can see temporary 503s during replacement; the edge never retries application POSTs that might have committed. Secret changes replace the old process on its next invocation; raw settings are not stored or logged by the DO. Startup fails closed without MongoDB, HTTPS public origin and a control token. Readiness coalesces concurrent initialization, caches success for five seconds, and uses ten-second probes so successful database operations are not discarded by a shorter deadline. Public `/health` and `/healthz` retain their response contract.
 
@@ -159,13 +159,11 @@ Local/CI checks: `pnpm lint`, `pnpm build`, `pnpm test:ci`, legacy `pnpm test:wo
 
 After an approved deployment, collect credential-free evidence:
 
-- Connected `/mcp` initialization advertises `capabilities.events`; authenticated `events/list` returns definitions.
+- Connected `/mcp` initialization advertises `capabilities.events`; authenticated `events/list` returns no definitions.
 - Dashboard sessions, existing API routes, OAuth discovery/authorization/token refresh and model streaming retain behavior on the same origin.
-- ChatGPT's actual callback echoes the signed challenge and subscription succeeds with its supplied secret.
-- A matching **#general** message produces an accepted signed event **and the intended dot actually wakes**. HTTP 2xx alone is insufficient.
-- Nonmatching channel/thread/filter events do not wake it, and unsubscribe stops later deliveries.
-- Sleep/restart with queued work recovers through cron without incoming HTTP; refresh works and duplicate delivery does not repeat actions.
-- OAuth/token revocation or channel membership removal stops queued delivery. Invalid signatures and failed callbacks behave as specified.
+- A subscribe of any name is rejected. A delivery already queued still uses the signed callback.
+- Sleep/restart with queued work recovers through cron without incoming HTTP; duplicate delivery does not repeat actions.
+- OAuth or token revocation stops queued delivery. Invalid signatures and failed callbacks behave as specified.
 
 Do not claim end-to-end success before those observations. Provisioning, deployed network validation and ChatGPT/dot wake testing remain operator acceptance work until performed.
 
@@ -186,8 +184,7 @@ retained Worker does not share probe I/O between request scopes.
 
 The deployment check now requires `synapse.ready: true`, and the built-image
 smoke verifies it before and after restart. Container routing readiness remains
-independent: a Synapse outage does not disable otherwise-working channels or
-authentication. Health readiness does not prove every query, write or permission
+independent: a Synapse outage does not disable authentication. Health readiness does not prove every query, write or permission
 works; it is a bounded collection/initialization check.
 
 In Cloudflare **Container logs** (the Node process), filter for
@@ -227,7 +224,7 @@ the process, so one slow first connection on a cold start left that store broken
 until the container next slept or was replaced:
 
 - Synapse's own client: `synapse.storage_failed` with `MongoTopologyClosedError`
-  and a `durationMs` near zero, while Channels and the MongoDB ping succeed.
+  and a `durationMs` near zero, while the MongoDB ping succeeds.
 - The control-plane client: readiness never passes, and the edge answers every
   API request with 503 "The API is temporarily unavailable."
 - The telemetry client: usage stays in memory and the dashboard reports

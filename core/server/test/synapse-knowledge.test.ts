@@ -2,7 +2,6 @@ import type { SynapseActor } from "@autonomo.us/common";
 import { MongoClient } from "mongodb";
 import { afterAll, describe, expect, it } from "vitest";
 import { captureInput, titleFrom } from "../src/synapse/capture.js";
-import { statedStatus } from "../src/synapse/commitments.js";
 import {
 	appendSectionLine,
 	contentHash,
@@ -452,7 +451,6 @@ describe("long lines", () => {
 			passagesOf(`## Evidence\n${line}`);
 			parseEvidence(`## Evidence\n${line}`);
 			withoutSections(`${line}\n## Mentions\n${line}`, ["Mentions"]);
-			statedStatus(`[[A]]${line}`, "A");
 			titleFrom(line);
 		}
 		expect(performance.now() - started).toBeLessThan(2000);
@@ -934,24 +932,6 @@ describe("retrieval", () => {
 });
 
 describe("commitments", () => {
-	it("reads a status only from words beside the commitment's link", () => {
-		const title = "Ship pricing page";
-		const said = (line: string) => statedStatus(line, title);
-		expect(said("[[Ship pricing page]] is done")).toBe("done");
-		expect(said("[[ship pricing page|the page]] shipped ✅")).toBe("done");
-		expect(said("Done: [[Ship pricing page]]")).toBe("done");
-		expect(said("- ✅ done - [[Ship pricing page]]")).toBe("done");
-		expect(said("[[Ship pricing page]]: blocked on legal")).toBe("blocked");
-		expect(said("[[Ship pricing page]] is now unblocked")).toBe("open");
-		expect(said("[[Ship pricing page]] was cancelled")).toBe("cancelled");
-		expect(said("[[Ship pricing page]] will be done by Friday")).toBeNull();
-		expect(said("[[Ship pricing page]] is not done")).toBeNull();
-		expect(said("Is [[Ship pricing page]] done?")).toBeNull();
-		expect(said("[[Ship pricing page]] donezo")).toBeNull();
-		expect(said("[[Other]] is done, see [[Ship pricing page]]")).toBeNull();
-		expect(said("done")).toBeNull();
-	});
-
 	it("keeps obligations with an owner, a due date, a status, and what they rest on", async () => {
 		const { synapse, commitments, set } = start("2026-11-18T14:05:00Z");
 		await synapse.createNote(
@@ -1110,70 +1090,6 @@ describe("commitments", () => {
 			user,
 		);
 		expect(done).toMatchObject({ status: "done", overdue: false });
-	});
-
-	it("updates commitments from channel messages, once, and only on a person's word", async () => {
-		const { synapse, commitments } = start("2026-11-18T14:05:00Z");
-		await commitments.create(
-			"shared",
-			{ title: "Ship pricing page", owner: "Ada", evidence: "channel:c1#1" },
-			user,
-		);
-		await synapse.createNote("shared", { title: "Billing rewrite" }, user);
-		const message = (
-			seq: number,
-			body: string,
-			kind: "user" | "agent" = "user",
-		) => ({
-			channelId: "c1",
-			channelName: "launch",
-			seq,
-			body,
-			author: {
-				kind,
-				id: kind === "user" ? "u2" : "bot",
-				name: kind === "user" ? "Ada" : "Bot",
-			},
-		});
-		expect(
-			await commitments.onMessage("shared", message(2, "No links here.")),
-		).toEqual([]);
-		expect(
-			await commitments.onMessage(
-				"shared",
-				message(3, "[[Billing rewrite]] is done"),
-			),
-		).toEqual([]);
-		// An agent's message is recorded, and decides nothing.
-		const [noted] = await commitments.onMessage(
-			"shared",
-			message(4, "[[Ship pricing page]] is done", "agent"),
-		);
-		expect(noted).toMatchObject({
-			status: "open",
-			evidence: ["channel:c1#1", "channel:c1#4"],
-		});
-		const [done] = await commitments.onMessage(
-			"shared",
-			message(5, "Morning!\n[[Ship pricing page]] is done, live since 9."),
-		);
-		expect(done).toMatchObject({
-			status: "done",
-			evidence: ["channel:c1#1", "channel:c1#4", "channel:c1#5"],
-		});
-		const before = await synapse.getNote("shared", "Ship pricing page");
-		expect(before.body.split("\n").at(-1)).toBe(
-			"- 2026-11-18 14:05 Status: Open to Done (message, channel:c1#5, Ada): In #launch: [[Ship pricing page]] is done, live since 9.",
-		);
-		expect(before.updatedBy).toEqual({ kind: "user", id: "u2", name: "Ada" });
-		// A replayed message changes nothing.
-		await commitments.onMessage(
-			"shared",
-			message(5, "Morning!\n[[Ship pricing page]] is done, live since 9."),
-		);
-		expect(
-			(await synapse.getNote("shared", "Ship pricing page")).revision,
-		).toBe(before.revision);
 	});
 });
 

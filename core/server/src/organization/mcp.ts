@@ -67,8 +67,7 @@ export function organizationToolSet(service: OrganizationService): McpToolSet {
 							type: "array",
 							items: { type: "object" },
 							maxItems: 12,
-							description:
-								"Objects with label and ref. Use work:<source-id> or channel:<channel-id>:<message-id>.",
+							description: "Objects with label and ref. Use work:<source-id>.",
 						},
 					},
 					["decisionKey", "sourceWorkId", "sourceRevision", "question"],

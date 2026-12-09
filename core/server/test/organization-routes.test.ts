@@ -14,7 +14,7 @@ afterEach(async () => {
 it("uses authenticated workspace roles and live grants across REST and MCP, including same-ID lookups across workspaces", async () => {
 	const a = await startChannels(closers);
 	const base = `/v1/${a.workspaceId}/organization`;
-	const apiKey = await a.apiToken(["channels:read"]);
+	const apiKey = await a.apiToken(["synapse:read"]);
 	const member = await a.join("member@studio.example");
 	expect(
 		(await a.refused("GET", `${base}/branch`, { token: apiKey })).status,
@@ -77,12 +77,7 @@ it("uses authenticated workspace roles and live grants across REST and MCP, incl
 			deadlineMinutes: 30,
 		},
 	});
-	const source = await a.createChannel("cuts");
-	await a.addAgent(source.id, requester.id, "read");
-	const cut = await a.post(source.id, "Rejected cut, synthetic evidence.");
-	const evidence = [
-		{ label: "Rejected cut", ref: `channel:${source.id}:${cut.id}` },
-	];
+	const evidence = [{ label: "Rejected cut", ref: "work:shot-014-cut" }];
 	const caseArgs = {
 		evidence,
 		decisionKey: "continuity",
@@ -99,14 +94,6 @@ it("uses authenticated workspace roles and live grants across REST and MCP, incl
 	).data;
 	expect(c.requester.id).toBe(requester.id);
 	expect(c.evidence).toEqual(evidence);
-	expect(
-		(
-			await a.tool<DecisionCase>(owner.secret, "organization_read_case", {
-				caseId: c.id,
-			})
-		).data.evidence,
-	).toEqual([]);
-	await a.addAgent(source.id, owner.id, "read");
 	expect(
 		(
 			await a.tool<DecisionCase>(owner.secret, "organization_read_case", {

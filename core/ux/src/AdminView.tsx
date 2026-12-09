@@ -1,8 +1,4 @@
-import type {
-	ChannelSummary,
-	CurrentSession,
-	WorkspaceAccess,
-} from "@autonomo.us/common";
+import type { CurrentSession, WorkspaceAccess } from "@autonomo.us/common";
 import { useEffect } from "react";
 import { AgentsView } from "./AgentsView.js";
 import { ApiTokensView } from "./ApiTokensView.js";
@@ -36,7 +32,6 @@ export function AdminView({
 	user,
 	workspace,
 	workspaces,
-	channels,
 	siteRequests,
 	onWorkspacesChanged,
 }: {
@@ -46,8 +41,6 @@ export function AdminView({
 	/** The selected workspace, or null for someone who can open none. */
 	workspace: WorkspaceAccess | null;
 	workspaces: WorkspaceAccess[];
-	/** The workspace's open channels, for the Agents tab. */
-	channels: ChannelSummary[] | null;
 	/** Site requests the person can decide, counted on the Agents tab. */
 	siteRequests?: Attention;
 	/** Called after a workspace is created, renamed, archived, or unarchived. */
@@ -117,11 +110,7 @@ export function AdminView({
 				    is on screen. Keyed by workspace, so a response for the
 				    previous workspace can never land here. */}
 				{tab === "agents" && workspace ? (
-					<AgentsView
-						key={workspace.id}
-						workspace={workspace}
-						channels={channels}
-					/>
+					<AgentsView key={workspace.id} workspace={workspace} />
 				) : tab === "service-accounts" && workspace ? (
 					<ApiTokensView key={workspace.id} workspace={workspace} />
 				) : tab === "workspaces" ? (

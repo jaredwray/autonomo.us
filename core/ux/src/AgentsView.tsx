@@ -5,7 +5,6 @@ import type {
 	AgentToken,
 	AgentTokenSecret,
 	AgentTokenSettings,
-	ChannelSummary,
 	WorkspaceAccess,
 } from "@autonomo.us/common";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -42,7 +41,7 @@ const KIND_CHOICES: ReadonlyArray<{
 	{
 		kind: "instructions",
 		title: "With instructions",
-		text: "The gateway runs it. It answers in channels when someone mentions it, using a model from this workspace.",
+		text: "The gateway stores its instructions and a model from this workspace, and gives it a Synapse space.",
 	},
 	{
 		kind: "oauth",
@@ -77,14 +76,7 @@ function summaryLine(agent: AgentSummary) {
 		: grants;
 }
 
-export function AgentsView({
-	workspace,
-	channels,
-}: {
-	workspace: WorkspaceAccess;
-	/** The workspace's open channels, to name the channel a run was in. */
-	channels: ChannelSummary[] | null;
-}) {
+export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 	// An agent acts in this workspace, so its admins manage every kind.
 	const admin = workspace.role === "admin";
 	const [route, setRoute] = useState(() =>
@@ -236,9 +228,6 @@ export function AgentsView({
 		navigate(next);
 	};
 
-	const channelNames = new Map(
-		channels?.map((channel) => [channel.id, channel.name]),
-	);
 	const agent = list?.agents.find((item) => item.id === id) ?? null;
 	const token = settings?.tokens.find((item) => item.id === id) ?? null;
 	const history =
@@ -251,9 +240,9 @@ export function AgentsView({
 				<div>
 					<h2>Agents</h2>
 					<p className="page-description">
-						An agent takes part in this workspace's channels and has its own
-						Synapse space. The gateway runs one from instructions, or an MCP app
-						connects as one by signing in or with a token.
+						An agent takes part in this workspace and has its own Synapse space.
+						The gateway stores one from instructions, or an MCP app connects as
+						one by signing in or with a token.
 					</p>
 					{!admin && (
 						<p className="page-description">
@@ -328,7 +317,7 @@ export function AgentsView({
 						>
 							{list ? (
 								admin ? (
-									"No agents yet. Create one to take part in your channels."
+									"No agents yet. Create one to work in this workspace."
 								) : (
 									"No agents yet. A workspace admin can create one."
 								)
@@ -433,7 +422,6 @@ export function AgentsView({
 							id={agent.id}
 							admin={admin}
 							choices={choices}
-							channels={channelNames}
 							created={created === agent.id}
 							onError={setError}
 							onSaved={(name) => changed(`Saved ${name}.`)}
@@ -482,9 +470,8 @@ export function AgentsView({
 										{list?.agents.length ? "Pick an agent" : "How agents work"}
 									</h2>
 									<p className="card-note">
-										An agent is a participant with a name: people add it to
-										channels and mention it there, and it keeps notes in its own
-										Synapse space. There are three ways to make one.
+										An agent is a participant with a name. It keeps notes in its
+										own Synapse space. There are three ways to make one.
 									</p>
 									<dl className="agent-kinds">
 										{KIND_CHOICES.map((choice) => (
