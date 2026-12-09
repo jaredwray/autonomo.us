@@ -87,6 +87,28 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		await expect.poll(fits).toBe(true);
 		await page.keyboard.press("Escape");
 		await expect(panel).toBeHidden();
+
+		// A thread opens beside its list the way a card does, and fits too.
+		const opened = await gateway.inject({
+			method: "POST",
+			url: `/v1/${workspaceId}/board/threads`,
+			headers: { authorization },
+			payload: {
+				subject: "Which budget line covers the reshoot?",
+				text: "A long enough first message to wrap on a phone screen, twice over.",
+				card: "B-2",
+			},
+		});
+		expect(opened.statusCode, opened.body).toBe(201);
+		await page.goto(`/#/w/${workspaceId}/board/threads/T-1`);
+		const thread = page.getByRole("complementary", { name: "Thread T-1" });
+		await expect(
+			thread.getByRole("heading", {
+				name: "Which budget line covers the reshoot?",
+			}),
+		).toBeFocused();
+		await expect(thread.getByLabel("Message", { exact: true })).toBeVisible();
+		await expect.poll(fits).toBe(true);
 	} finally {
 		gateway.server.closeAllConnections();
 		await gateway.close();

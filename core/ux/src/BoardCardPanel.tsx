@@ -6,27 +6,41 @@ import {
 	type BoardAssignee,
 	type BoardCard,
 	type BoardColumn,
+	type BoardThreadSummary,
 	boardClaimHeld,
+	type LoopRun,
 } from "@autonomo.us/common";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+	type FormEvent,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	answerBoardCard,
 	deleteBoardCard,
 	fetchBoardCard,
+	fetchBoardThreads,
+	loopsRequest,
 	moveBoardCard,
 	noteBoardCard,
 	updateBoardCard,
 } from "./api.js";
+import { NewThreadForm } from "./BoardThreads.js";
 import {
 	assigneeOptions,
 	assigneeRef,
 	assigneeValue,
 	Who,
 } from "./BoardWho.js";
+import { boardTabHash } from "./board-route.js";
 import { Dropdown } from "./Dropdown.js";
 import { ago, dateTime } from "./dashboard-format.js";
 import { Icon } from "./Icons.js";
 import { LoadingBanner } from "./LoadingBanner.js";
+import { RunAction } from "./LoopActivity.js";
+import { loopLink } from "./loops-state.js";
 
 const errorText = (cause: unknown, fallback: string) =>
 	cause instanceof Error ? cause.message : fallback;
@@ -75,19 +89,235 @@ function claimText(card: BoardCard, now: number): string {
 }
 
 /**
+ * What a loop card's run is at: the loop, the step, its ceiling and evidence,
+ * the decision it waits on, and the step's own controls for its person.
+ */
+function LoopStep({
+	workspace,
+	card,
+	userId,
+	onRunChanged,
+}: {
+	workspace: string;
+	card: BoardCard;
+	userId: string;
+	onRunChanged(): void;
+}) {
+	const loop = card.loop;
+	const mine =
+		loop?.status === "active" &&
+		card.assignee?.kind === "user" &&
+		card.assignee.id === userId;
+	const [run, setRun] = useState<LoopRun | null>(null);
+	const [revision, setRevision] = useState(0);
+	const runPath = loop
+		? `/${encodeURIComponent(loop.loopId)}/runs/${encodeURIComponent(loop.runId)}`
+		: null;
+	// Read the run again after a change here and whenever the card moves on.
+	const runKey =
+		mine && runPath ? `${runPath}#${revision}#${loop?.runRevision}` : null;
+	useEffect(() => {
+		if (!runKey) return;
+		const controller = new AbortController();
+		loopsRequest<LoopRun>(workspace, runKey.split("#")[0], {
+			signal: controller.signal,
+		})
+			.then(setRun)
+			.catch(() => {});
+		return () => controller.abort();
+	}, [runKey, workspace]);
+	if (!loop) return null;
+	const status =
+		loop.status === "active"
+			? null
+			: loop.status === "completed"
+				? "The run finished."
+				: loop.status === "failed"
+					? "Verification failed. The run ended."
+					: "Changes were requested. The run ended.";
+	return (
+		<section aria-labelledby="board-loop-heading" className="board-loop-step">
+			<h3 id="board-loop-heading">Loop step</h3>
+			<dl className="board-meta">
+				<dt>Loop</dt>
+				<dd>
+					<a href={loopLink(workspace, loop.loopId)}>{loop.loopName}</a>
+				</dd>
+				<dt>Work</dt>
+				<dd>
+					{loop.workId} · {loop.workRevision}
+				</dd>
+				{loop.step && (
+					<>
+						<dt>Step</dt>
+						<dd>
+							{loop.step.index} of {loop.step.of}: {loop.step.name}
+						</dd>
+					</>
+				)}
+				{loop.step?.maxCostCents !== undefined && (
+					<>
+						<dt>Ceiling</dt>
+						<dd>${(loop.step.maxCostCents / 100).toFixed(2)} USD</dd>
+					</>
+				)}
+				{loop.evidence && (
+					<>
+						<dt>Evidence</dt>
+						<dd>
+							<code>{loop.evidence}</code>
+						</dd>
+					</>
+				)}
+				{loop.caseId && loop.step?.kind === "decision" && (
+					<>
+						<dt>Decision</dt>
+						<dd>
+							<a href={loopLink(workspace, "decisions", "cases", loop.caseId)}>
+								Open the decision
+							</a>
+						</dd>
+					</>
+				)}
+			</dl>
+			{status && <p className="card-note">{status}</p>}
+			{mine && run && (
+				<RunAction
+					workspace={workspace}
+					run={run}
+					userId={userId}
+					refresh={() => {
+						setRevision((v) => v + 1);
+						onRunChanged();
+					}}
+				/>
+			)}
+		</section>
+	);
+}
+
+/** A card's threads, and starting one about it. */
+function CardThreads({
+	workspace,
+	card,
+	assignees,
+	refreshMs,
+	onAssignees,
+	onChanged,
+}: {
+	workspace: string;
+	card: string;
+	assignees: BoardAssignee[];
+	refreshMs: number;
+	onAssignees(): void;
+	onChanged(): void;
+}) {
+	const [threads, setThreads] = useState<BoardThreadSummary[] | null>(null);
+	const [starting, setStarting] = useState(false);
+	const load = useCallback(
+		(signal?: AbortSignal) =>
+			fetchBoardThreads({ card, status: "all" }, signal)
+				.then((result) => setThreads(result.threads))
+				.catch(() => {}),
+		[card],
+	);
+	useEffect(() => {
+		const controller = new AbortController();
+		void load(controller.signal);
+		const timer = window.setInterval(() => {
+			if (!document.hidden) void load();
+		}, refreshMs);
+		return () => {
+			controller.abort();
+			window.clearInterval(timer);
+		};
+	}, [load, refreshMs]);
+	return (
+		<section aria-labelledby="board-threads-heading">
+			<div className="section-heading">
+				<h3 id="board-threads-heading">Threads</h3>
+				{!starting && (
+					<button
+						type="button"
+						className="button"
+						onClick={() => {
+							onAssignees();
+							setStarting(true);
+						}}
+					>
+						Start a thread
+					</button>
+				)}
+			</div>
+			{starting && (
+				<NewThreadForm
+					assignees={assignees}
+					card={card}
+					onClose={() => setStarting(false)}
+					onOpened={(thread) => {
+						setStarting(false);
+						onChanged();
+						window.location.hash = boardTabHash(
+							workspace,
+							"threads",
+							thread.id,
+						);
+					}}
+				/>
+			)}
+			{threads && threads.length > 0 ? (
+				<ul className="board-card-threads">
+					{threads.map((thread) => (
+						<li key={thread.id}>
+							<a href={boardTabHash(workspace, "threads", thread.id)}>
+								{thread.subject}
+							</a>{" "}
+							<span className="board-card-status">
+								{thread.status === "resolved" ? "Resolved" : "Open"}
+							</span>
+							{thread.unread > 0 && (
+								<span
+									className={`board-count${thread.mentioned ? " attention" : ""}`}
+								>
+									{thread.unread}
+									<span className="visually-hidden"> unread</span>
+								</span>
+							)}
+						</li>
+					))}
+				</ul>
+			) : (
+				threads && <p className="card-note">No threads about this card yet.</p>
+			)}
+		</section>
+	);
+}
+
+/**
  * One card, opened beside the board: its brief, who holds it, the question
  * it waits on, and its activity, with everything a person can do to it.
  */
 export function BoardCardPanel({
 	id,
+	workspace,
+	userId,
 	revision,
 	assignees,
+	refreshMs,
 	canDelete,
+	onAssignees,
 	onChanged,
+	onThreadsChanged,
 	onDeleted,
 	onClose,
 }: {
 	id: string;
+	workspace: string;
+	/** The person looking. */
+	userId: string;
+	refreshMs: number;
+	onAssignees(): void;
+	onThreadsChanged(): void;
 	/** The card's revision as the board last listed it, or null when it does not. */
 	revision: number | null;
 	assignees: BoardAssignee[];
@@ -280,52 +510,68 @@ export function BoardCardPanel({
 							<h2 ref={heading} tabIndex={-1} className="board-panel-title">
 								{card.title}
 							</h2>
-							<div className="board-panel-actions">
-								<div className="form-field">
-									<label htmlFor="board-move">Column</label>
-									<Dropdown
-										id="board-move"
-										value={card.column}
-										disabled={busy}
-										onValueChange={(column) =>
-											void run(
-												(current) =>
-													moveBoardCard(id, {
-														expectedRevision: current.revision,
-														column: column as BoardColumn,
-													}),
-												"Could not move the card.",
-											)
-										}
-									>
-										{BOARD_COLUMN_ORDER.map((column) => (
-											<option key={column} value={column}>
-												{BOARD_COLUMNS[column]}
-											</option>
-										))}
-									</Dropdown>
+							{card.loop ? (
+								<LoopStep
+									workspace={workspace}
+									card={card}
+									userId={userId}
+									onRunChanged={() => {
+										void fetchBoardCard(id)
+											.then((next) => {
+												setCard(next);
+												onChanged(next);
+											})
+											.catch(() => {});
+									}}
+								/>
+							) : (
+								<div className="board-panel-actions">
+									<div className="form-field">
+										<label htmlFor="board-move">Column</label>
+										<Dropdown
+											id="board-move"
+											value={card.column}
+											disabled={busy}
+											onValueChange={(column) =>
+												void run(
+													(current) =>
+														moveBoardCard(id, {
+															expectedRevision: current.revision,
+															column: column as BoardColumn,
+														}),
+													"Could not move the card.",
+												)
+											}
+										>
+											{BOARD_COLUMN_ORDER.map((column) => (
+												<option key={column} value={column}>
+													{BOARD_COLUMNS[column]}
+												</option>
+											))}
+										</Dropdown>
+									</div>
+									<div className="form-field">
+										<label htmlFor="board-assignee">Assignee</label>
+										<Dropdown
+											id="board-assignee"
+											value={assigneeValue(card.assignee)}
+											disabled={busy}
+											onValueChange={(value) =>
+												void run(
+													(current) =>
+														updateBoardCard(id, {
+															expectedRevision: current.revision,
+															assignee: assigneeRef(value),
+														}),
+													"Could not assign the card.",
+												)
+											}
+										>
+											{assigneeOptions(assignees, card.assignee)}
+										</Dropdown>
+									</div>
 								</div>
-								<div className="form-field">
-									<label htmlFor="board-assignee">Assignee</label>
-									<Dropdown
-										id="board-assignee"
-										value={assigneeValue(card.assignee)}
-										disabled={busy}
-										onValueChange={(value) =>
-											void run(
-												(current) =>
-													updateBoardCard(id, {
-														expectedRevision: current.revision,
-														assignee: assigneeRef(value),
-													}),
-												"Could not assign the card.",
-											)
-										}
-									>
-										{assigneeOptions(assignees, card.assignee)}
-									</Dropdown>
-								</div>
-							</div>
+							)}
 							<dl className="board-meta">
 								<dt>Created by</dt>
 								<dd>
@@ -343,19 +589,21 @@ export function BoardCardPanel({
 							<section aria-labelledby="board-brief-heading">
 								<div className="section-heading">
 									<h3 id="board-brief-heading">Brief</h3>
-									<button
-										type="button"
-										className="button"
-										disabled={busy}
-										onClick={() => {
-											setTitle(card.title);
-											setBrief(card.brief);
-											setDraftOf({ title: card.title, brief: card.brief });
-											setEditing(true);
-										}}
-									>
-										Edit
-									</button>
+									{!card.loop && (
+										<button
+											type="button"
+											className="button"
+											disabled={busy}
+											onClick={() => {
+												setTitle(card.title);
+												setBrief(card.brief);
+												setDraftOf({ title: card.title, brief: card.brief });
+												setEditing(true);
+											}}
+										>
+											Edit
+										</button>
+									)}
 								</div>
 								{card.brief ? (
 									<p className="board-brief">{card.brief}</p>
@@ -365,7 +613,7 @@ export function BoardCardPanel({
 							</section>
 						</>
 					)}
-					{card.question && (
+					{card.question && !card.loop && (
 						<form
 							className="board-question"
 							aria-labelledby="board-question-heading"
@@ -421,6 +669,14 @@ export function BoardCardPanel({
 							</div>
 						</form>
 					)}
+					<CardThreads
+						workspace={workspace}
+						card={id}
+						assignees={assignees}
+						refreshMs={refreshMs}
+						onAssignees={onAssignees}
+						onChanged={onThreadsChanged}
+					/>
 					<section aria-labelledby="board-activity-heading">
 						<h3 id="board-activity-heading">Activity</h3>
 						<ol className="board-activity">

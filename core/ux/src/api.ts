@@ -23,6 +23,9 @@ import type {
 	Board,
 	BoardAssignees,
 	BoardCard,
+	BoardThread,
+	BoardThreadSummary,
+	BoardThreads,
 	BotDetails,
 	BotList,
 	BotWebRequest,
@@ -54,6 +57,8 @@ import type {
 	MoveBoardCardRequest,
 	OAuthSignIn,
 	OAuthSignInDecision,
+	OpenBoardThreadRequest,
+	PostBoardThreadMessageRequest,
 	ProviderSettings,
 	ProxyConnection,
 	ProxyList,
@@ -116,6 +121,7 @@ import type {
 	UpdateVideoLimitRequest,
 	UpdateVideoPolicyRequest,
 	UpdateWebPolicyRequest,
+	UpdateWorkspaceFeaturesRequest,
 	UpdateWorkspaceRequest,
 	UsageAnalytics,
 	VideoConnection,
@@ -606,6 +612,17 @@ export function updateWorkspace(
 	input: UpdateWorkspaceRequest,
 ): Promise<WorkspaceDetails> {
 	return postJson(`/v1/workspaces/${encodeURIComponent(id)}`, "PATCH", input);
+}
+/** Turns a workspace feature, such as loops, on or off. */
+export function setWorkspaceFeatures(
+	id: string,
+	input: UpdateWorkspaceFeaturesRequest,
+): Promise<WorkspaceDetails> {
+	return postJson(
+		`/v1/workspaces/${encodeURIComponent(id)}/features`,
+		"PUT",
+		input,
+	);
 }
 export function setWorkspaceArchived(
 	id: string,
@@ -1263,6 +1280,62 @@ export function noteBoardCard(id: string, text: string): Promise<BoardCard> {
 }
 export function deleteBoardCard(id: string): Promise<void> {
 	return apiRequest(cardPath(id), { method: "DELETE" });
+}
+
+const threadPath = (id: string, path = "") =>
+	boardPath(`/threads/${encodeURIComponent(id)}${path}`);
+export function fetchBoardThreads(
+	filter: {
+		card?: string;
+		status?: "open" | "resolved" | "all";
+		mine?: boolean;
+	} = {},
+	signal?: AbortSignal,
+): Promise<BoardThreads> {
+	const query = new URLSearchParams();
+	if (filter.card) query.set("card", filter.card);
+	if (filter.status) query.set("status", filter.status);
+	if (filter.mine) query.set("mine", "true");
+	const search = query.toString();
+	return apiRequest(boardPath(`/threads${search ? `?${search}` : ""}`), {
+		signal,
+	});
+}
+export function fetchBoardThread(
+	id: string,
+	signal?: AbortSignal,
+): Promise<BoardThread> {
+	return apiRequest(threadPath(id), { signal });
+}
+export function openBoardThread(
+	input: OpenBoardThreadRequest,
+): Promise<BoardThread> {
+	return apiRequest(boardPath("/threads"), { method: "POST", body: input });
+}
+export function postBoardThreadMessage(
+	id: string,
+	input: PostBoardThreadMessageRequest,
+): Promise<BoardThread> {
+	return apiRequest(threadPath(id, "/messages"), {
+		method: "POST",
+		body: input,
+	});
+}
+export function markBoardThreadRead(id: string, seq: number): Promise<void> {
+	return apiRequest(threadPath(id, "/read"), {
+		method: "POST",
+		body: { seq },
+	});
+}
+export function changeBoardThread(
+	id: string,
+	action: "resolve" | "reopen" | "continue",
+	note?: string,
+): Promise<BoardThreadSummary> {
+	return apiRequest(threadPath(id, `/${action}`), {
+		method: "POST",
+		body: note ? { note } : {},
+	});
 }
 
 export function loopsRequest<T>(

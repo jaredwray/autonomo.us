@@ -34,8 +34,20 @@ const date = (value: string | null) =>
 const errorText = (cause: unknown, fallback: string) =>
 	cause instanceof Error ? cause.message : fallback;
 
+const LOOPS_OFF_HINT =
+	" Loops are off for this workspace, so these tools are hidden from the agent.";
+/**
+ * The agent token settings for a workspace with loops off: the loops grants
+ * stay selectable and say that their tools are hidden.
+ */
+export function agentTokenConfigFor(
+	loopsOn: boolean,
+): TokenViewConfig<AgentTokenPermission> {
+	return loopsOn ? agentTokenConfig : loopsOffConfig;
+}
+
 /** How agent tokens are created and changed, and what their grants mean. */
-export const agentTokenConfig: TokenViewConfig<AgentTokenPermission> = {
+const agentTokenSettings: TokenViewConfig<AgentTokenPermission> = {
 	title: "Agents",
 	tokenLabel: "agent",
 	description: "",
@@ -56,7 +68,7 @@ export const agentTokenConfig: TokenViewConfig<AgentTokenPermission> = {
 			resource: "board",
 			label: "Board",
 			choices: [...BOARD_AGENT_PERMISSIONS],
-			hint: "Read lets this agent see every card on the workspace's board. Work cards lets it be given cards, and claim, move, create, and note them; without Read it sees only the cards assigned to it.",
+			hint: "Read lets this agent see every card on the workspace's board. Work cards lets it be given cards, and claim, move, create, and note them; without Read it sees only the cards assigned to it. Talk in threads lets it open and answer threads, and be notified when someone mentions it.",
 		},
 		{
 			resource: "models",
@@ -99,6 +111,16 @@ export const agentTokenConfig: TokenViewConfig<AgentTokenPermission> = {
 };
 
 /** An agent's MCP grants in words. */
+export const agentTokenConfig = agentTokenSettings;
+const loopsOffConfig: TokenViewConfig<AgentTokenPermission> = {
+	...agentTokenSettings,
+	permissionGroups: agentTokenSettings.permissionGroups.map((group) =>
+		group.resource === "loops"
+			? { ...group, hint: `${group.hint ?? ""}${LOOPS_OFF_HINT}` }
+			: group,
+	),
+};
+
 export function grantsText(permissions: readonly AgentTokenPermission[]) {
 	return (
 		permissions
@@ -211,7 +233,10 @@ export function TokenAgent({
 	secret,
 	onSecret,
 	onChanged,
+	loopsOn = true,
 }: {
+	/** Whether the agent's workspace has loops on. */
+	loopsOn?: boolean;
 	token: AgentToken;
 	actions: AgentTokenAction[];
 	/** The token value made in this visit, shown once. */
@@ -235,7 +260,7 @@ export function TokenAgent({
 			)}
 			{panel && (
 				<TokenForm
-					config={agentTokenConfig}
+					config={agentTokenConfigFor(loopsOn)}
 					key={`${panel.kind}-${token.id}`}
 					panel={panel}
 					onClose={() => setPanel(null)}

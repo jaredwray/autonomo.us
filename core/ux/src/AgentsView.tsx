@@ -16,7 +16,7 @@ import {
 } from "./AgentInstructions.js";
 import {
 	AgentChips,
-	agentTokenConfig,
+	agentTokenConfigFor,
 	grantsText,
 	McpAgentFacts,
 	NewOAuthAgent,
@@ -367,7 +367,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 						</section>
 					) : creating === "token" ? (
 						<TokenForm
-							config={agentTokenConfig}
+							config={agentTokenConfigFor(workspace.features?.loops === true)}
 							panel={{ kind: "create" }}
 							onClose={() => setCreating("choose")}
 							onSaved={(_message, value) => {
@@ -438,6 +438,7 @@ export function AgentsView({ workspace }: { workspace: WorkspaceAccess }) {
 							secret={secret?.token.id === agent.id ? secret : null}
 							onSecret={setSecret}
 							onChanged={changed}
+							loopsOn={workspace.features?.loops === true}
 						/>
 					) : agent && token?.auth === "oauth" ? (
 						<OAuthAgent

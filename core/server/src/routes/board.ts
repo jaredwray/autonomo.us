@@ -166,7 +166,11 @@ export async function boardRoutes(
 	);
 	if (!threads) return;
 	server.get<{
-		Querystring: { card?: string; status?: "open" | "resolved" | "all" };
+		Querystring: {
+			card?: string;
+			status?: "open" | "resolved" | "all";
+			mine?: boolean;
+		};
 	}>(
 		"/board/threads",
 		{
@@ -177,6 +181,7 @@ export async function boardRoutes(
 					properties: {
 						card: { type: "string", maxLength: 12 },
 						status: { enum: ["open", "resolved", "all"] },
+						mine: { type: "boolean" },
 					},
 				},
 			},
@@ -185,6 +190,7 @@ export async function boardRoutes(
 			threads.list(talker(request), {
 				card: request.query.card,
 				status: request.query.status,
+				mine: request.query.mine,
 			}),
 	);
 	server.post<{ Body: OpenBoardThreadRequest }>(

@@ -12,7 +12,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
 import { clearCredential } from "../src/api.js";
-import { cardStatus, setBoardRefreshMs } from "../src/BoardView.js";
+import { cardStatus } from "../src/BoardCards.js";
+import { setBoardRefreshMs } from "../src/BoardView.js";
 import { boardHash, boardRouteCard } from "../src/board-route.js";
 import { changeControl, dropdownOptions } from "./controls.js";
 import { defaultWorkspaceId, setUpOwner, stopServer } from "./session.js";
@@ -104,7 +105,30 @@ async function boot() {
 		window.location.hash = boardHash(workspaceId, cardId);
 		return render(<App />);
 	};
-	return { workspaceId, agent, card, read, tool, show };
+	/** Any MCP tool, as an agent calls it; returns its structured result. */
+	const call = async <T,>(secret: string, name: string, args: object) => {
+		const reply = await api<{
+			result?: {
+				isError?: boolean;
+				structuredContent: T;
+				content: { text: string }[];
+			};
+		}>(
+			"POST",
+			"/mcp",
+			{
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name, arguments: args },
+			},
+			secret,
+		);
+		if (!reply.result || reply.result.isError)
+			throw new Error(`${name}: ${JSON.stringify(reply)}`);
+		return reply.result.structuredContent;
+	};
+	return { workspaceId, base, api, agent, card, read, tool, call, show };
 }
 
 const column = (name: string) => screen.findByRole("region", { name });
@@ -368,6 +392,168 @@ describe("the board in the dashboard", () => {
 			"This card changed. Read it again and retry.",
 		);
 		expect(await within(panel).findByText(/Held by Scout since/)).toBeTruthy();
+	});
+});
+
+/** Sees the whole board, works cards, and talks in threads. */
+const TALKER = [...WORKER, "board:read", "board:talk"];
+
+describe("threads and loop cards on the board", () => {
+	it("shows an agent's thread with its unread count, and a reply that notifies another agent", async () => {
+		const { api, agent, card, call, show, workspaceId } = await boot();
+		const me = await api<{ user: { id: string } }>("GET", "/v1/auth/session");
+		const scout = await agent("Scout", TALKER);
+		// Listed, and cannot be notified: it lacks the grant to talk.
+		await agent("Quiet");
+		const helper = await agent("Helper", TALKER);
+		await card("Fix the invite bug");
+		const opened = await call<{ id: string }>(
+			scout.secret,
+			"board_thread_open",
+			{
+				card: "B-1",
+				subject: "Which invite flow?",
+				text: "Is this the email flow or the link flow?",
+				// Mentioning the person makes it theirs: it counts as unread for them.
+				mention: [`user:${me.user.id}`],
+			},
+		);
+		expect(opened.id).toBe("T-1");
+		show();
+		const bug = await tile("To do", "Fix the invite bug");
+		expect(within(bug).getByText("1 thread")).toBeTruthy();
+		const threadsTab = await screen.findByRole("tab", { name: "Threads" });
+		await waitFor(() => expect(threadsTab.textContent).toContain("1"));
+		fireEvent.click(threadsTab);
+		fireEvent.click(
+			await screen.findByRole("link", { name: "Which invite flow?" }),
+		);
+		const panel = await screen.findByRole("complementary", {
+			name: "Thread T-1",
+		});
+		await within(panel).findByText("Is this the email flow or the link flow?");
+		// Shown is read: the count goes.
+		await waitFor(() =>
+			expect(screen.getByRole("tab", { name: "Threads" }).textContent).toBe(
+				"Threads",
+			),
+		);
+		fireEvent.change(within(panel).getByLabelText("Message"), {
+			target: { value: "The link flow. Helper knows it." },
+		});
+		fireEvent.click(within(panel).getByText(/^Notify/));
+		const quietOption = within(panel).getByLabelText(/^Quiet \(agent, needs/);
+		expect((quietOption as HTMLInputElement).disabled).toBe(true);
+		fireEvent.click(within(panel).getByLabelText("Helper (agent)"));
+		fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
+		const messages = within(panel).getByRole("list", { name: "Messages" });
+		await within(messages).findByText("The link flow. Helper knows it.");
+		expect(within(messages).getByText("Notified Helper")).toBeTruthy();
+		const inbox = await call<{ threads: { id: string; mentioned: boolean }[] }>(
+			helper.secret,
+			"board_inbox",
+			{},
+		);
+		expect(inbox.threads).toEqual([
+			expect.objectContaining({ id: "T-1", mentioned: true }),
+		]);
+		// Resolving moves it out of the open list.
+		fireEvent.click(within(panel).getByRole("button", { name: "Resolve" }));
+		await within(panel).findByRole("button", { name: "Reopen" });
+		expect(window.location.hash).toBe(`#/w/${workspaceId}/board/threads/T-1`);
+	});
+
+	it("says when agents wait for a person, and lets a person continue", async () => {
+		const { agent, call, workspaceId } = await boot();
+		const a = await agent("Ada", TALKER);
+		const b = await agent("Bea", TALKER);
+		await call(a.secret, "board_thread_open", {
+			subject: "Naming",
+			text: "Let us agree on names.",
+		});
+		// Twenty agent messages in a row, ten from each.
+		for (let i = 0; i < 19; i++)
+			await call(i % 2 ? a.secret : b.secret, "board_thread_post", {
+				thread: "T-1",
+				text: `Turn ${i + 2}`,
+			});
+		window.location.hash = `#/w/${workspaceId}/board/threads/T-1`;
+		render(<App />);
+		const panel = await screen.findByRole("complementary", {
+			name: "Thread T-1",
+		});
+		await within(panel).findByText(/Agents are waiting for a person/);
+		fireEvent.click(within(panel).getByRole("button", { name: "Continue" }));
+		await waitFor(() =>
+			expect(within(panel).queryByText(/Agents are waiting/)).toBeNull(),
+		);
+	});
+
+	it("shows a loop run's card with its step, and keeps people's hands off it", async () => {
+		const { api, base, agent, show, workspaceId } = await boot();
+		await api("PUT", `/v1/workspaces/${workspaceId}/features`, {
+			loops: true,
+		});
+		const me = await api<{ user: { id: string } }>("GET", "/v1/auth/session");
+		const position = await api<{ id: string }>(
+			"POST",
+			`${base}/organization/positions`,
+			{ title: "Producer", occupant: { kind: "user", id: me.user.id } },
+		);
+		await api("PUT", `${base}/organization/rules/review`, {
+			ownerPositionId: position.id,
+			fallbackPositionIds: [],
+			deadlineMinutes: 30,
+			expectedVersion: 0,
+		});
+		const scout = await agent("Scout");
+		const loop = await api<{ id: string }>("POST", `${base}/loops`, {
+			name: "Render quality",
+			goal: "Accept first renders",
+			metric: { direction: "at_least", target: 80 },
+			workflow: {
+				decisionKey: "review",
+				actor: { kind: "agent", id: scout.id },
+				verifier: { kind: "user", id: me.user.id },
+			},
+		});
+		await api("POST", `${base}/loops/${loop.id}/observations`, {
+			eventId: "e1",
+			workId: "shot-1",
+			workRevision: "r1",
+			observedAt: new Date(Date.now() - 1000).toISOString(),
+			numerator: 0,
+			denominator: 1,
+			trigger: true,
+		});
+		show();
+		const run = await tile("Needs you", "Render quality: shot-1 r1");
+		expect(within(run).getByText("Loop")).toBeTruthy();
+		expect(
+			within(run).getByText("Step 1 of 3: Review the proposed change"),
+		).toBeTruthy();
+		expect(run.getAttribute("draggable")).toBe("false");
+		expect(
+			dropdownOptions(
+				screen.getByRole("combobox", { name: "Show cards of" }),
+			).map((o) => o.textContent),
+		).toContain("Loop runs");
+		fireEvent.click(
+			within(run).getByRole("link", { name: "Render quality: shot-1 r1" }),
+		);
+		const panel = await screen.findByRole("complementary", {
+			name: "Card B-1",
+		});
+		await within(panel).findByRole("heading", { name: "Loop step" });
+		expect(
+			within(panel).getByRole("link", { name: "Render quality" }),
+		).toBeTruthy();
+		expect(
+			within(panel).getByRole("link", { name: "Open the decision" }),
+		).toBeTruthy();
+		expect(within(panel).queryByText("Column")).toBeNull();
+		expect(within(panel).queryByRole("button", { name: "Edit" })).toBeNull();
+		await within(panel).findByRole("heading", { name: "Threads" });
 	});
 });
 

@@ -3,7 +3,7 @@ import { ApiError, organizationRequest } from "./api.js";
 
 export function orgLink(
 	workspace: string,
-	view: "organization" | "loops/decisions",
+	view: "organization" | "board/decisions",
 	resource?: string,
 	id?: string,
 ) {
