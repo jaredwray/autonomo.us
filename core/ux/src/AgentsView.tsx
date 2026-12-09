@@ -246,10 +246,10 @@ export function AgentsView({
 	const kindTitle = (kind: AgentKind) =>
 		KIND_CHOICES.find((choice) => choice.kind === kind)?.title ?? "";
 	return (
-		<div className="dashboard agents-view">
+		<div className="agents-view">
 			<header className="dashboard-header">
 				<div>
-					<h1>Agents</h1>
+					<h2>Agents</h2>
 					<p className="page-description">
 						An agent takes part in this workspace's channels and has its own
 						Synapse space. The gateway runs one from instructions, or an MCP app

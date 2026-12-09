@@ -553,10 +553,10 @@ export function TeamView({
 	};
 	const busy = Boolean(panel || link);
 	return (
-		<div className="dashboard tokens-view team-view">
+		<div className="tokens-view team-view">
 			<header className="dashboard-header">
 				<div>
-					<h1>Team</h1>
+					<h2>Team</h2>
 					<p className="page-description">
 						Manage who can sign in to this dashboard.
 					</p>

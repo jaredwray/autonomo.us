@@ -20,10 +20,22 @@ const date = (value: string | null) =>
 	value ? new Date(value).toLocaleString() : "Never";
 const ttlLabel = (value: ApiTokenTtl) =>
 	value === "never" ? "Never" : `${value} ${value === 1 ? "day" : "days"}`;
+const capital = (text: string) =>
+	text.slice(0, 1).toUpperCase() + text.slice(1);
+/** What one record is called in copy: the config's word for it, or "token". */
+const recordOf = (config: { recordLabel?: string }) =>
+	config.recordLabel ?? "token";
 
 export type TokenViewConfig<Permission extends string> = {
 	title: string;
+	/** The credential's kind, in "Create <label> token" and "New <label> token". */
 	tokenLabel: string;
+	/**
+	 * What one record is called when it is more than its token: "service
+	 * account". The record still has a token, which is what is rolled, copied,
+	 * and saved. Left out, the record is the token, as an agent's is.
+	 */
+	recordLabel?: string;
 	description: string;
 	namePlaceholder: string;
 	emptyMessage: string;
@@ -147,9 +159,12 @@ export function TokenForm<Permission extends string>({
 	useEffect(() => {
 		heading.current?.focus();
 	}, []);
+	const record = recordOf(config);
 	const title =
 		panel.kind === "create"
-			? `Create ${config.tokenLabel} token`
+			? config.recordLabel
+				? `Create ${config.recordLabel}`
+				: `Create ${config.tokenLabel} token`
 			: `${panel.kind === "edit" ? "Edit" : panel.kind === "roll" ? "Roll" : "Revoke"} ${token?.name}`;
 	const metadata = panel.kind === "create" || panel.kind === "edit";
 	return (
@@ -161,7 +176,7 @@ export function TokenForm<Permission extends string>({
 				<button
 					type="button"
 					className="icon-button"
-					aria-label="Close token form"
+					aria-label={`Close ${record} form`}
 					onClick={onClose}
 					disabled={busy}
 				>
@@ -177,7 +192,7 @@ export function TokenForm<Permission extends string>({
 					try {
 						if (panel.kind === "create")
 							onSaved(
-								"Token created.",
+								`${capital(record)} created.`,
 								await config.api.create({
 									name: name.trim(),
 									description: description.trim(),
@@ -191,7 +206,7 @@ export function TokenForm<Permission extends string>({
 								description: description.trim(),
 								permissions,
 							});
-							onSaved("Token updated.");
+							onSaved(`${capital(record)} updated.`);
 						} else if (panel.kind === "roll")
 							onSaved(
 								"Token rolled.",
@@ -205,13 +220,13 @@ export function TokenForm<Permission extends string>({
 							);
 						else {
 							await config.api.revoke(panel.token.id);
-							onSaved("Token revoked.");
+							onSaved(`${capital(record)} revoked.`);
 						}
 					} catch (cause) {
 						setError(
 							cause instanceof Error
 								? cause.message
-								: "Could not save the token.",
+								: `Could not save the ${record}.`,
 						);
 					} finally {
 						setBusy(false);
@@ -239,7 +254,7 @@ export function TokenForm<Permission extends string>({
 									maxLength={1000}
 									value={description}
 									onChange={(event) => setDescription(event.target.value)}
-									placeholder="What will use this token?"
+									placeholder={`What will use this ${record}?`}
 									rows={2}
 								/>
 							</div>
@@ -274,7 +289,9 @@ export function TokenForm<Permission extends string>({
 					)}
 					{panel.kind === "edit" && (
 						<p className="card-note">
-							Roll this token to change its TTL and issue a new secret.
+							{config.recordLabel
+								? `Roll this ${config.recordLabel}'s token to change its TTL and issue a new secret.`
+								: "Roll this token to change its TTL and issue a new secret."}
 						</p>
 					)}
 					{metadata && (
@@ -351,12 +368,12 @@ export function TokenForm<Permission extends string>({
 							{busy
 								? "Saving…"
 								: panel.kind === "create"
-									? "Create token"
+									? `Create ${record}`
 									: panel.kind === "edit"
 										? "Save changes"
 										: panel.kind === "roll"
 											? "Roll token"
-											: "Revoke token"}
+											: `Revoke ${record}`}
 						</button>
 					</div>
 				</fieldset>
@@ -444,6 +461,8 @@ export function TokensView<Permission extends string>({
 	const [notice, setNotice] = useState("");
 	const sequence = useRef(0);
 	const createButton = useRef<HTMLButtonElement>(null);
+	const record = recordOf(config);
+	const records = `${record}s`;
 	const refresh = useCallback(async () => {
 		const request = ++sequence.current;
 		setLoading(true);
@@ -458,12 +477,14 @@ export function TokensView<Permission extends string>({
 				setError(
 					cause instanceof Error
 						? cause.message
-						: `Could not load ${config.tokenLabel} tokens.`,
+						: config.recordLabel
+							? `Could not load ${records}.`
+							: `Could not load ${config.tokenLabel} tokens.`,
 				);
 		} finally {
 			if (request === sequence.current) setLoading(false);
 		}
-	}, [config]);
+	}, [config, records]);
 	useEffect(() => {
 		void refresh();
 		const timer = setInterval(() => void refresh(), 30_000);
@@ -479,15 +500,15 @@ export function TokensView<Permission extends string>({
 		wasBusy.current = busy;
 	}, [busy]);
 	return (
-		<div className="dashboard tokens-view">
+		<div className="tokens-view">
 			<header className="dashboard-header">
 				<div>
-					<h1>{config.title}</h1>
+					<h2>{config.title}</h2>
 					<p className="page-description">{config.description}</p>
 					{workspace && (
 						<p className="page-description workspace-scope">
-							Tokens in the <strong>{workspace.name}</strong> workspace call{" "}
-							<code>/v1/{workspace.id}/</code>
+							{capital(records)} in the <strong>{workspace.name}</strong>{" "}
+							workspace call <code>/v1/{workspace.id}/</code>
 						</p>
 					)}
 				</div>
@@ -511,7 +532,7 @@ export function TokensView<Permission extends string>({
 						}}
 					>
 						<Icon name="plus" />
-						Create token
+						Create {record}
 					</button>
 				</div>
 			</header>
@@ -530,8 +551,8 @@ export function TokensView<Permission extends string>({
 			)}
 			{data?.persistence === "memory" && (
 				<p className="card-note">
-					Tokens and action history are temporary until MongoDB is connected.
-					They are lost when the API restarts.
+					{capital(records)} and action history are temporary until MongoDB is
+					connected. They are lost when the API restarts.
 				</p>
 			)}
 			{panel && (
@@ -565,7 +586,7 @@ export function TokensView<Permission extends string>({
 			)}
 			<section className="card" aria-labelledby="tokens-heading">
 				<div className="section-heading">
-					<h2 id="tokens-heading">Your tokens</h2>
+					<h2 id="tokens-heading">Your {records}</h2>
 					<span className="card-note">{data?.tokens.length ?? 0} total</span>
 				</div>
 				{data?.tokens.length ? (
@@ -651,9 +672,9 @@ export function TokensView<Permission extends string>({
 				) : (
 					<div className="empty-state">
 						{loading ? (
-							<LoadingBanner>Loading tokens…</LoadingBanner>
+							<LoadingBanner>{`Loading ${records}…`}</LoadingBanner>
 						) : error ? (
-							"Tokens could not be loaded. Try refreshing."
+							`${capital(records)} could not be loaded. Try refreshing.`
 						) : (
 							config.emptyMessage
 						)}
@@ -661,7 +682,7 @@ export function TokensView<Permission extends string>({
 				)}
 			</section>
 			<section className="card" aria-labelledby="token-log-heading">
-				<h2 id="token-log-heading">Token action log</h2>
+				<h2 id="token-log-heading">{capital(record)} action log</h2>
 				<p className="card-note">
 					The latest 100 lifecycle actions, newest first. Token values are never
 					included.
@@ -672,7 +693,7 @@ export function TokensView<Permission extends string>({
 							<thead>
 								<tr>
 									<th>Time</th>
-									<th>Token</th>
+									<th>{capital(record)}</th>
 									<th>Action</th>
 									<th>Actor</th>
 									<th>Details</th>
@@ -704,7 +725,7 @@ export function TokensView<Permission extends string>({
 						) : error ? (
 							"Action history is unavailable."
 						) : (
-							"No token actions yet."
+							`No ${record} actions yet.`
 						)}
 					</div>
 				)}

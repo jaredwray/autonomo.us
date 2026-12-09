@@ -178,6 +178,7 @@ describe("App", () => {
 		window.history.replaceState(null, "", "/");
 		window.localStorage.clear();
 		vi.unstubAllEnvs();
+		vi.restoreAllMocks();
 		while (running.length > 0) {
 			await running.pop()?.close();
 		}
@@ -552,5 +553,66 @@ describe("App", () => {
 		);
 		expect(screen.queryByRole("region", { name: "Usage totals" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+	});
+
+	it("counts site requests on Admin in the sidebar and on its Agents tab", async () => {
+		const app = await startApp();
+		// The gateway's own overview, with two site requests waiting on an agent.
+		const gatewayFetch = globalThis.fetch;
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			const response = await gatewayFetch(input, init);
+			const url = input instanceof Request ? input.url : String(input);
+			if (!new URL(url).pathname.endsWith("/overview") || !response.ok)
+				return response;
+			const overview = await response.json();
+			overview.waiting.siteRequests = [
+				{
+					botId: "33333333-3333-4333-8333-333333333333",
+					name: "Scout",
+					count: 2,
+				},
+			];
+			return new Response(JSON.stringify(overview), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		});
+		render(<App />);
+		const admin = await screen.findByRole("link", { name: "Admin" });
+		await waitFor(() =>
+			expect(admin.textContent).toContain("2 site requests to decide"),
+		);
+		expect(admin.getAttribute("aria-describedby")).toBe("admin-attention");
+		expect(document.getElementById("admin-attention")?.textContent).toBe(
+			"2 site requests to decide",
+		);
+		expect(admin.getAttribute("href")).toBe(`#/w/${app.workspaceId}/admin`);
+		fireEvent.click(admin);
+		const agents = await screen.findByRole("tab", { name: "Agents" });
+		expect(agents.getAttribute("aria-selected")).toBe("true");
+		expect(agents.getAttribute("aria-describedby")).toBe(
+			"admin-tab-agents-attention",
+		);
+		expect(
+			document.getElementById("admin-tab-agents-attention")?.textContent,
+		).toBe("2 site requests to decide");
+		for (const name of ["Service Accounts", "Team", "Workspaces"])
+			expect(
+				screen.getByRole("tab", { name }).getAttribute("aria-describedby"),
+			).toBeNull();
+		// Admin opens on its first tab and the address says which.
+		await waitFor(() =>
+			expect(window.location.hash).toBe(`#/w/${app.workspaceId}/admin/agents`),
+		);
+		// The count stays on both while another tab is open.
+		fireEvent.click(screen.getByRole("tab", { name: "Team" }));
+		await screen.findByRole("heading", { name: "Team" });
+		expect(window.location.hash).toBe(`#/w/${app.workspaceId}/admin/team`);
+		expect(screen.getByRole("tab", { name: "Agents" }).textContent).toContain(
+			"2 site requests to decide",
+		);
+		expect(screen.getByRole("link", { name: "Admin" }).textContent).toContain(
+			"2 site requests to decide",
+		);
 	});
 });

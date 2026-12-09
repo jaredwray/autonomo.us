@@ -95,7 +95,7 @@ pnpm lint:fix
 A new gateway opens the dashboard on first-run setup. Whether setup has run is
 stored in MongoDB (`gateway_setup` in the database named by `MONGODB_URI`), so
 every API replica and dashboard tab agrees. Setup creates the first **Owner**
-account from a name, email, and password, signs it in, and opens **Team**.
+account from a name, email, and password, signs it in, and opens **Admin** → **Team**.
 
 There is no unauthenticated mode. Before and after setup, every `/v1/*` request
 needs a signed-in team member or an API token. Only `/health`, CORS preflight,
@@ -140,7 +140,7 @@ window passes, including bursts of concurrent guesses. A session lasts 14 days. 
 Only SHA-256 digests of session tokens are stored. Each account keeps up to 10
 sessions.
 
-Open **Team** to manage access:
+Open **Admin** → **Team** to manage access:
 
 - **Invite member** creates a single-use invite link for a role, valid for 1, 7,
   or 30 days. The link is shown once; send it over a channel you trust. The
@@ -160,7 +160,7 @@ Open **Team** to manage access:
 | --- | --- |
 | Owner | Everything in every workspace, including granting, changing, and removing owners. |
 | Admin | Everything in every workspace except owner accounts and owner invites. |
-| Member | Only the workspaces they are added to, with a workspace role there; read-only Team. A workspace admin manages that workspace's [agents](#agents). No API tokens, because they outlive the member who created them. |
+| Member | Only the workspaces they are added to, with a workspace role there; read-only Team. A workspace admin manages that workspace's [agents](#agents). No service accounts ([API tokens](#api-tokens)), because they outlive the member who created them. |
 
 There is always at least one owner, and nobody can remove themselves. Changes
 that remove an owner take a short lock on the setup record, so two owners
@@ -187,8 +187,8 @@ the design.
 
 Every workspace-scoped API route names its workspace in the path:
 `/v1/<workspace id>/models`, `/v1/<workspace id>/chat`, and so on. The id is a
-UUID, including for Default. Find it in **Workspaces**, in the token dialog, or
-with `GET /v1/workspaces`. An API token belongs to one workspace and gets 403
+UUID, including for Default. Find it in **Admin** → **Workspaces**, at the top
+of **Admin** → **Service Accounts**, or with `GET /v1/workspaces`. An API token belongs to one workspace and gets 403
 under any other workspace's path. An unknown workspace and one you cannot open
 both return 404.
 
@@ -204,10 +204,11 @@ workspace role:
 Only owners and admins create, archive, and unarchive workspaces, and manage
 API and agent tokens. Archiving refuses every token and session request to the
 workspace on the next request and keeps its data; Default cannot be archived.
-Open **Workspaces** in the sidebar to create, rename, archive, and manage
-members, and use the switcher at the top of the sidebar to change workspace.
-**Team** shows each member's workspaces, and **Add member** and **Invite
-member** grant a workspace to new members. Granting, changing, and removing
+Open **Admin** → **Workspaces** to create, rename, archive, and manage
+members, and use the switcher at the top of the sidebar to change workspace;
+its **Manage workspaces** link opens the same tab.
+**Admin** → **Team** shows each member's workspaces, and **Add member** and
+**Invite member** grant a workspace to new members. Granting, changing, and removing
 workspace access are recorded in a membership history.
 
 Workspace configuration is read from MongoDB on every request, so a change
@@ -227,10 +228,17 @@ Use **Loops** in a workspace to track a metric, review pending decisions, and de
 ## Gateway
 
 The dashboard has a collapsible sidebar with a workspace switcher and
-**Dashboard**, **Models**, **Proxies**, **Synapse**, **Channels**,
-**Organization**, **Loops**, **Agents**, **API Tokens**, **Workspaces**, and **Team** views. All but Workspaces and
-Team show the selected workspace, and their URLs name it
-(`#/w/<workspace id>/models`).
+**Dashboard**, **Models**, **Proxies**, **Synapse**, **Channels**, **Board**,
+**Organization**, **Loops**, and **Admin** views. Each shows the selected
+workspace, and its URL names it (`#/w/<workspace id>/models`).
+**Admin** gathers who and what can act on the gateway in four tabs:
+**Agents** (`#/w/<workspace id>/admin/agents`) and **Service Accounts**
+(`/admin/service-accounts`), which belong to the selected workspace, and
+**Team** (`/admin/team`) and **Workspaces** (`/admin/workspaces`), which are
+the same in every workspace. Members do not get the Service Accounts tab.
+Links from when these were sidebar views (`#/team`, `#/workspaces`,
+`#/w/<workspace id>/agents/<agent id>`, `#/w/<workspace id>/api-tokens`)
+open the matching tab.
 **Models** has four tabs, each with its main action, such as **Add model**, at
 the right of the counts at its top: **LLM** (`#/w/<workspace id>/models`),
 the language models and a chart of their usage; **Video** (`/models/video`),
@@ -368,7 +376,7 @@ OPENAI_COMPAT_BASE_URL=http://localhost:11434/v1 \
 MONGODB_URI='mongodb://autonomous:autonomous@localhost:27017/autonomous?authSource=admin' \
 pnpm --filter @autonomo.us/server dev
 
-# WORKSPACE_ID: the workspace's UUID, from Workspaces or GET /v1/workspaces.
+# WORKSPACE_ID: the workspace's UUID, from Admin → Workspaces or GET /v1/workspaces.
 curl -X POST http://localhost:3000/v1/$WORKSPACE_ID/chat \
   -H "content-type: application/json" \
   -d '{"model": "local/llama3.3", "messages": [{"role": "user", "content": "Hello"}]}'
@@ -376,7 +384,11 @@ curl -X POST http://localhost:3000/v1/$WORKSPACE_ID/chat \
 
 ### API tokens
 
-Open **API Tokens** to create, edit, roll, or revoke gateway credentials. Each
+Open **Admin** → **Service Accounts** to create, edit, roll, or revoke gateway
+credentials. The dashboard calls an API token a service account: a named
+caller with its own permissions, which signs in with a token. The API and
+this section keep the name API token, and the paths stay
+`/v1/<workspace id>/api-tokens`. Each
 token has a name, description, and a TTL of 1, 7, 30, or 180 days, or Never.
 Creation and rolling show the secret once; copy it before leaving the page.
 The server stores only its SHA-256 digest. MongoDB persists tokens and their
@@ -437,8 +449,8 @@ delegated token management, and a permanent audit log are covered in the
 
 An agent is anything that takes part in a workspace as itself: it has a name,
 a place in [channels](#channels), and a private [Synapse](#synapse) space.
-Open **Agents** to see all of a workspace's agents in one list and to create
-one. How an agent is made decides how it works, and does not change later:
+Open **Admin** → **Agents** to see all of a workspace's agents in one list and
+to create one. How an agent is made decides how it works, and does not change later:
 
 | Made with | What it is |
 | --- | --- |
@@ -494,10 +506,11 @@ keeps the agent's memory and revoking it cuts the agent off without deleting it.
 
 Give an MCP app the gateway's MCP address, `https://<gateway>/mcp`, and no
 token. The app finds out by itself how to sign in, opens a browser, and a
-workspace admin approves it in the dashboard. In **Agents**, **New agent** →
-**OAuth sign-in** shows only that address to copy: the agent is made when its
-first sign-in is approved, where the admin names it and chooses its grants,
-and the Agents page opens it once that happens. Step by step:
+workspace admin approves it in the dashboard. In **Admin** → **Agents**,
+**New agent** → **OAuth sign-in** shows only that address to copy: the agent
+is made when its first sign-in is approved, where the admin names it and
+chooses its grants, and the Agents tab opens it once that happens. Step by
+step:
 
 1. The app calls `/mcp` and gets `401` with
    `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`.
@@ -551,7 +564,8 @@ from another address, set `PUBLIC_URL` and `DASHBOARD_URL`.
 An agent that runs somewhere else, such as a Claude Code routine, can have a
 webhook: a URL the gateway POSTs to when something happens that the agent
 should act on. The agent wakes within seconds, and nothing has to poll empty
-channels. A workspace admin sets it up on the agent's page in **Agents**.
+channels. A workspace admin sets it up on the agent's page in **Admin** →
+**Agents**.
 Agents with instructions need none; the gateway runs them itself.
 
 To wake a [Claude Code routine](https://code.claude.com/docs/en/routines):
@@ -934,7 +948,7 @@ until restart.
 ### Agents with instructions
 
 An agent with instructions, also called a bot, is a participant the gateway
-answers for. Open **Agents**, choose **New agent**, and create one
+answers for. Open **Admin** → **Agents**, choose **New agent**, and create one
 with a name, instructions, and a model (a model, a pool, or `auto` from the
 workspace's routing), then add it to a channel from the channel's details.
 When a person mentions it there, the gateway builds a prompt from the recent
@@ -1476,7 +1490,7 @@ costs:
   a proxy budget at 80% or used up, your unread mentions, Synapse proposals
   to review, sites bots asked to fetch, bots at their hourly or daily limit,
   agent tokens that expire within 7 days, and for org owners and admins,
-  expiring API tokens and the team's unused invite links. What only a
+  expiring service accounts and the team's unused invite links. What only a
   workspace admin can act on is listed apart for members.
 - **Totals** for the period: spend (models and proxies), model calls, agent
   replies by outcome, web fetches and the share that needed a proxy, and
@@ -1492,9 +1506,10 @@ whose store cannot be read (Synapse, channels, proxies, and so on) is named
 in `unavailable` and shown as missing, not as empty; the rest still loads.
 When usage covers only part of the period, or cannot be loaded, the Overview
 says so instead of showing zeros. The sidebar reads the overview too, to
-count the Synapse proposals and site requests the person can decide, and
-**Workspaces** shows what needs you in each workspace, with team-wide items
-such as invites listed once above the table.
+count what the person can decide: Synapse proposals on **Synapse**, and site
+requests on **Admin** and on its **Agents** tab. **Admin** → **Workspaces**
+shows what needs you in each workspace, with team-wide items such as invites
+listed once above the table.
 
 **Usage** (`#/w/<workspace id>/dashboard/usage`) reports model calls, token
 usage, estimated spending, active callers, success rates, and successful-call
