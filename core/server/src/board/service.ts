@@ -9,7 +9,9 @@ import {
 	type BoardAssigneeRef,
 	type BoardAssignees,
 	type BoardCard,
+	type BoardCardLoop,
 	type BoardCardSummary,
+	type BoardClaim,
 	type BoardColumn,
 	type BoardMember,
 	boardCardId,
@@ -19,6 +21,7 @@ import {
 	type CreateBoardCardRequest,
 	type MoveBoardCardRequest,
 	type UpdateBoardCardRequest,
+	type VerifyBoardCardRequest,
 } from "@autonomo.us/common";
 import type { AgentNotice } from "../agent-webhooks/webhooks.js";
 import { ServiceError } from "../service-error.js";
@@ -47,6 +50,36 @@ export type BoardThreadHooks = {
 	): Promise<{ open: number; unread: number; perCard: Map<string, number> }>;
 	deleteByCard(workspaceId: string, cardId: string): Promise<void>;
 };
+/** What a loop run looks like on its card, as `LoopCards` works it out. */
+export type LoopCardState = {
+	loop: BoardCardLoop;
+	title: string;
+	brief: string;
+	column: BoardColumn;
+	/** `undefined` keeps the card's assignee, as for a run that has ended. */
+	assignee: BoardMember | null | undefined;
+	claim: BoardClaim | null;
+	/** Who moved the run: the actor of its latest event, or the gateway. */
+	actor: BoardActor;
+	/** The gateway, acting for the loop. */
+	createdBy: BoardActor;
+};
+/** A loop step performed from its card. */
+export type LoopStepCommand = {
+	action: "claim" | "complete" | "pass" | "fail";
+	/** The card's revision as the caller read it, when it named one. */
+	expectedRevision?: number;
+	evidence?: string;
+	costCents?: number;
+};
+/** Performs the step a loop card shows, through the loop's own rules. */
+export type BoardLoopSteps = {
+	act(
+		caller: BoardCaller,
+		card: BoardCard,
+		input: LoopStepCommand,
+	): Promise<BoardCard>;
+};
 export type BoardServiceOptions = {
 	/** Wakes an agent about a card. The card has already changed when it runs. */
 	notify?(
@@ -64,6 +97,13 @@ const conflict = () =>
 	new ServiceError("This card changed. Read it again and retry.", 409);
 const notFound = () =>
 	new ServiceError("No such card on this workspace's board.", 404);
+const LOOP_MOVE =
+	"This card follows a loop run. Claim it, then move it to in_review with evidence. Ask in a thread on the card when you are stuck.";
+const loopOwned = () =>
+	new ServiceError(
+		"This card follows a loop run: the loop's workflow decides its column and assignee. Perform its step from the card.",
+		409,
+	);
 type Ref = { kind: string; id: string } | null | undefined;
 const same = (a: Ref, b: Ref) => a?.kind === b?.kind && a?.id === b?.id;
 const isColumn = (value: unknown): value is BoardColumn =>
@@ -92,14 +132,27 @@ const title = (value: unknown) =>
 		"Give the card a title.",
 	);
 
-function summaryOf({
-	workspaceId: _workspaceId,
-	...card
-}: StoredSummary): BoardCardSummary {
-	return card;
+/**
+ * A loop card's execution key is for the actor that holds its step's claim:
+ * it is the provider's idempotency key for paid work.
+ */
+function keyFor<T extends BoardCardSummary>(card: T, viewer?: Ref): T {
+	if (!card.loop?.executionKey) return card;
+	if (viewer && card.claim && same(card.claim.by, viewer)) return card;
+	const { executionKey: _key, ...loop } = card.loop;
+	return { ...card, loop };
 }
-function cardOf({ workspaceId: _workspaceId, ...card }: StoredCard): BoardCard {
-	return card;
+function summaryOf(
+	{ workspaceId: _workspaceId, ...card }: StoredSummary,
+	viewer?: Ref,
+): BoardCardSummary {
+	return keyFor(card, viewer);
+}
+function cardOf(
+	{ workspaceId: _workspaceId, ...card }: StoredCard,
+	viewer?: Ref,
+): BoardCard {
+	return keyFor(card, viewer);
 }
 
 /** What a change did besides changing the card: the agents to wake. */
@@ -108,6 +161,7 @@ type Wake = { agentId: string; type: CardWakeEvent["type"] };
 export class BoardService {
 	private readonly now: () => number;
 	private threads?: BoardThreadHooks;
+	private loopSteps?: BoardLoopSteps;
 	constructor(
 		private readonly repository: BoardRepository,
 		private readonly directory: BoardDirectory,
@@ -119,6 +173,17 @@ export class BoardService {
 	/** The threads, which read cards through this service, so they come after it. */
 	useThreads(threads: BoardThreadHooks) {
 		this.threads = threads;
+	}
+
+	/** Loop steps, which read cards through this service, so they come after it. */
+	useLoopSteps(loopSteps: BoardLoopSteps) {
+		this.loopSteps = loopSteps;
+	}
+
+	private steps(): BoardLoopSteps {
+		if (!this.loopSteps)
+			throw new ServiceError("Loop steps are not available here.", 409);
+		return this.loopSteps;
 	}
 
 	/** Refuses one more card outside Done on a board that is full. */
@@ -199,19 +264,20 @@ export class BoardService {
 		id: string,
 		expected: number | null,
 		apply: (card: StoredCard) => Wake[] | null | Promise<Wake[] | null>,
+		viewer?: Ref,
 	): Promise<BoardCard> {
 		for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
 			const card = await this.load(workspaceId, id);
 			if (expected !== null && card.revision !== expected) throw conflict();
 			const before = card.revision;
 			const wakes = await apply(card);
-			if (!wakes) return cardOf(card);
+			if (!wakes) return cardOf(card, viewer);
 			card.revision = before + 1;
 			card.updatedAt = iso(this.now());
 			card.preview = boardPreview(card.brief);
 			if (await this.repository.save(card, before)) {
 				await this.wake(card, wakes);
-				return cardOf(card);
+				return cardOf(card, viewer);
 			}
 			if (expected !== null) break;
 		}
@@ -254,7 +320,7 @@ export class BoardService {
 		]);
 		return {
 			cards: [...open, ...done].map((card) => {
-				const summary = summaryOf(card);
+				const summary = summaryOf(card, caller.actor);
 				const count = threads?.perCard.get(card.id);
 				return count ? { ...summary, openThreads: count } : summary;
 			}),
@@ -269,8 +335,8 @@ export class BoardService {
 	/** The cards outside Done that are assigned to the caller. */
 	async assignments({ workspaceId, actor }: BoardCaller) {
 		return {
-			cards: (await this.repository.assigned(workspaceId, actor)).map(
-				summaryOf,
+			cards: (await this.repository.assigned(workspaceId, actor)).map((card) =>
+				summaryOf(card, actor),
 			),
 		};
 	}
@@ -287,7 +353,7 @@ export class BoardService {
 	): Promise<BoardCard> {
 		const card = await this.load(workspaceId, id);
 		if (own && !same(card.assignee, actor)) throw notFound();
-		return cardOf(card);
+		return cardOf(card, actor);
 	}
 
 	async create(
@@ -350,6 +416,7 @@ export class BoardService {
 						: await this.assignable(workspaceId, input.assignee),
 		};
 		return this.change(workspaceId, id, input.expectedRevision, (card) => {
+			if (card.loop) throw loopOwned();
 			const wakes: Wake[] = [];
 			const edited: string[] = [];
 			if (next.title !== undefined && next.title !== card.title) {
@@ -410,6 +477,22 @@ export class BoardService {
 			throw new ServiceError(
 				"A question goes with an agent's move to Needs you.",
 			);
+		const loopCard = await this.load(workspaceId, id);
+		if (loopCard.loop) {
+			if (!agent) throw loopOwned();
+			if (to !== "in_review") throw new ServiceError(LOOP_MOVE, 409);
+			const done = await this.steps().act(
+				{ workspaceId, actor },
+				cardOf(loopCard, actor),
+				{
+					action: "complete",
+					expectedRevision: input.expectedRevision,
+					evidence: input.evidence,
+					costCents: input.costCents,
+				},
+			);
+			return note ? this.note({ workspaceId, actor }, done.id, note) : done;
+		}
 		return this.change(
 			workspaceId,
 			id,
@@ -445,6 +528,7 @@ export class BoardService {
 					? [{ agentId: card.assignee.id, type: "card.returned" }]
 					: [];
 			},
+			actor,
 		);
 	}
 
@@ -523,42 +607,53 @@ export class BoardService {
 	 * renews that hold.
 	 */
 	async claim({ workspaceId, actor }: BoardCaller, id: string) {
-		return this.change(workspaceId, id, null, (card) => {
-			if (card.assignee && !same(card.assignee, actor))
-				throw new ServiceError(
-					`This card is assigned to ${card.assignee.name}.`,
-					403,
-				);
-			if (card.column !== "todo" && card.column !== "working")
-				throw new ServiceError(
-					card.column === "done"
-						? "This card is done."
-						: `This card waits in ${BOARD_COLUMNS[card.column]}. Move it to working with board_move when you take it up again.`,
-					409,
-				);
-			const holds =
-				card.column === "working" &&
-				card.claim !== null &&
-				same(card.claim.by, actor) &&
-				boardClaimHeld(card.claim, this.now());
-			const from = card.column;
-			if (!card.assignee) {
-				card.assignee = actor;
-				this.log(card, actor, { type: "assigned", assignee: actor });
-			}
-			card.claim = {
-				by: actor,
-				at: holds && card.claim ? card.claim.at : iso(this.now()),
-				expiresAt: this.lease(),
-			};
-			this.enter(card, "working");
-			if (!holds)
-				this.log(card, actor, {
-					type: "claimed",
-					...(from === "working" ? {} : { from, to: "working" }),
-				});
-			return [];
-		});
+		const loopCard = await this.load(workspaceId, id);
+		if (loopCard.loop)
+			return this.steps().act({ workspaceId, actor }, cardOf(loopCard, actor), {
+				action: "claim",
+			});
+		return this.change(
+			workspaceId,
+			id,
+			null,
+			(card) => {
+				if (card.assignee && !same(card.assignee, actor))
+					throw new ServiceError(
+						`This card is assigned to ${card.assignee.name}.`,
+						403,
+					);
+				if (card.column !== "todo" && card.column !== "working")
+					throw new ServiceError(
+						card.column === "done"
+							? "This card is done."
+							: `This card waits in ${BOARD_COLUMNS[card.column]}. Move it to working with board_move when you take it up again.`,
+						409,
+					);
+				const holds =
+					card.column === "working" &&
+					card.claim !== null &&
+					same(card.claim.by, actor) &&
+					boardClaimHeld(card.claim, this.now());
+				const from = card.column;
+				if (!card.assignee) {
+					card.assignee = actor;
+					this.log(card, actor, { type: "assigned", assignee: actor });
+				}
+				card.claim = {
+					by: actor,
+					at: holds && card.claim ? card.claim.at : iso(this.now()),
+					expiresAt: this.lease(),
+				};
+				this.enter(card, "working");
+				if (!holds)
+					this.log(card, actor, {
+						type: "claimed",
+						...(from === "working" ? {} : { from, to: "working" }),
+					});
+				return [];
+			},
+			actor,
+		);
 	}
 
 	/** A person answers the question a card waits on, and it goes back to Working. */
@@ -573,23 +668,30 @@ export class BoardService {
 			"An answer",
 			"Write an answer.",
 		);
-		return this.change(workspaceId, id, input.expectedRevision, (card) => {
-			const question = card.question;
-			if (!question)
-				throw new ServiceError("This card has no open question.", 409);
-			const from = card.column;
-			card.question = null;
-			this.enter(card, "working");
-			if (card.claim) card.claim.expiresAt = this.lease();
-			this.log(card, actor, {
-				type: "answer",
-				text: answer,
-				...(from === "working" ? {} : { from, to: "working" }),
-			});
-			return question.by.kind === "agent" && same(card.assignee, question.by)
-				? [{ agentId: question.by.id, type: "card.answered" }]
-				: [];
-		});
+		return this.change(
+			workspaceId,
+			id,
+			input.expectedRevision,
+			(card) => {
+				if (card.loop) throw loopOwned();
+				const question = card.question;
+				if (!question)
+					throw new ServiceError("This card has no open question.", 409);
+				const from = card.column;
+				card.question = null;
+				this.enter(card, "working");
+				if (card.claim) card.claim.expiresAt = this.lease();
+				this.log(card, actor, {
+					type: "answer",
+					text: answer,
+					...(from === "working" ? {} : { from, to: "working" }),
+				});
+				return question.by.kind === "agent" && same(card.assignee, question.by)
+					? [{ agentId: question.by.id, type: "card.answered" }]
+					: [];
+			},
+			actor,
+		);
 	}
 
 	/** `own`: only on a card assigned to the caller. */
@@ -605,18 +707,175 @@ export class BoardService {
 			"A note",
 			"Write a note.",
 		);
-		return this.change(workspaceId, id, null, (card) => {
-			if (own && !same(card.assignee, actor)) throw notFound();
-			this.log(card, actor, { type: "note", text: note });
-			// A note from the agent holding the card shows it is still at work.
-			if (card.claim?.expiresAt && same(card.claim.by, actor))
-				card.claim.expiresAt = this.lease();
+		return this.change(
+			workspaceId,
+			id,
+			null,
+			(card) => {
+				if (own && !same(card.assignee, actor)) throw notFound();
+				this.log(card, actor, { type: "note", text: note });
+				// A note from the agent holding the card shows it is still at work.
+				if (card.claim?.expiresAt && same(card.claim.by, actor))
+					card.claim.expiresAt = this.lease();
+				return [];
+			},
+			actor,
+		);
+	}
+
+	/**
+	 * The verifier of a loop card records whether the work passed. Either way
+	 * the run ends and the card goes to Done: the loop's independent verifier
+	 * is its acceptance.
+	 */
+	async verify(
+		{ workspaceId, actor }: BoardCaller,
+		id: string,
+		input: VerifyBoardCardRequest,
+	): Promise<BoardCard> {
+		const note = words(input?.note, BOARD_LIMITS.noteLength, "A note");
+		if (input?.result !== "pass" && input?.result !== "fail")
+			throw new ServiceError("A result is pass or fail.");
+		const card = await this.load(workspaceId, id);
+		if (!card.loop)
+			throw new ServiceError(
+				"This card does not follow a loop run: hand it over in in_review and a person moves it to done.",
+				409,
+			);
+		const done = await this.steps().act(
+			{ workspaceId, actor },
+			cardOf(card, actor),
+			{
+				action: input.result,
+				expectedRevision: input.expectedRevision,
+				evidence: input.evidence,
+			},
+		);
+		return note ? this.note({ workspaceId, actor }, done.id, note) : done;
+	}
+
+	/**
+	 * Makes the card that follows a loop run show `state`, creating it the
+	 * first time. A state from an older run revision than the card shows is
+	 * ignored, so two gateways projecting out of order never move it back.
+	 */
+	async syncLoopCard(workspaceId: string, state: LoopCardState) {
+		for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+			const card = await this.repository.byLoopRun(
+				workspaceId,
+				state.loop.runId,
+			);
+			if (!card) {
+				// A run must never fail to get its card, so this skips room().
+				const number = await this.repository.nextNumber(workspaceId);
+				const at = iso(this.now());
+				const fresh: StoredCard = {
+					workspaceId,
+					id: boardCardId(number),
+					number,
+					title: state.title,
+					brief: state.brief,
+					preview: boardPreview(state.brief),
+					column: state.column,
+					assignee: state.assignee ?? null,
+					claim: state.claim,
+					question: null,
+					createdBy: state.createdBy,
+					createdAt: at,
+					updatedAt: at,
+					movedAt: at,
+					revision: 1,
+					activity: [],
+					activityOmitted: 0,
+					loop: state.loop,
+				};
+				this.log(fresh, state.createdBy, { type: "created" });
+				if (fresh.assignee)
+					this.log(fresh, state.actor, {
+						type: "assigned",
+						assignee: fresh.assignee,
+					});
+				if (await this.repository.insert(fresh)) {
+					await this.wake(fresh, this.loopWakes(null, fresh, state));
+					return;
+				}
+				// Another gateway made it first: change that one.
+				continue;
+			}
+			if ((card.loop?.runRevision ?? 0) >= state.loop.runRevision) return;
+			const before = structuredClone(card);
+			const from = card.column;
+			const to = state.column;
+			const claimed =
+				state.claim !== null &&
+				!(card.claim && same(card.claim.by, state.claim.by));
+			if (
+				state.assignee !== undefined &&
+				!same(state.assignee, card.assignee)
+			) {
+				card.assignee = state.assignee;
+				if (state.assignee)
+					this.log(card, state.actor, {
+						type: "assigned",
+						assignee: state.assignee,
+					});
+				else this.log(card, state.actor, { type: "unassigned" });
+			}
+			this.enter(card, to);
+			if (claimed && state.claim)
+				this.log(card, state.claim.by, {
+					type: "claimed",
+					...(from === to ? {} : { from, to }),
+				});
+			else if (from !== to)
+				this.log(card, state.actor, { type: "moved", from, to });
+			card.claim = state.claim;
+			card.title = state.title;
+			card.brief = state.brief;
+			card.loop = state.loop;
+			card.revision = before.revision + 1;
+			card.updatedAt = iso(this.now());
+			card.preview = boardPreview(card.brief);
+			if (await this.repository.save(card, before.revision)) {
+				await this.wake(card, this.loopWakes(before, card, state));
+				return;
+			}
+		}
+		throw conflict();
+	}
+
+	/** A loop step that became ready for an agent wakes it with card.assigned. */
+	private loopWakes(
+		before: StoredCard | null,
+		card: StoredCard,
+		state: LoopCardState,
+	): Wake[] {
+		const step = card.loop?.step;
+		const assignee = card.assignee;
+		const ready =
+			card.loop?.status === "active" &&
+			step &&
+			(step.kind === "verify" || card.claim === null) &&
+			step.kind !== "decision";
+		if (!ready || assignee?.kind !== "agent" || same(assignee, state.actor))
 			return [];
-		});
+		const changed =
+			!before ||
+			before.loop?.step?.id !== step.id ||
+			before.column !== card.column ||
+			!same(before.assignee, assignee);
+		return changed ? [{ agentId: assignee.id, type: "card.assigned" }] : [];
 	}
 
 	async remove({ workspaceId, actor, admin }: BoardCaller, id: string) {
 		const card = await this.load(workspaceId, id);
+		if (card.loop && (!admin || card.loop.status === "active"))
+			throw new ServiceError(
+				card.loop.status === "active"
+					? "This card follows a loop run that is still going. It can be deleted once the run ends."
+					: "A workspace admin deletes a card that followed a loop run.",
+				admin ? 409 : 403,
+			);
 		if (!admin && !same(card.createdBy, actor))
 			throw new ServiceError(
 				"The person who created a card, or a workspace admin, deletes it.",

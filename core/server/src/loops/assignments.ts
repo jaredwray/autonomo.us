@@ -17,7 +17,11 @@ export function loopExecutionKey(run: LoopRun) {
 	return `${run.id}:${run.workflow.steps[run.stepIndex].id}`;
 }
 
-/** These indexed fields are written atomically with every run transition. */
+/**
+ * These indexed fields are written atomically with every run transition.
+ * `boardSyncAt` asks the sweep to make the run's board card show this
+ * transition, in case the card write after the run write never happened.
+ */
 export function assignmentFields(record: RunRecord) {
 	const current = currentAssignment(record.run);
 	return {
@@ -26,10 +30,11 @@ export function assignmentFields(record: RunRecord) {
 		wakeAt:
 			current?.assignee.kind === "agent" && !record.run.claimedBy ? 0 : null,
 		decisionCheckAt: record.waiting ? 0 : null,
+		boardSyncAt: 0 as number | null,
 	};
 }
 export type AssignmentFields = ReturnType<typeof assignmentFields>;
-export type AssignmentClock = "wakeAt" | "decisionCheckAt";
+export type AssignmentClock = "wakeAt" | "decisionCheckAt" | "boardSyncAt";
 const BATCH = 40;
 const RECHECK_MS = 30_000;
 
@@ -44,7 +49,10 @@ export class LoopsAssignments {
 			notice: AgentNotice,
 		) => Promise<void>,
 		private readonly now: () => number = Date.now,
+		/** Makes a run's board card show the run. */
+		private readonly project?: (record: RunRecord) => Promise<void>,
 	) {}
+	private backfilled = false;
 	async list(
 		workspaceId: string,
 		actor: OrgActorRef,
@@ -155,8 +163,23 @@ export class LoopsAssignments {
 				await this.reconcile(row);
 			});
 		} finally {
-			if (this.notify)
-				await this.processDue("wakeAt", (row) => this.deliver(row));
+			try {
+				const project = this.project;
+				if (project) {
+					// Runs that were active before loop cards existed get theirs.
+					if (!this.backfilled) {
+						await this.repository.backfillBoardSync();
+						this.backfilled = true;
+					}
+					await this.processDue("boardSyncAt", async (row) => {
+						await project(row);
+						await this.repository.acknowledgeAssignment(row, "boardSyncAt");
+					});
+				}
+			} finally {
+				if (this.notify)
+					await this.processDue("wakeAt", (row) => this.deliver(row));
+			}
 		}
 	}
 }

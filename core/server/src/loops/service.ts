@@ -33,6 +33,13 @@ import { previewTriggers } from "./preview.js";
 import type { Definition, LoopRepository, RunRecord } from "./repository.js";
 
 export type LoopCaller = { workspaceId: string; actor: LoopSourceActor };
+export type LoopsServiceHooks = {
+	/**
+	 * Runs after every saved run transition, such as to move the run's board
+	 * card. A failure is swallowed: the sweep repairs it from `boardSyncAt`.
+	 */
+	onRunSaved?(record: RunRecord): Promise<void>;
+};
 const dayMs = 86_400_000;
 const digest = (...parts: string[]) =>
 	createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -106,7 +113,15 @@ export class LoopsService {
 			"select" | "getCase"
 		>,
 		private readonly now: () => number = Date.now,
+		private readonly hooks: LoopsServiceHooks = {},
 	) {}
+	/** Saves a run transition, then tells whoever follows runs. */
+	private async saveRun(record: RunRecord, expected: number) {
+		const saved = await this.repo.saveRun(record, expected);
+		if (saved && this.hooks.onRunSaved)
+			await this.hooks.onRunSaved(structuredClone(record)).catch(() => {});
+		return saved;
+	}
 	private async access(c: OrgCaller, manage = false) {
 		if (!(await this.directory.active(c.workspaceId)))
 			throw new ServiceError("This workspace is unavailable.", 409);
@@ -403,7 +418,7 @@ export class LoopsService {
 				createdAt: at,
 				waiting: true,
 			};
-			record = (await this.repo.saveRun(fresh, 0))
+			record = (await this.saveRun(fresh, 0))
 				? fresh
 				: await this.repo.run(c.workspaceId, id, runId);
 		}
@@ -464,7 +479,7 @@ export class LoopsService {
 				if (!sameActor(r.requester, owner.occupant)) {
 					r.requester = { kind: owner.occupant.kind, id: owner.occupant.id };
 					const prior = run.revision++;
-					const saved = await this.repo.saveRun(r, prior);
+					const saved = await this.saveRun(r, prior);
 					if (!saved) {
 						const live = await this.repo.run(w, run.loopId, run.id);
 						if (!live) throw conflict();
@@ -515,7 +530,7 @@ export class LoopsService {
 				});
 			}
 			run.revision++;
-			if (await this.repo.saveRun(r, prior)) return r;
+			if (await this.saveRun(r, prior)) return r;
 			const current = await this.repo.run(w, run.loopId, run.id);
 			if (!current) throw conflict();
 			r = current;
@@ -604,7 +619,7 @@ export class LoopsService {
 			...(evidence ? { evidence } : {}),
 		});
 		run.revision++;
-		if (!(await this.repo.saveRun(r, input.expectedRevision))) throw conflict();
+		if (!(await this.saveRun(r, input.expectedRevision))) throw conflict();
 		return this.presentRun(c, run);
 	}
 	private async summary(c: OrgCaller, d: Definition): Promise<LoopSummary> {

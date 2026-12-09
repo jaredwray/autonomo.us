@@ -23,6 +23,7 @@ import { AccountStore } from "./auth/accounts.js";
 import { AgentTokenStore } from "./auth/agent-tokens.js";
 import { ApiTokenStore } from "./auth/tokens.js";
 import { boardDirectory } from "./board/directory.js";
+import { LoopCards } from "./board/loop-cards.js";
 import { boardToolSet } from "./board/mcp.js";
 import {
 	MemoryBoardRepository,
@@ -332,7 +333,9 @@ export function createServer(options: CreateServerOptions = {}) {
 		},
 	};
 	const agentWebhooks: AgentWebhooks = new AgentWebhooks({
+		// An agent that works the board hears of its loop steps as cards.
 		mayDeliverLoopAssignment: async (w, id, event) =>
+			!(await agentTokens.find(id))?.permissions.includes("board:act") &&
 			!!(await directory.resolve(w, { kind: "agent", id }))?.loopAct &&
 			assignments.mayNotify(w, id, event),
 		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),
@@ -527,12 +530,19 @@ export function createServer(options: CreateServerOptions = {}) {
 	const loopRepo = mongo
 		? new MongoLoopRepository(mongo)
 		: new MemoryLoopRepository();
-	const loops = new LoopsService(
+	const loops: LoopsService = new LoopsService(
 		loopRepo,
 		organization,
 		directory,
 		orgRepository,
 		options.organizationNow,
+		// Each run has a board card that follows it.
+		{
+			onRunSaved: async (record) => {
+				await loopCards.project(record);
+				await loopRepo.acknowledgeAssignment(record, "boardSyncAt");
+			},
+		},
 	);
 	const assignments: LoopsAssignments = new LoopsAssignments(
 		loopRepo,
@@ -540,6 +550,8 @@ export function createServer(options: CreateServerOptions = {}) {
 		eventRepository && webhookTransport.pinsAddress
 			? (w, id, notice) => agentWebhooks.onLoopAssignment(w, id, notice)
 			: undefined,
+		undefined,
+		(row) => loopCards.project(row),
 	);
 	let orgSweep: Promise<void> | undefined;
 	let nextOrgSweep = 0;
@@ -573,6 +585,13 @@ export function createServer(options: CreateServerOptions = {}) {
 		},
 	);
 	board.useThreads(threads);
+	const loopCards: LoopCards = new LoopCards(
+		loopRepo,
+		board,
+		directory,
+		(caller, id, runId, input) => loops.command(caller, id, runId, input),
+	);
+	board.useLoopSteps(loopCards);
 	const toolSets = [
 		organizationToolSet(organization),
 		loopsToolSet(loops, assignments),

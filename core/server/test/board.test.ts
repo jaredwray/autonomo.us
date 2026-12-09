@@ -349,6 +349,7 @@ describe("the board for agents over MCP", () => {
 			"board_assignees",
 			"board_claim",
 			"board_move",
+			"board_verify",
 			"board_note",
 			"board_create",
 			"board_inbox",

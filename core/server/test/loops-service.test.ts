@@ -5,7 +5,7 @@ import type {
 } from "@autonomo.us/common";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryLoopRepository } from "../src/loops/repository.js";
-import { LoopsService } from "../src/loops/service.js";
+import { LoopsService, type LoopsServiceHooks } from "../src/loops/service.js";
 import type { OrganizationDirectory } from "../src/organization/directory.js";
 import { OrganizationService } from "../src/organization/organization.js";
 import { MemoryOrganizationRepository } from "../src/organization/repository.js";
@@ -19,7 +19,7 @@ const admin = actor("admin", "user"),
 const workspaceId = "studio";
 const c = (a: OrgActorRef) => ({ workspaceId, actor: a });
 const clock = Date.parse("2026-06-19T12:00:00Z");
-async function setup() {
+async function setup(hooks: LoopsServiceHooks = {}) {
 	let now = clock;
 	const revoked = new Set<string>();
 	const directory: OrganizationDirectory = {
@@ -67,6 +67,7 @@ async function setup() {
 		directory,
 		orgRepo,
 		() => now,
+		hooks,
 	);
 	const spec: CreateLoop = {
 		name: "Continuity",
@@ -134,6 +135,28 @@ async function setup() {
 	};
 }
 describe("workspace loops", () => {
+	it("tells whoever follows runs of every saved transition, and a failing follower fails nothing", async () => {
+		const seen: number[] = [];
+		const f = await setup({
+			onRunSaved: async (record) => {
+				seen.push(record.run.revision);
+				throw new Error("the board is down");
+			},
+		});
+		const token = {
+			workspaceId,
+			actor: { kind: "api-token" as const, id: "ingestion-1" },
+		};
+		await f.service.observe(token, f.id, f.obs("a"));
+		const { runId } = await f.service.observe(token, f.id, f.obs("b"));
+		expect(runId).toBeTruthy();
+		const stored = await f.repo.run(workspaceId, f.id, runId as string);
+		// One call per saved revision, in order, none skipped.
+		expect(seen).toEqual(
+			Array.from({ length: stored?.run.revision ?? 0 }, (_, i) => i + 1),
+		);
+	});
+
 	it("previews unique triggers by work revision and resolves the real reviewer without recording work", async () => {
 		const f = await setup(),
 			config = {
