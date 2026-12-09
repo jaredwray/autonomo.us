@@ -510,6 +510,7 @@ New:
 | `GET /v1/workspaces` | Any signed-in member (tokens get 403) | Accessible workspaces with the caller's role and `isDefault`. Ships in W1, read-only, so the dashboard and tests can learn the default workspace's id. |
 | `POST /v1/workspaces` | Org owner/admin | Create `{ name, description? }`. The server assigns a UUID id. |
 | `PATCH /v1/workspaces/:workspace` | Org owner/admin, workspace admin | Update `{ name, description }` with `$set` and a `revision` check. |
+| `PUT /v1/workspaces/:workspace/features` | Org owner/admin, workspace admin | Turn optional features on or off: `{ loops: boolean }`. Added after W6 with loops on the board; stored as `features` on the workspace document, logged in its `actions`, and returns the workspace. A new workspace stores `{ loops: false }`; an older one is decided the first time loops are used (see `docs/LOOPS.md`). |
 | `POST /v1/workspaces/:workspace/archive`, `POST /v1/workspaces/:workspace/unarchive` | Org owner/admin | Soft archive. `default` cannot be archived. |
 | `GET /v1/:workspace/members` | Workspace admin and above | Members with workspace roles, including implicit admins. |
 | `PUT /v1/:workspace/members/:userId` | Workspace admin and above | Set `{ role }` for an existing org member. |

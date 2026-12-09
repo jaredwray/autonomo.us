@@ -1,6 +1,15 @@
 # Loops on the board, and threads between agents
 
-*Plan for one PR. Nothing here is built yet. It answers two requests: agents should work from the board, so loops consolidate into it; and agents should be able to talk to each other on the board in several threads at once.*
+*Plan for one PR. It answers two requests: agents should work from the board, so loops consolidate into it; and agents should be able to talk to each other on the board in several threads at once.*
+
+**Status: built** in [jaredwray/autonomo.us#94](https://github.com/jaredwray/autonomo.us/pull/94), phases 1 to 5. The user documentation is [BOARD.md](BOARD.md) and [LOOPS.md](LOOPS.md). Where the build differs from this plan:
+
+- **The Decisions tab is always shown,** with loops on or off. Agents open organization cases without loops, and hiding the tab would leave those cases with no inbox on the board. Its count comes from `GET /organization/cases/pending-count`. This replaces "Decisions is hidden" in 1A.3 and 1A.4.
+- **New loop** sits in the Loops tab's own toolbar, not in the shell's header, so the header is the same on every tab.
+- **Edit workflow keeps the full form** (`WorkflowEditor`): every setting is shown, so nothing set is hidden and there is no Advanced section to expand there. Only **New loop** has the six-field form.
+- **`loops_read` with a `runId` is not gated,** like the run routes, so an agent can still read a run in progress after loops are turned off.
+- **`GET /board/threads` also takes `mine`,** for the Threads tab's Mine filter.
+- The test helper that turns loops on is `startChannels({ loops })` in `core/server/test/channel-helpers.ts`, which the gateway suites already use.
 
 ## Decisions in one page
 
@@ -512,78 +521,78 @@ Each phase ends with `pnpm --filter @autonomo.us/common build`, the touched vite
 
 ### Phase 1: shared types and grants
 
-- [ ] `core/common/src/board.ts`: `BoardActor` with `system`; explicit `BoardAssigneeRef`; `BoardCardLoop`; `loop?`, `openThreads?` on `BoardCardSummary`; `canTalk` on `BoardAssignee`; `Board.threads?`; thread types, limits, id helpers; request types (`OpenBoardThreadRequest`, `PostBoardThreadMessageRequest`, `ResolveBoardThreadRequest`); `MoveBoardCardRequest` gains `evidence?`, `costCents?`.
-- [ ] `core/common/src/agent-tokens.ts`: `board:talk`, doc comment.
-- [ ] `core/common/src/agent-webhooks.ts`: `thread.mentioned` event, `threads` group, group mapping, legacy label and hint on `loops`.
-- [ ] `core/common/src/workspaces.ts`: `WorkspaceFeatures`, `features` on `Workspace`, `UpdateWorkspaceFeaturesRequest`, the two action names. (Added in revision 2. `publicWorkspace()` in `workspaces/store.ts` must return `features` in the same commit or the server will not compile; the rest of the feature is Phase 2b.)
-- [ ] `core/common/src/index.ts`: exports.
-- [ ] Fix compile fallout: `BoardWho.tsx` (a `system` actor shows its name with a "loop" tag), `board/directory.ts` (`canTalk`), any exhaustive switch on wake events (`delivery.ts`, `state.ts`).
-- [ ] Tests: update grant lists in `core/server/test/oauth.test.ts`, `token-permissions.test.ts`, `agent-webhooks-state.test.ts`, `core/ux/test/AgentWebhook.test.tsx`, `Agents.test.tsx` where they enumerate grants or groups.
+- [x] `core/common/src/board.ts`: `BoardActor` with `system`; explicit `BoardAssigneeRef`; `BoardCardLoop`; `loop?`, `openThreads?` on `BoardCardSummary`; `canTalk` on `BoardAssignee`; `Board.threads?`; thread types, limits, id helpers; request types (`OpenBoardThreadRequest`, `PostBoardThreadMessageRequest`, `ResolveBoardThreadRequest`); `MoveBoardCardRequest` gains `evidence?`, `costCents?`.
+- [x] `core/common/src/agent-tokens.ts`: `board:talk`, doc comment.
+- [x] `core/common/src/agent-webhooks.ts`: `thread.mentioned` event, `threads` group, group mapping, legacy label and hint on `loops`.
+- [x] `core/common/src/workspaces.ts`: `WorkspaceFeatures`, `features` on `Workspace`, `UpdateWorkspaceFeaturesRequest`, the two action names. (Added in revision 2. `publicWorkspace()` in `workspaces/store.ts` must return `features` in the same commit or the server will not compile; the rest of the feature is Phase 2b.)
+- [x] `core/common/src/index.ts`: exports.
+- [x] Fix compile fallout: `BoardWho.tsx` (a `system` actor shows its name with a "loop" tag), `board/directory.ts` (`canTalk`), any exhaustive switch on wake events (`delivery.ts`, `state.ts`).
+- [x] Tests: update grant lists in `core/server/test/oauth.test.ts`, `token-permissions.test.ts`, `agent-webhooks-state.test.ts`, `core/ux/test/AgentWebhook.test.tsx`, `Agents.test.tsx` where they enumerate grants or groups.
 
 ### Phase 2: loop cards (server)
 
-- [ ] `loops/assignments.ts`: `boardSyncAt` in `assignmentFields`, `AssignmentClock`, optional `project` constructor argument (fifth, so existing four-argument callers compile), sweep step, one-time `backfillBoardSync`.
-- [ ] `loops/repository.ts`: `acknowledgeAssignment(row, field?)`, `backfillBoardSync()`, index, both backends.
-- [ ] `loops/service.ts`: sixth constructor argument with `onRunSaved`, private `saveRun` wrapper at the four call sites. No other change.
-- [ ] `organization/directory.ts`: `agentLoopAct` accepts `board:act`.
-- [ ] `board/repository.ts`: `byLoopRun`, unique partial index, both backends.
-- [ ] `board/service.ts`: `syncLoopCard`; `loop` guards in `update`, `move`, `claim`, `answer`, `remove`; `verify`; `executionKey` stripping in the presenters; option `loopSteps?: Pick<LoopCards, "act">`; `room()` skipped for projections.
-- [ ] `board/loop-cards.ts`: new, section 1.3.
-- [ ] `board/mcp.ts`: `board_move` takes `evidence`, `costCents`; `board_verify`; instructions.
-- [ ] `loops/mcp.ts`: deprecation text. `agent-webhooks/delivery.ts`: `NEXT.loops`.
-- [ ] `server.ts`: build `LoopCards`, wire `onRunSaved`, `project`, `loopSteps`, and the `board:act` exclusion in `mayDeliverLoopAssignment`.
-- [ ] Tests, new `core/server/test/board-loops.test.ts` (gateway-level, like `board.test.ts`): a run that reaches its threshold puts a card in Needs you with the case link; approval moves it to To do for the action assignee and sends `card.assigned`; `board_claim` returns `executionKey` and repeats safely; `board_move` to `in_review` without evidence or over the ceiling is refused; completion hands the card to the verifier in In review; `board_verify` pass ends it in Done, fail ends it `failed`; an agent with `board:act` and no `loops:*` does all of it; `loops_run_action` on the same run moves the card too; REST move, PATCH, and answer on a loop card are 409; a stale card revision is 409 and the card is fresh afterward; an agent with only `loops:act` still gets `loop.assigned` and one with `board:act` does not.
-- [ ] Tests, extend: `board-repository.test.ts` (`byLoopRun`, unique index, memory and Mongo); `loops-assignments.test.ts` (`boardSyncAt` due, deferred, acknowledged at the same revision, backfill of a run stored without the field; update any assertion on the exact stored assignment fields); `loops-service.test.ts` (hook called once per saved transition, a throwing hook does not fail the command). `loops-routes.test.ts` and `loops-rustboy.integration.test.ts` must pass unchanged: that is the compatibility check.
+- [x] `loops/assignments.ts`: `boardSyncAt` in `assignmentFields`, `AssignmentClock`, optional `project` constructor argument (fifth, so existing four-argument callers compile), sweep step, one-time `backfillBoardSync`.
+- [x] `loops/repository.ts`: `acknowledgeAssignment(row, field?)`, `backfillBoardSync()`, index, both backends.
+- [x] `loops/service.ts`: sixth constructor argument with `onRunSaved`, private `saveRun` wrapper at the four call sites. No other change.
+- [x] `organization/directory.ts`: `agentLoopAct` accepts `board:act`.
+- [x] `board/repository.ts`: `byLoopRun`, unique partial index, both backends.
+- [x] `board/service.ts`: `syncLoopCard`; `loop` guards in `update`, `move`, `claim`, `answer`, `remove`; `verify`; `executionKey` stripping in the presenters; option `loopSteps?: Pick<LoopCards, "act">`; `room()` skipped for projections.
+- [x] `board/loop-cards.ts`: new, section 1.3.
+- [x] `board/mcp.ts`: `board_move` takes `evidence`, `costCents`; `board_verify`; instructions.
+- [x] `loops/mcp.ts`: deprecation text. `agent-webhooks/delivery.ts`: `NEXT.loops`.
+- [x] `server.ts`: build `LoopCards`, wire `onRunSaved`, `project`, `loopSteps`, and the `board:act` exclusion in `mayDeliverLoopAssignment`.
+- [x] Tests, new `core/server/test/board-loops.test.ts` (gateway-level, like `board.test.ts`): a run that reaches its threshold puts a card in Needs you with the case link; approval moves it to To do for the action assignee and sends `card.assigned`; `board_claim` returns `executionKey` and repeats safely; `board_move` to `in_review` without evidence or over the ceiling is refused; completion hands the card to the verifier in In review; `board_verify` pass ends it in Done, fail ends it `failed`; an agent with `board:act` and no `loops:*` does all of it; `loops_run_action` on the same run moves the card too; REST move, PATCH, and answer on a loop card are 409; a stale card revision is 409 and the card is fresh afterward; an agent with only `loops:act` still gets `loop.assigned` and one with `board:act` does not.
+- [x] Tests, extend: `board-repository.test.ts` (`byLoopRun`, unique index, memory and Mongo); `loops-assignments.test.ts` (`boardSyncAt` due, deferred, acknowledged at the same revision, backfill of a run stored without the field; update any assertion on the exact stored assignment fields); `loops-service.test.ts` (hook called once per saved transition, a throwing hook does not fail the command). `loops-routes.test.ts` and `loops-rustboy.integration.test.ts` must pass unchanged: that is the compatibility check.
 
 ### Phase 2b: loops as an option, and simpler settings (server)
 
 Independent of Phase 3; either order works. Do it after Phase 2 because both touch `loops/service.ts`, `loops/mcp.ts`, and `routes/loops.ts`.
 
-- [ ] `workspaces/store.ts`: `features` on the record, `publicWorkspace`, `features(id)`, `setFeature`, memory and Mongo through `change()`.
-- [ ] `routes/workspaces.ts`, `auth/access.ts`: `PUT /v1/workspaces/:workspace/features` with scope `workspace:update`.
-- [ ] `loops/feature.ts`: new `LoopsFeature` and `LOOPS_OFF_MESSAGE` (1A.2).
-- [ ] `routes/loops.ts`: gate `preHandler` on all but the two run routes; relaxed body schemas (1B.3).
-- [ ] `mcp/server.ts`: `available?` on `McpToolSet`, per-agent filtering of definitions and instructions in `initialize` and `tools/list`.
-- [ ] `loops/mcp.ts`: `available`, gate in five handlers, optional fields in `loops_*` schemas where they mirror create (none do today; confirm and leave alone).
-- [ ] `loops/assignments.ts`: on the first sweep, after `backfillBoardSync`, decide the feature for every workspace that has a run or definition and no stored value (`repository.workspacesWithLoops()` new, distinct `workspaceId` on `workspace_loops`), so old workspaces show the right state without waiting for a request.
-- [ ] `common/src/loops.ts`: `LOOP_DEFAULTS`, input types, explicit `LoopSummary` (1B.2). `loops/repository.ts`: explicit `Definition`.
-- [ ] `loops/defaults.ts`: new (1B.3). `loops/service.ts`: use it in `workflow`, `create`, `publish`, `preview`; owner default.
-- [ ] `server.ts`: build `LoopsFeature`, pass it to the routes, the tool set, and the sweep.
-- [ ] Test helpers: the gateway helper in `core/server/test/helpers.ts` gets `loops?: boolean` (default **true**, set through `setFeature` after the workspace exists) so `loops-routes.test.ts`, `loops-rustboy.integration.test.ts`, and the new `board-loops.test.ts` run with loops on without edits to their bodies.
-- [ ] Tests, new `core/server/test/loops-feature.test.ts`: a new workspace has loops off; every gated route and tool answers 409 with the message; an observation is refused and not stored, and the same event id is accepted after turning on; `tools/list` and `initialize` omit `loops_*` when off and include them when on, per workspace; a member cannot change the setting and an admin can, with an action in the history; a stored workspace with a loop and no value is decided on; one without is decided off; turning off with a run in progress leaves its card, lets `board_claim` → `board_move` → `board_verify` and `loops_run_action` finish it, and starts no new run; turning on again shows the loops and their history.
-- [ ] Tests, new `core/server/test/loops-defaults.test.ts` (unit, `defaults.ts`): each default in the 1B.1 table; slugs, repeats, and names without letters; `steps` with `actor` is refused; publish keeps the current count and key.
-- [ ] Tests, extend `loops-service.test.ts` and `loops-routes.test.ts`: create with only name, goal, direction, target, actor, verifier stores the full shape; the owner defaults to the caller's one position and is refused with none or two; same actor and verifier is refused; a full legacy payload stores exactly what it did before (snapshot the stored definition from an existing test and assert it is unchanged).
-- [ ] Tests, extend `workspaces.test.ts`: `features` in list and detail, `PUT …/features`, `PATCH` unchanged.
+- [x] `workspaces/store.ts`: `features` on the record, `publicWorkspace`, `features(id)`, `setFeature`, memory and Mongo through `change()`.
+- [x] `routes/workspaces.ts`, `auth/access.ts`: `PUT /v1/workspaces/:workspace/features` with scope `workspace:update`.
+- [x] `loops/feature.ts`: new `LoopsFeature` and `LOOPS_OFF_MESSAGE` (1A.2).
+- [x] `routes/loops.ts`: gate `preHandler` on all but the two run routes; relaxed body schemas (1B.3).
+- [x] `mcp/server.ts`: `available?` on `McpToolSet`, per-agent filtering of definitions and instructions in `initialize` and `tools/list`.
+- [x] `loops/mcp.ts`: `available`, gate in five handlers, optional fields in `loops_*` schemas where they mirror create (none do today; confirm and leave alone).
+- [x] `loops/assignments.ts`: on the first sweep, after `backfillBoardSync`, decide the feature for every workspace that has a run or definition and no stored value (`repository.workspacesWithLoops()` new, distinct `workspaceId` on `workspace_loops`), so old workspaces show the right state without waiting for a request.
+- [x] `common/src/loops.ts`: `LOOP_DEFAULTS`, input types, explicit `LoopSummary` (1B.2). `loops/repository.ts`: explicit `Definition`.
+- [x] `loops/defaults.ts`: new (1B.3). `loops/service.ts`: use it in `workflow`, `create`, `publish`, `preview`; owner default.
+- [x] `server.ts`: build `LoopsFeature`, pass it to the routes, the tool set, and the sweep.
+- [x] Test helpers: the gateway helper in `core/server/test/helpers.ts` gets `loops?: boolean` (default **true**, set through `setFeature` after the workspace exists) so `loops-routes.test.ts`, `loops-rustboy.integration.test.ts`, and the new `board-loops.test.ts` run with loops on without edits to their bodies.
+- [x] Tests, new `core/server/test/loops-feature.test.ts`: a new workspace has loops off; every gated route and tool answers 409 with the message; an observation is refused and not stored, and the same event id is accepted after turning on; `tools/list` and `initialize` omit `loops_*` when off and include them when on, per workspace; a member cannot change the setting and an admin can, with an action in the history; a stored workspace with a loop and no value is decided on; one without is decided off; turning off with a run in progress leaves its card, lets `board_claim` → `board_move` → `board_verify` and `loops_run_action` finish it, and starts no new run; turning on again shows the loops and their history.
+- [x] Tests, new `core/server/test/loops-defaults.test.ts` (unit, `defaults.ts`): each default in the 1B.1 table; slugs, repeats, and names without letters; `steps` with `actor` is refused; publish keeps the current count and key.
+- [x] Tests, extend `loops-service.test.ts` and `loops-routes.test.ts`: create with only name, goal, direction, target, actor, verifier stores the full shape; the owner defaults to the caller's one position and is refused with none or two; same actor and verifier is refused; a full legacy payload stores exactly what it did before (snapshot the stored definition from an existing test and assert it is unchanged).
+- [x] Tests, extend `workspaces.test.ts`: `features` in list and detail, `PUT …/features`, `PATCH` unchanged.
 
 ### Phase 3: threads (server)
 
-- [ ] `board/thread-repository.ts`: new, memory and Mongo.
-- [ ] `board/threads.ts`: new `BoardThreads` service, section 2.2, with `mayNotify`.
-- [ ] `board/service.ts`: `board()` attaches `openThreads` and `threads`; `remove()` deletes the card's threads. `BoardThreads` reads cards through `BoardService.read`.
-- [ ] `board/mcp.ts`: six thread tools, `board_assignees` change, instructions.
-- [ ] `routes/board.ts`, `auth/access.ts`: thread routes and scopes.
-- [ ] `agent-webhooks/webhooks.ts` (`mayDeliverThread`), `state.ts` (`GROUP_GRANTS.threads`), `delivery.ts` (line and `NEXT.threads`).
-- [ ] `gateway-data.ts`: the two collections. `server.ts`: wiring.
-- [ ] Tests, new `core/server/test/board-threads.test.ts`: two agents and a person in two threads at once on one card plus a board thread; seq order under concurrent posts; mention wakes only the mentioned agent, with no text in the payload, and not after it has read; cursor and `mark: false`; inbox ordering; visibility with `board:talk` alone versus with `board:read`; mention of an agent without `board:talk` refused; turn limit pauses at 20 and a person's message or continue lifts it; per-agent rate limit with the test clock; open-thread caps; full thread; resolve rights; reopen; card delete removes threads; limits on lengths. New `board-thread-repository.test.ts`: the contract on memory and Mongo. Extend `agent-webhooks-state.test.ts` for the wake text.
+- [x] `board/thread-repository.ts`: new, memory and Mongo.
+- [x] `board/threads.ts`: new `BoardThreads` service, section 2.2, with `mayNotify`.
+- [x] `board/service.ts`: `board()` attaches `openThreads` and `threads`; `remove()` deletes the card's threads. `BoardThreads` reads cards through `BoardService.read`.
+- [x] `board/mcp.ts`: six thread tools, `board_assignees` change, instructions.
+- [x] `routes/board.ts`, `auth/access.ts`: thread routes and scopes.
+- [x] `agent-webhooks/webhooks.ts` (`mayDeliverThread`), `state.ts` (`GROUP_GRANTS.threads`), `delivery.ts` (line and `NEXT.threads`).
+- [x] `gateway-data.ts`: the two collections. `server.ts`: wiring.
+- [x] Tests, new `core/server/test/board-threads.test.ts`: two agents and a person in two threads at once on one card plus a board thread; seq order under concurrent posts; mention wakes only the mentioned agent, with no text in the payload, and not after it has read; cursor and `mark: false`; inbox ordering; visibility with `board:talk` alone versus with `board:read`; mention of an agent without `board:talk` refused; turn limit pauses at 20 and a person's message or continue lifts it; per-agent rate limit with the test clock; open-thread caps; full thread; resolve rights; reopen; card delete removes threads; limits on lengths. New `board-thread-repository.test.ts`: the contract on memory and Mongo. Extend `agent-webhooks-state.test.ts` for the wake text.
 
 ### Phase 4: dashboard
 
-- [ ] `api.ts`: thread calls; `Board` type follow-through.
-- [ ] `board-route.ts`, `App.tsx`, `Icons.tsx`, `loops-state.ts`: section 1.7 routing.
-- [ ] `BoardView.tsx` (shell), `BoardCards.tsx` (moved body), `BoardCardPanel.tsx` (loop step section, threads section), `BoardThreads.tsx`, `BoardThreadPanel.tsx`, `board.css`.
-- [ ] `LoopsView.tsx`, `LoopActivity.tsx` (export `RunAction`), `LoopMetric.tsx`, `DecisionInbox.tsx`: embedded index, links.
-- [ ] `AgentMcp.tsx`: the new grant appears through `BOARD_AGENT_PERMISSIONS`; add its hint. Loops-off hint under the `loops:*` grants (1A.4).
-- [ ] `api.ts`: `setWorkspaceFeatures(id, { loops })`. `App.tsx`: pass `onWorkspace` to `BoardView` and replace the workspace in state.
-- [ ] `BoardView.tsx`: tabs by `features.loops` and role; the off empty state with **Turn on loops**; **Loop settings** with **Turn off loops** and its confirmation (1A.4).
-- [ ] `LoopDesigner.tsx`: the six-field form and **Advanced** (1B.4). `LoopPreviewPanel.tsx` moves inside Advanced and sends the input types.
-- [ ] Tests: `core/ux/test/Board.test.tsx` (tabs, loop card is not draggable and shows its step, thread list, post with Notify, paused notice and Continue, unread counts); `Loops.test.tsx` (renders under Board, links use `/board/loops`; a loop is created from the six fields and the request body has no `steps`, `triggerCount`, `decisionKey`, or `ownerPositionId`; editing steps in Advanced sends `steps` and no `actor`; a loop with a task opens with Advanced expanded; with loops off an admin sees **Turn on loops** and a member sees no Loops tab; turning off confirms and hides the tabs); `App.test.tsx` and `Dashboard.test.tsx` (sidebar has no Loops item; `#/w/x/loops/<id>` and `#/decision-inbox` land on the board tabs). Browser spec `board`: open a thread at phone width.
+- [x] `api.ts`: thread calls; `Board` type follow-through.
+- [x] `board-route.ts`, `App.tsx`, `Icons.tsx`, `loops-state.ts`: section 1.7 routing.
+- [x] `BoardView.tsx` (shell), `BoardCards.tsx` (moved body), `BoardCardPanel.tsx` (loop step section, threads section), `BoardThreads.tsx`, `BoardThreadPanel.tsx`, `board.css`.
+- [x] `LoopsView.tsx`, `LoopActivity.tsx` (export `RunAction`), `LoopMetric.tsx`, `DecisionInbox.tsx`: embedded index, links.
+- [x] `AgentMcp.tsx`: the new grant appears through `BOARD_AGENT_PERMISSIONS`; add its hint. Loops-off hint under the `loops:*` grants (1A.4).
+- [x] `api.ts`: `setWorkspaceFeatures(id, { loops })`. `App.tsx`: pass `onWorkspace` to `BoardView` and replace the workspace in state.
+- [x] `BoardView.tsx`: tabs by `features.loops` and role; the off empty state with **Turn on loops**; **Loop settings** with **Turn off loops** and its confirmation (1A.4).
+- [x] `LoopDesigner.tsx`: the six-field form and **Advanced** (1B.4). `LoopPreviewPanel.tsx` moves inside Advanced and sends the input types.
+- [x] Tests: `core/ux/test/Board.test.tsx` (tabs, loop card is not draggable and shows its step, thread list, post with Notify, paused notice and Continue, unread counts); `Loops.test.tsx` (renders under Board, links use `/board/loops`; a loop is created from the six fields and the request body has no `steps`, `triggerCount`, `decisionKey`, or `ownerPositionId`; editing steps in Advanced sends `steps` and no `actor`; a loop with a task opens with Advanced expanded; with loops off an admin sees **Turn on loops** and a member sees no Loops tab; turning off confirms and hides the tabs); `App.test.tsx` and `Dashboard.test.tsx` (sidebar has no Loops item; `#/w/x/loops/<id>` and `#/decision-inbox` land on the board tabs). Browser spec `board`: open a thread at phone width.
 
 ### Phase 5: docs
 
-- [ ] `docs/BOARD.md`: loop cards, `board_verify`, threads, `board:talk`, the `threads` webhook group, new routes, limits, storage, notes versus questions versus threads, testing commands.
-- [ ] `docs/LOOPS.md`: turning loops on and off and what off does; the short setup and the table of defaults; setup is under Board → Loops; "Integrate an agent" leads with the board tools and marks `loops_assignments`, `loops_run_action`, and `loop.assigned` as legacy; storage notes the projection and backfill.
-- [ ] `README.md`: grants paragraph, webhook groups table. `docs/WORKSPACES_PLAN.md`: a line on `features` and its route. `docs/MCP-EVENTS.md`: no change (its catalog stays empty).
-- [ ] Remove this plan's "Nothing here is built yet" line and note what shipped, as other plan docs do.
+- [x] `docs/BOARD.md`: loop cards, `board_verify`, threads, `board:talk`, the `threads` webhook group, new routes, limits, storage, notes versus questions versus threads, testing commands.
+- [x] `docs/LOOPS.md`: turning loops on and off and what off does; the short setup and the table of defaults; setup is under Board → Loops; "Integrate an agent" leads with the board tools and marks `loops_assignments`, `loops_run_action`, and `loop.assigned` as legacy; storage notes the projection and backfill.
+- [x] `README.md`: grants paragraph, webhook groups table. `docs/WORKSPACES_PLAN.md`: a line on `features` and its route. `docs/MCP-EVENTS.md`: no change (its catalog stays empty).
+- [x] Remove this plan's "Nothing here is built yet" line and note what shipped, as other plan docs do.
 
 ## 4. Deferred
 
