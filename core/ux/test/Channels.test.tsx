@@ -28,7 +28,7 @@ import {
 	roomReducer,
 	setChannelTimings,
 } from "../src/channels-state.js";
-import { changeControl, dropdownOptions } from "./controls.js";
+import { changeControl, dropdownOptions, openAdmin } from "./controls.js";
 import {
 	defaultWorkspaceId,
 	PASSWORD,
@@ -952,9 +952,11 @@ it("offers the channel grants on agent and API tokens", async () => {
 		).findByText("Channels: Manage"),
 	).toBeDefined();
 
-	fireEvent.click(screen.getByRole("link", { name: "API Tokens" }));
-	await screen.findByText(/No API tokens yet/);
-	fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+	await openAdmin("Service Accounts");
+	await screen.findByText(/No service accounts yet/);
+	fireEvent.click(
+		screen.getByRole("button", { name: "Create service account" }),
+	);
 	const read = screen.getByRole("checkbox", {
 		name: "Channels: Read",
 	}) as HTMLInputElement;

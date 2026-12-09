@@ -33,7 +33,7 @@ import { clearCredential, setSessionToken } from "../src/api.js";
 import { replyingLine } from "../src/ChannelRoom.js";
 import { setChannelTimings } from "../src/channels-state.js";
 import { browser } from "../src/navigation.js";
-import { changeControl, dropdownOptions } from "./controls.js";
+import { changeControl, dropdownOptions, openAdmin } from "./controls.js";
 import {
 	defaultWorkspaceId,
 	PASSWORD,
@@ -351,12 +351,16 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 		screen.getByText(/An agent takes part in this workspace's channels/),
 	).toBeDefined();
 	expect(
-		screen.getByRole("link", { name: "Agents" }).getAttribute("aria-current"),
+		screen.getByRole("link", { name: "Admin" }).getAttribute("aria-current"),
 	).toBe("page");
+	expect(
+		screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected"),
+	).toBe("true");
+	expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
 	expect(screen.queryByRole("link", { name: "Bots" })).toBeNull();
 	expect(screen.queryByRole("link", { name: "Agent Tokens" })).toBeNull();
 	expect(await screen.findByText(/No agents yet\. Create one/)).toBeDefined();
-	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/agents`);
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
 
 	// The three ways to make an agent, each in a sentence.
 	fireEvent.click(screen.getByRole("button", { name: "New agent" }));
@@ -448,7 +452,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 		revision: 1,
 	});
 	expect(window.location.hash).toBe(
-		`#/w/${running.workspaceId}/agents/${created.id}`,
+		`#/w/${running.workspaceId}/admin/agents/${created.id}`,
 	);
 	// What to do with a new agent, with the way there.
 	const view = within(await screen.findByRole("region", { name: "Helper" }));
@@ -517,7 +521,7 @@ it("creates an agent with instructions from the UI, edits and pauses it, and del
 	fireEvent.click(view.getByRole("button", { name: "Delete" }));
 	fireEvent.click(view.getByRole("button", { name: "Delete agent" }));
 	expect(await screen.findByText("Deleted Helper.")).toBeDefined();
-	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/agents`);
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
 	await waitFor(() =>
 		expect(agentList().queryByRole("link", { name: /^Helper/ })).toBeNull(),
 	);
@@ -540,6 +544,9 @@ it("shows agents read-only to a member and reports a refused save", async () => 
 	setSessionToken(grace.token);
 	renderAt(`#/bots/${helper.id}`);
 	const view = within(await screen.findByRole("region", { name: "Helper" }));
+	expect(window.location.hash).toBe(
+		`#/w/${running.workspaceId}/admin/agents/${helper.id}`,
+	);
 	type(field(view, "Instructions"), "Track the poster.");
 	// She is made a member while the page is open: the gateway refuses.
 	await running.api("PUT", `${running.base}/members/${grace.user.id}`, {
@@ -564,6 +571,9 @@ it("shows agents read-only to a member and reports a refused save", async () => 
 	renderAt(`#/agents/${helper.id}`);
 	const readOnly = within(
 		await screen.findByRole("region", { name: "Helper" }),
+	);
+	expect(window.location.hash).toBe(
+		`#/w/${running.workspaceId}/admin/agents/${helper.id}`,
 	);
 	expect(screen.getByText(/A workspace admin manages agents\./)).toBeDefined();
 	expect(screen.queryByRole("button", { name: "New agent" })).toBeNull();
@@ -681,7 +691,7 @@ it("adds a bot to a channel, shows it replying to a mention, and records the run
 	});
 
 	// The run is on the agent's page, with what it cost.
-	fireEvent.click(screen.getByRole("link", { name: "Agents" }));
+	await openAdmin("Agents");
 	fireEvent.click(await agentList().findByRole("link", { name: /^Slow/ }));
 	const row = within(await runRow("Succeeded"));
 	expect(row.getByText("Succeeded").className).toContain("succeeded");
@@ -789,7 +799,7 @@ it("opens the agent list when a link names a workspace that cannot be opened", a
 	);
 	expect(await list.findByText("Helper", {}, SOON)).toBeDefined();
 	// The link lands in this workspace without the other workspace's agent.
-	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/agents`);
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
 	expect(screen.queryByText("Agent not found")).toBeNull();
 	// And it still says the workspace in the link could not be opened.
 	expect(
@@ -800,13 +810,18 @@ it("opens the agent list when a link names a workspace that cannot be opened", a
 it("reads the agent and a sign-in from the URL, names who is replying, and checks where a sign-in returns", () => {
 	const id = "9b0a6d3e-58a1-4d0b-9d5a-0c1e2f3a4b5c";
 	for (const hash of [
+		`#/w/abc/admin/agents/${id}`,
+		`#/admin/agents/${id}`,
+		// From before Agents was a tab of Admin.
 		`#/w/abc/agents/${id}`,
 		`#/agents/${id}`,
-		// From before the views were merged.
 		`#/w/abc/bots/${id}`,
 	])
 		expect(parseAgentsRoute(hash)).toEqual({ id });
 	for (const hash of [
+		"#/w/abc/admin/agents",
+		"#/w/abc/admin",
+		`#/w/abc/admin/team/${id}`,
 		"#/w/abc/agents",
 		"#/agents/new",
 		"#/agent-tokens",
@@ -858,7 +873,7 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	// A link to the former Agent Tokens page lands on Agents.
 	renderAt("#/agent-tokens");
 	expect(await screen.findByRole("heading", { name: "Agents" })).toBeDefined();
-	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/agents`);
+	expect(window.location.hash).toBe(`#/w/${running.workspaceId}/admin/agents`);
 	await newAgent("Token");
 	const form = within(
 		screen.getByRole("region", { name: "Create agent token" }),
@@ -897,7 +912,7 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	const [made] = await running.agents();
 	expect(made).toMatchObject({ kind: "token", name: "Research agent" });
 	expect(window.location.hash).toBe(
-		`#/w/${running.workspaceId}/agents/${made.id}`,
+		`#/w/${running.workspaceId}/admin/agents/${made.id}`,
 	);
 	fireEvent.click(
 		screen.getByRole("button", { name: "I’ve saved this token" }),
@@ -970,11 +985,11 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 		expect(within(log).getByText(action)).toBeDefined();
 	expect(log.textContent).not.toContain(first);
 	expect(log.textContent).not.toContain(second);
-	// API tokens are a separate list with their own history.
-	fireEvent.click(screen.getByRole("link", { name: "API Tokens" }));
-	await screen.findByText(/No API tokens yet/);
+	// Service accounts are a separate list with their own history.
+	await openAdmin("Service Accounts");
+	await screen.findByText(/No service accounts yet/);
 	expect(screen.queryByText("Research assistant")).toBeNull();
-	expect(screen.getByText("No token actions yet.")).toBeDefined();
+	expect(screen.getByText("No service account actions yet.")).toBeDefined();
 });
 
 it("forgets an unsaved token value when the person goes elsewhere or signs out", async () => {
@@ -1000,11 +1015,12 @@ it("forgets an unsaved token value when the person goes elsewhere or signs out",
 	fireEvent.click(agentList().getByRole("link", { name: /^Temporary agent/ }));
 	await screen.findByRole("button", { name: "Edit Temporary agent" });
 	expect(screen.queryByLabelText("New agent token")).toBeNull();
-	// Another view.
+	// Another tab.
 	const second = await create("Second agent");
-	fireEvent.click(screen.getByRole("link", { name: "API Tokens" }));
-	await screen.findByText(/No API tokens yet/);
-	fireEvent.click(screen.getByRole("link", { name: "Agents" }));
+	fireEvent.click(screen.getByRole("tab", { name: "Service Accounts" }));
+	await screen.findByText(/No service accounts yet/);
+	fireEvent.click(screen.getByRole("tab", { name: "Agents" }));
+	await screen.findByRole("complementary", { name: "Agent list" });
 	await agentList().findByRole("link", { name: /^Second agent/ });
 	expect(screen.queryByLabelText("New agent token")).toBeNull();
 	// Signing out.
@@ -1072,7 +1088,7 @@ it("starts an OAuth agent from its address alone, opens it once a sign-in makes 
 		connections: 1,
 	});
 	expect(window.location.hash).toBe(
-		`#/w/${running.workspaceId}/agents/${made.id}`,
+		`#/w/${running.workspaceId}/admin/agents/${made.id}`,
 	);
 	expect(
 		screen.queryByRole("region", { name: "New agent: oauth sign-in" }),

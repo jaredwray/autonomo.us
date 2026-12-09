@@ -12,9 +12,7 @@ export function Icon({
 		| "organization"
 		| "loops"
 		| "agents"
-		| "api-tokens"
-		| "team"
-		| "workspaces"
+		| "admin"
 		| "chevron"
 		| "logout"
 		| "collapse"
@@ -45,9 +43,7 @@ export function Icon({
 		board: "M4 4h4v16H4z M10 4h4v10h-4z M16 4h4v13h-4z",
 		agents:
 			"M12 3v3 M5 6h14v14H5z M2 10v6 M22 10v6 M9 11h.01 M15 11h.01 M9 16h6",
-		"api-tokens": "M14 7a5 5 0 1 1-3 9L4 23H1v-3l7-7a5 5 0 0 1 6-6z M16 10h.01",
-		team: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21v-1a6 6 0 0 1 12 0v1 M16 3.5a4 4 0 0 1 0 7.5 M18 14.5a6 6 0 0 1 4 5.5v1",
-		workspaces: "M3 7l9-4 9 4-9 4-9-4z M3 7v10l9 4 9-4V7 M12 11v10",
+		admin: "M12 3l8 3v6c0 4.6-3.4 8-8 9-4.6-1-8-4.4-8-9V6l8-3z M9 12l2 2 4-4",
 		chevron: "M8 9l4-4 4 4 M8 15l4 4 4-4",
 		logout:
 			"M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4 M10 17l-5-5 5-5 M5 12h11",

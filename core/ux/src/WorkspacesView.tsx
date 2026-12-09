@@ -695,10 +695,10 @@ export function WorkspacesView({
 		version,
 	);
 	return (
-		<div className="dashboard tokens-view workspaces-view">
+		<div className="tokens-view workspaces-view">
 			<header className="dashboard-header">
 				<div>
-					<h1>Workspaces</h1>
+					<h2>Workspaces</h2>
 					<p className="page-description">
 						Each workspace has its own connections, routing, tokens, and usage.
 					</p>

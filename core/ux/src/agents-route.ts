@@ -1,11 +1,12 @@
-import { currentWorkspaceId } from "./api.js";
+import { adminHash } from "./admin-route.js";
 
 /**
- * Agents keeps the open agent in the URL fragment, after the workspace:
- *   #/w/<workspace id>/agents               the list
- *   #/w/<workspace id>/agents/<agent id>    one agent
- * A link from before the views were merged (`.../bots/<id>`) names the same
- * agent.
+ * Agents is a tab of Admin. It keeps the open agent in the URL fragment,
+ * after the tab:
+ *   #/w/<workspace id>/admin/agents               the list
+ *   #/w/<workspace id>/admin/agents/<agent id>    one agent
+ * A link from when Agents was a view of its own (`.../agents/<id>`), or from
+ * before the views were merged (`.../bots/<id>`), names the same agent.
  */
 export type AgentsRoute = { id: string | null };
 
@@ -16,6 +17,7 @@ export function parseAgentsRoute(hash: string): AgentsRoute {
 		.replace(/^#\/?/, "")
 		.replace(/^w\/[^/]+\//, "")
 		.split("/");
+	if (parts[0] === "admin") parts.shift();
 	return {
 		id:
 			(parts[0] === "agents" || parts[0] === "bots") && ID.test(parts[1] ?? "")
@@ -25,10 +27,7 @@ export function parseAgentsRoute(hash: string): AgentsRoute {
 }
 
 export function agentsHash(id: string | null): string {
-	const workspace = currentWorkspaceId();
-	const base = workspace
-		? `#/w/${encodeURIComponent(workspace)}/agents`
-		: "#/agents";
+	const base = adminHash("agents");
 	return id ? `${base}/${encodeURIComponent(id)}` : base;
 }
 

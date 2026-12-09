@@ -10,8 +10,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { AgentsView } from "./AgentsView.js";
-import { ApiTokensView } from "./ApiTokensView.js";
+import { AdminView } from "./AdminView.js";
 import { AuthorizeView } from "./AuthorizeView.js";
 import {
 	AuthLayout,
@@ -19,6 +18,11 @@ import {
 	SetupView,
 	SignInView,
 } from "./AuthScreens.js";
+import {
+	ADMIN_WORKSPACE_TABS,
+	adminTabRest,
+	shownAdminTab,
+} from "./admin-route.js";
 import { signInRequestId } from "./agents-route.js";
 import {
 	clearCredential,
@@ -39,15 +43,18 @@ import { ModelsView } from "./ModelsView.js";
 import { OrganizationView } from "./OrganizationView.js";
 import { overviewBadges } from "./overview-items.js";
 import { useOverview } from "./overview-state.js";
+import type { Attention } from "./PageTabs.js";
 import { ProfileView } from "./ProfileView.js";
 import { ProxiesView } from "./ProxiesView.js";
 import { SynapseView } from "./SynapseView.js";
-import { TeamView } from "./TeamView.js";
-import { WorkspacesView } from "./WorkspacesView.js";
 
 const logoMark = new URL("./assets/logo-mark.svg", import.meta.url).href;
 
-/** Views of one workspace's data, at `#/w/<workspace id>/<view>`. */
+/**
+ * The sidebar's views, in its order, at `#/w/<workspace id>/<view>`. Each
+ * shows the selected workspace. Admin's Team and Workspaces tabs are about
+ * the whole gateway, and Admin opens for someone with no workspace too.
+ */
 const workspaceViews = {
 	dashboard: "Dashboard",
 	models: "Gateway",
@@ -55,28 +62,28 @@ const workspaceViews = {
 	synapse: "Synapse",
 	channels: "Channels",
 	board: "Board",
-	agents: "Agents",
 	organization: "Organization",
 	loops: "Loops",
-	"api-tokens": "API Tokens",
+	admin: "Admin",
 };
 /**
  * Where links to views that were renamed or folded into another lead now.
- * `rest`, when given, replaces what followed the former name: a bot's link
- * keeps naming its agent, the token list had nothing after it, and Routing and
- * Video are now tabs of Models.
+ * `rest` replaces what followed the former name: Routing and Video are tabs
+ * of Models, and Agents, API Tokens (now Service Accounts), Team, and
+ * Workspaces are tabs of Admin. An agent's link keeps naming its agent; see
+ * `formerView`.
  */
-const formerViews: Record<string, { view: WorkspaceView; rest?: string }> = {
-	bots: { view: "agents" },
-	"agent-tokens": { view: "agents", rest: "" },
+const formerViews: Record<string, { view: WorkspaceView; rest: string }> = {
+	"agent-tokens": { view: "admin", rest: "/agents" },
+	"api-tokens": { view: "admin", rest: "/service-accounts" },
+	team: { view: "admin", rest: "/team" },
+	workspaces: { view: "admin", rest: "/workspaces" },
 	routing: { view: "models", rest: "/routing" },
 	video: { view: "models", rest: "/video" },
 };
-/** Views of the whole gateway, at `#/<view>`. */
-const instanceViews = { workspaces: "Workspaces", team: "Team" };
-const viewLabels = { ...workspaceViews, ...instanceViews };
+const viewLabels = workspaceViews;
 type WorkspaceView = keyof typeof workspaceViews;
-type View = keyof typeof viewLabels | "profile";
+type View = WorkspaceView | "profile";
 /**
  * `rest` is a view's own state after its name: Synapse's /<space>/<note>, a
  * channel's /<name>, an agent's /<id>. `renamed` marks an address that still
@@ -123,12 +130,14 @@ function currentRoute(): Route {
 function formerView(name: string, tail: string) {
 	if (name === "decision-inbox")
 		return { view: "loops" as const, rest: `/decisions${tail}` };
+	if (name === "agents" || name === "bots")
+		return { view: "admin" as const, rest: `/agents${tail}` };
 	return Object.hasOwn(formerViews, name) ? formerViews[name] : undefined;
 }
 const href = (view: View, workspaceId: string | null, rest = "") =>
 	isWorkspaceView(view) && workspaceId
 		? `#/w/${encodeURIComponent(workspaceId)}/${view}${rest}`
-		: `#/${view}`;
+		: `#/${view}${rest}`;
 const WORKSPACE_KEY = "autonomous.workspace";
 function rememberedWorkspace(): string | null {
 	try {
@@ -292,9 +301,13 @@ export function App() {
 		window.addEventListener("hashchange", navigate);
 		return () => window.removeEventListener("hashchange", navigate);
 	}, []);
-	const go = (next: View, workspaceId: string | null = route.workspaceId) => {
-		window.history.replaceState(null, "", href(next, workspaceId));
-		setRoute({ view: next, workspaceId, rest: "" });
+	const go = (
+		next: View,
+		workspaceId: string | null = route.workspaceId,
+		rest = "",
+	) => {
+		window.history.replaceState(null, "", href(next, workspaceId, rest));
+		setRoute({ view: next, workspaceId, rest });
 		setInvite(null);
 		setSignInId(null);
 	};
@@ -327,7 +340,7 @@ export function App() {
 	);
 	const attention = channelAttention(channelList.channels);
 	// Also read here, for the counts of what waits on the person in Synapse
-	// and Agents. The dashboard hands its own reads back to keep them current.
+	// and on Admin's Agents tab. The dashboard hands its own reads back to keep them current.
 	const overview = useOverview(
 		gate.state === "ready" && !invite && !signInId
 			? (selected?.id ?? null)
@@ -335,15 +348,13 @@ export function App() {
 	);
 	const badges = overviewBadges(overview.overview);
 	/** Sidebar counts besides Channels: approvals the person can make. */
-	const counted: Partial<
-		Record<View, { count: number; one: string; many: string }>
-	> = {
+	const counted: Partial<Record<View, Attention>> = {
 		synapse: {
 			count: badges.synapse,
 			one: "Synapse proposal to review",
 			many: "Synapse proposals to review",
 		},
-		agents: {
+		admin: {
 			count: badges.agents,
 			one: "site request to decide",
 			many: "site requests to decide",
@@ -351,7 +362,22 @@ export function App() {
 	};
 	// A layout effect, so the address is right by the time the view is seen.
 	useLayoutEffect(() => {
-		if (gate.state !== "ready" || !selected || signInId) return;
+		if (gate.state !== "ready" || signInId) return;
+		if (!selected) {
+			// No workspace to name. Admin opens all the same, so a former
+			// address of one of its tabs or one naming a workspace still
+			// becomes `#/admin/<tab>`.
+			if (
+				route.view === "admin" &&
+				(route.renamed || route.workspaceId !== null)
+			) {
+				const rest =
+					route.workspaceId === null ? route.rest : adminTabRest(route.rest);
+				window.history.replaceState(null, "", href("admin", null, rest));
+				setRoute({ ...route, workspaceId: null, rest, renamed: false });
+			}
+			return;
+		}
 		rememberWorkspace(selected.id);
 		// Canonical URL: a workspace view always names its workspace, by the
 		// name the view has now.
@@ -362,10 +388,13 @@ export function App() {
 			// A link into a workspace that cannot be opened lands in this one.
 			// What followed the view (a note, a channel, an agent) named something
 			// there, so it is dropped. A link from before workspaces keeps it.
+			// Admin keeps its tab, which names nothing in a workspace.
 			const rest =
 				route.workspaceId === null || route.workspaceId === selected.id
 					? route.rest
-					: "";
+					: route.view === "admin"
+						? adminTabRest(route.rest)
+						: "";
 			window.history.replaceState(
 				null,
 				"",
@@ -380,7 +409,12 @@ export function App() {
 				setLanded((count) => count + 1);
 			}
 			// Rewritten once: afterwards the view keeps its own address.
-			else if (route.renamed) setRoute({ ...route, renamed: false });
+			else if (route.renamed || route.workspaceId === null)
+				setRoute({
+					...route,
+					workspaceId: route.workspaceId ?? selected.id,
+					renamed: false,
+				});
 		}
 	}, [gate.state, selected, route, signInId]);
 	const toggle = () => {
@@ -414,7 +448,7 @@ export function App() {
 			<SetupView
 				status={gate.status}
 				onComplete={(session) => {
-					go("team", null);
+					go("admin", null, "/team");
 					setGate({
 						state: "ready",
 						status: { ...gate.status, setupComplete: true },
@@ -458,14 +492,32 @@ export function App() {
 		);
 
 	const { user } = gate.session;
-	// API tokens outlive their creator, so only owners and admins manage them.
-	const allowed = (item: View) =>
-		user.role !== "member" || item !== "api-tokens";
-	const shown = allowed(route.view) ? route.view : "dashboard";
+	const shown = route.view;
 	const openWorkspaces = workspaces.filter(
 		(workspace) => !workspace.archivedAt,
 	);
 	const workspaceId = selected?.id ?? null;
+	/**
+	 * Where the switcher leads for a workspace: the view on screen, in that
+	 * workspace. Profile and Admin's Team and Workspaces tabs are the same in
+	 * every workspace, so from them it leads to the workspace's dashboard.
+	 */
+	const switchTo = (id: string) => {
+		if (shown !== "admin")
+			return href(isWorkspaceView(shown) ? shown : "dashboard", id);
+		const tab = shownAdminTab(route.rest, {
+			workspace: true,
+			serviceAccounts: user.role !== "member",
+		});
+		return ADMIN_WORKSPACE_TABS.includes(tab)
+			? href("admin", id, `/${tab}`)
+			: href("dashboard", id);
+	};
+	const fallbackNotice = wrongWorkspace && selected && (
+		<p className="banner-warning workspace-fallback" role="status">
+			That workspace isn't available. Showing {selected.name}.
+		</p>
+	);
 	return (
 		<div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
 			<button
@@ -530,10 +582,7 @@ export function App() {
 								{openWorkspaces.map((workspace) => (
 									<a
 										key={workspace.id}
-										href={href(
-											isWorkspaceView(shown) ? shown : "dashboard",
-											workspace.id,
-										)}
+										href={switchTo(workspace.id)}
 										aria-current={
 											workspace.id === selected.id ? "true" : undefined
 										}
@@ -550,7 +599,7 @@ export function App() {
 								))}
 								<a
 									className="workspace-manage"
-									href={`${window.location.pathname}${window.location.search}#/workspaces`}
+									href={`${window.location.pathname}${window.location.search}${href("admin", selected.id, "/workspaces")}`}
 									onClick={() => setSwitcherOpen(false)}
 								>
 									Manage workspaces
@@ -560,9 +609,8 @@ export function App() {
 					</div>
 				)}
 				<nav aria-label="Main navigation">
-					{(Object.keys(viewLabels) as (keyof typeof viewLabels)[])
-						.filter(allowed)
-						.map((item) => (
+					{(Object.keys(viewLabels) as (keyof typeof viewLabels)[]).map(
+						(item) => (
 							<a
 								key={item}
 								href={href(item, workspaceId)}
@@ -579,7 +627,7 @@ export function App() {
 								onClick={() =>
 									setRoute({
 										view: item,
-										workspaceId: route.workspaceId,
+										workspaceId,
 										rest: "",
 									})
 								}
@@ -619,7 +667,8 @@ export function App() {
 									);
 								})()}
 							</a>
-						))}
+						),
+					)}
 				</nav>
 				<div className="sidebar-account" ref={accountRef}>
 					<button
@@ -682,10 +731,22 @@ export function App() {
 			<main id="main-content" tabIndex={-1} className="main-content">
 				{shown === "profile" ? (
 					<ProfileView user={user} />
-				) : shown === "team" ? (
-					<TeamView workspaces={workspaces} currentWorkspaceId={workspaceId} />
-				) : shown === "workspaces" ? (
-					<WorkspacesView onChanged={() => void refreshSession()} />
+				) : shown === "admin" ? (
+					// Not inside the workspace's root below: Team and Workspaces
+					// open with no workspace, and stay mounted when one arrives.
+					<>
+						{fallbackNotice}
+						<AdminView
+							key={landed}
+							route={route.rest}
+							user={user}
+							workspace={selected}
+							workspaces={workspaces}
+							channels={channelList.channels}
+							siteRequests={counted.admin}
+							onWorkspacesChanged={() => void refreshSession()}
+						/>
+					</>
 				) : !selected ? (
 					<div className="dashboard">
 						<header className="dashboard-header">
@@ -703,14 +764,8 @@ export function App() {
 						key={`${selected.id}:${landed}`}
 						className="workspace-scope-root"
 					>
-						{wrongWorkspace && (
-							<p className="banner-warning workspace-fallback" role="status">
-								That workspace isn't available. Showing {selected.name}.
-							</p>
-						)}
-						{shown === "api-tokens" ? (
-							<ApiTokensView workspace={selected} />
-						) : shown === "organization" ? (
+						{fallbackNotice}
+						{shown === "organization" ? (
 							<OrganizationView workspace={selected} route={route.rest} />
 						) : shown === "board" ? (
 							<BoardView user={user} workspace={selected} route={route.rest} />
@@ -726,11 +781,6 @@ export function App() {
 							<ProxiesView workspace={selected} />
 						) : shown === "synapse" ? (
 							<SynapseView user={user} workspace={selected} />
-						) : shown === "agents" ? (
-							<AgentsView
-								workspace={selected}
-								channels={channelList.channels}
-							/>
 						) : shown === "channels" ? (
 							<ChannelsView
 								user={user}

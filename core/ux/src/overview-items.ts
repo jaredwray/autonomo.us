@@ -73,7 +73,7 @@ export function attentionItems(
 			id: `failing:${bot.id}`,
 			text: `${bot.name} failed ${bot.failed} of its last ${plural(bot.replies, "reply", "replies")}`,
 			detail: "Its model call keeps failing. The error is on its replies.",
-			href: href(`agents/${bot.id}`),
+			href: href(`admin/agents/${bot.id}`),
 			yours: can.manageAgents,
 			severity: "critical",
 		});
@@ -130,7 +130,7 @@ export function attentionItems(
 			id: `sites:${request.botId}`,
 			text: `${request.name} asked to fetch ${plural(request.count, "new site")}`,
 			detail: "Approve a site to add it to the agent's list.",
-			href: href(`agents/${request.botId}`),
+			href: href(`admin/agents/${request.botId}`),
 			yours: can.manageAgents,
 			severity: "info",
 		});
@@ -142,7 +142,7 @@ export function attentionItems(
 				bot.limit === "tokens"
 					? "It answers again after midnight UTC, or when the limit is raised."
 					: "It answers again within the hour, or when the limit is raised.",
-			href: href(`agents/${bot.id}`),
+			href: href(`admin/agents/${bot.id}`),
 			yours: can.manageAgents,
 			severity: "warning",
 		});
@@ -151,15 +151,15 @@ export function attentionItems(
 			id: `expiring:${agent.id}`,
 			text: `${agent.name}'s token expires ${shortDate(agent.expiresAt)}`,
 			detail: "Roll it before then, or the agent stops working.",
-			href: href(`agents/${agent.id}`),
+			href: href(`admin/agents/${agent.id}`),
 			yours: can.manageAgents,
 			severity: "warning",
 		});
 	for (const token of waiting.expiringApiTokens ?? [])
 		items.push({
 			id: `api-token:${token.id}`,
-			text: `API token ${token.name} expires ${shortDate(token.expiresAt)}`,
-			href: href("api-tokens"),
+			text: `Service account ${token.name} expires ${shortDate(token.expiresAt)}`,
+			href: href("admin/service-accounts"),
 			yours: true,
 			severity: "warning",
 		});
@@ -168,7 +168,9 @@ export function attentionItems(
 			id: "invites",
 			text: `${plural(waiting.invites, "invite link")} not used yet`,
 			detail: "For the whole team.",
-			href: "#/team",
+			// No workspace in it: the team is the same in every workspace, so
+			// the link opens in the one the person is in.
+			href: "#/admin/team",
 			yours: true,
 			org: true,
 			severity: "info",
@@ -176,7 +178,7 @@ export function attentionItems(
 	return bySeverity(items);
 }
 
-/** Counts for the sidebar: what the person can act on in Synapse and Agents. */
+/** Counts for the sidebar: what the person can act on in Synapse and in Admin's Agents tab. */
 export function overviewBadges(overview: WorkspaceOverview | null) {
 	if (!overview) return { synapse: 0, agents: 0 };
 	return {

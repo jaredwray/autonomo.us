@@ -30,7 +30,7 @@ Each card has a revision that goes up with every change. An edit, a move, or an 
 
 ## Integrate an agent
 
-An agent reaches the board over MCP (`POST /mcp`) with two grants, chosen on its page in **Agents** next to `mcp:read` and `mcp:call`.
+An agent reaches the board over MCP (`POST /mcp`) with two grants, chosen on its page in **Admin** → **Agents** next to `mcp:read` and `mcp:call`.
 
 | Grant | Lets the agent |
 | --- | --- |
