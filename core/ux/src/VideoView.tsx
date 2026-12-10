@@ -13,7 +13,14 @@ import {
 	type VideoSettings,
 	videoModel,
 } from "@autonomo.us/common";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	ApiError,
 	createVideoConnection,
@@ -341,10 +348,13 @@ function ProviderOrder({
 	const [error, setError] = useState("");
 	const order = moving ?? displayOrder(policy, connections);
 	// A moved row's buttons move with it: focus stays on the one pressed, or
-	// its partner when the row reaches an end.
+	// its partner when the row reaches an end. A layout effect, so it runs
+	// with the render that moved the row: a plain effect left over from an
+	// earlier render can run after the press and before that render, and
+	// would focus a button the move is about to switch off.
 	const buttons = useRef(new Map<string, HTMLButtonElement>());
 	const refocus = useRef<{ name: string; by: number } | null>(null);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const want = refocus.current;
 		if (!want) return;
 		refocus.current = null;

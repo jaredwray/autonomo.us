@@ -147,6 +147,9 @@ const tile = async (name: string, title: string) =>
 			hidden: true,
 		})
 	).closest("article") as HTMLElement;
+/** A count on a card's face. The board shows it when it next reads. */
+const faceCount = async (name: string, title: string, text: string) =>
+	within(await tile(name, title)).findByText(text);
 
 describe("the board in the dashboard", () => {
 	it("lists cards by column and gives a new one to an agent that can work it", async () => {
@@ -483,7 +486,12 @@ describe("the board in the dashboard", () => {
 		).toBe("My rewrite.");
 		// Saving again is the decision to replace it.
 		fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
-		expect(await within(panel).findByText("My rewrite.")).toBeTruthy();
+		// The draft's field holds the same words, so the form closing is what
+		// tells that the save came back.
+		await waitFor(() =>
+			expect(within(panel).queryByRole("button", { name: "Save" })).toBeNull(),
+		);
+		expect(within(panel).getByText("My rewrite.")).toBeTruthy();
 		expect((await read(made.id)).brief).toBe("My rewrite.");
 	});
 
@@ -718,7 +726,7 @@ describe("threads, loops, and decisions on every card", () => {
 		show();
 		// The card stays in its column, and counts what waits on it.
 		const face = await tile("Working", "Pick a vendor");
-		expect(within(face).getByText("1 decision")).toBeTruthy();
+		await within(face).findByText("1 decision");
 		expect(
 			screen
 				.getByRole("button", { name: /Needs attention/ })
@@ -779,9 +787,7 @@ describe("threads, loops, and decisions on every card", () => {
 		expect(within(list).getAllByRole("listitem")[0].textContent).toContain(
 			"Extend the deadline a week?",
 		);
-		expect(
-			within(await tile("Working", "Pick a vendor")).getByText("2 decisions"),
-		).toBeTruthy();
+		await faceCount("Working", "Pick a vendor", "2 decisions");
 
 		// The outcome shows on the card once the decision is made.
 		const found = await api<{ revision: number }>(
@@ -799,9 +805,7 @@ describe("threads, loops, and decisions on every card", () => {
 			/Approved by /,
 		);
 		await within(panel).findByText("approved a decision", { exact: false });
-		expect(
-			within(await tile("Working", "Pick a vendor")).getByText("1 decision"),
-		).toBeTruthy();
+		await faceCount("Working", "Pick a vendor", "1 decision");
 	});
 
 	it("lists the loop runs about a card, and leads from a run to its card", async () => {
@@ -859,9 +863,7 @@ describe("threads, loops, and decisions on every card", () => {
 		expect(
 			within(runs).getByText("Step 1 of 3: Review the proposed change"),
 		).toBeTruthy();
-		expect(
-			within(await tile("To do", "Render shot 12")).getByText("1 loop run"),
-		).toBeTruthy();
+		await faceCount("To do", "Render shot 12", "1 loop run");
 
 		// The run's own card leads back, and shows the decision it waits for.
 		fireEvent.click(run);
@@ -878,11 +880,7 @@ describe("threads, loops, and decisions on every card", () => {
 		expect(
 			within(waits).getByRole("link", { name: "Open the decision" }),
 		).toBeTruthy();
-		expect(
-			within(await tile("Working", "Render quality: B-1 r1")).getByText(
-				"1 decision",
-			),
-		).toBeTruthy();
+		await faceCount("Working", "Render quality: B-1 r1", "1 decision");
 	});
 });
 
