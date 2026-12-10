@@ -40,11 +40,14 @@ type AgentCard = BoardCard & {
 /** A gateway with a board, an organization, a clock, and a webhook receiver. */
 async function start() {
 	const clock = { now: START, broken: false };
+	/** How the receiver answers a POST. */
+	const receiver = { status: 200 };
 	const posts: AgentWakePayload[] = [];
 	const transport: WebhookTransport = Object.assign(
 		async (request: WebhookRequest): Promise<WebhookResponse> => {
-			posts.push(JSON.parse(request.body) as AgentWakePayload);
-			return { status: 200, retryAfter: null };
+			if (receiver.status === 200)
+				posts.push(JSON.parse(request.body) as AgentWakePayload);
+			return { status: receiver.status, retryAfter: null };
 		},
 		{ pinsAddress: false as const },
 	);
@@ -57,7 +60,8 @@ async function start() {
 				if (clock.broken) throw new Error("The board is unavailable.");
 				return clock.now;
 			},
-			agentWebhooks: { transport, timing: { gapMs: 20 } },
+			// A POST that fails is given up on at once.
+			agentWebhooks: { transport, timing: { gapMs: 20, retryDelaysMs: [] } },
 		},
 	);
 	const workspace = `/v1/${gateway.workspaceId}`;
@@ -130,6 +134,7 @@ async function start() {
 		workspace,
 		base,
 		clock,
+		receiver,
 		create,
 		read,
 		ask,
@@ -395,6 +400,238 @@ describe("decisions on a board card", () => {
 		expect(after.data.claim?.expiresAt).toBe(
 			new Date(g.clock.now + BOARD_LIMITS.claimMinutes * MINUTE).toISOString(),
 		);
+	});
+
+	it("shows on the card how a decision got back to its agent: told, then taken up in a run", async () => {
+		const g = await start();
+		const bystander = await g.join("bystander@board.example");
+		const scout = await g.agent("Scout", WORKER);
+		await g.listen(scout.id);
+		const director = await g.position("Director", {
+			kind: "user",
+			id: g.owner.user.id,
+		});
+		await g.position(
+			"Researcher",
+			{ kind: "agent", id: scout.id },
+			director.id,
+		);
+		await g.create({
+			title: "Pick a vendor",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		const claimed = await g.tool<BoardCard>(scout.secret, "board_claim", {
+			card: "B-1",
+		});
+		const asked = await g.tool<AgentCard>(scout.secret, "board_ask_decision", {
+			card: "B-1",
+			expectedRevision: claimed.data.revision,
+			question: "Approve the $400 plan?",
+		});
+		const { caseId } = asked.data.decisions[0];
+		await g.woken();
+		// Nothing is handed back until the decision is made.
+		expect((await g.decisions("B-1"))[0].handoff).toBeUndefined();
+
+		await g.decide(caseId, "approve", "Within budget.");
+		expect(await g.woken()).toMatchObject([
+			{ type: "card.decided", cardId: "B-1", caseId },
+		]);
+		// Its webhook took the notice. That is not the agent taking up the work.
+		const told = (await g.decisions("B-1", { token: bystander.token }))[0];
+		expect(told.handoff).toEqual({
+			to: { kind: "agent", id: scout.id, name: "Scout" },
+			notice: { status: "delivered", at: expect.any(String) },
+			resumed: null,
+		});
+
+		// A run link is an https address, and nothing else.
+		for (const run of ["session-42", "http://runs.example.com/42"])
+			expect(
+				await g.tool(scout.secret, "board_claim", { card: "B-1", run }),
+			).toMatchObject({
+				isError: true,
+				text: "A run is the https link to it, such as the address of your session.",
+			});
+		expect((await g.decisions("B-1"))[0].handoff?.resumed).toBeNull();
+
+		// The agent holds the card already: claiming it again after the
+		// decision is how it says it took the card up, and in which run.
+		g.clock.now += 2 * MINUTE;
+		const run = "https://runs.example.com/sessions/42";
+		const resumed = await g.tool<BoardCard>(scout.secret, "board_claim", {
+			card: "B-1",
+			run,
+		});
+		expect(resumed.data.activity.at(-1)).toMatchObject({
+			type: "claimed",
+			by: { kind: "agent", id: scout.id },
+			run,
+		});
+		const receipt = {
+			to: { kind: "agent", id: scout.id },
+			notice: { status: "delivered" },
+			resumed: {
+				at: new Date(g.clock.now).toISOString(),
+				action: "claimed",
+				run,
+			},
+		};
+		expect((await g.decisions("B-1"))[0].handoff).toMatchObject(receipt);
+		const read = await g.tool<AgentCard>(scout.secret, "board_read", {
+			card: "B-1",
+		});
+		expect(read.data.decisions[0].handoff).toMatchObject(receipt);
+
+		// What it does later is not a second taking up, and a renewed hold
+		// is not recorded again.
+		const entries = resumed.data.activity.length;
+		const renewed = await g.tool<BoardCard>(scout.secret, "board_claim", {
+			card: "B-1",
+		});
+		expect(renewed.data.activity).toHaveLength(entries);
+		await g.tool(scout.secret, "board_note", {
+			card: "B-1",
+			text: "Ordered.",
+			run: "https://runs.example.com/sessions/43",
+		});
+		expect((await g.decisions("B-1"))[0].handoff).toMatchObject(receipt);
+	});
+
+	it("says when the card's agent was not told, and still shows that it took the card up", async () => {
+		const g = await start();
+		const scout = await g.agent("Scout", WORKER);
+		const director = await g.position("Director", {
+			kind: "user",
+			id: g.owner.user.id,
+		});
+		await g.position(
+			"Researcher",
+			{ kind: "agent", id: scout.id },
+			director.id,
+		);
+		const ask = async (title: string) => {
+			const card = await g.create({
+				title,
+				assignee: { kind: "agent", id: scout.id },
+			});
+			const asked = await g.tool<AgentCard>(
+				scout.secret,
+				"board_ask_decision",
+				{ card: card.id, expectedRevision: card.revision, question: title },
+			);
+			return { id: card.id, caseId: asked.data.decisions[0].caseId };
+		};
+
+		// No webhook: nothing is on record, and the agent finds the card itself.
+		const first = await ask("Approve the plan?");
+		await g.decide(first.caseId, "approve", "Go ahead.");
+		expect(await g.woken()).toEqual([]);
+		expect((await g.decisions(first.id))[0].handoff).toEqual({
+			to: { kind: "agent", id: scout.id, name: "Scout" },
+			notice: { status: "none", at: null },
+			resumed: null,
+		});
+		await g.tool(scout.secret, "board_claim", { card: first.id });
+		expect((await g.decisions(first.id))[0].handoff).toMatchObject({
+			notice: { status: "none" },
+			resumed: { action: "claimed", run: null },
+		});
+
+		// A receiver that refuses the POST: the notice failed.
+		await g.listen(scout.id);
+		g.receiver.status = 500;
+		const second = await ask("Approve the budget?");
+		await g.decide(second.caseId, "request_changes", "Too much.");
+		expect(await g.woken()).toEqual([]);
+		expect((await g.decisions(second.id))[0].handoff).toMatchObject({
+			notice: { status: "failed", at: expect.any(String) },
+			resumed: null,
+		});
+		// A note from the agent is taking the card up too.
+		await g.tool(scout.secret, "board_note", {
+			card: second.id,
+			text: "Cutting the scope.",
+		});
+		expect((await g.decisions(second.id))[0].handoff).toMatchObject({
+			notice: { status: "failed" },
+			resumed: { action: "note", run: null },
+		});
+	});
+
+	it("keeps a note for the case out of the card, on asking and on deciding", async () => {
+		const g = await start();
+		const maker = await g.join("maker@board.example");
+		const bystander = await g.join("bystander@board.example");
+		const director = await g.position("Director", {
+			kind: "user",
+			id: g.owner.user.id,
+		});
+		await g.position(
+			"Editor",
+			{ kind: "user", id: maker.user.id },
+			director.id,
+		);
+		await g.create({ title: "Renew the contract" });
+		const context = "Their last invoice was disputed.";
+		const asked = await g.ask(
+			"B-1",
+			{
+				expectedRevision: 1,
+				question: "Renew with the same vendor?",
+				note: ` ${context} `,
+			},
+			{ token: maker.token },
+		);
+		const caseId = asked.activity.at(-1)?.caseId as string;
+		const reasoning = "Legal says the dispute is settled next week.";
+		const decided = await g.ok<DecisionCase>(
+			"POST",
+			`${g.workspace}/organization/cases/${caseId}/act`,
+			{
+				body: {
+					expectedRevision: 1,
+					action: "approve",
+					reason: "Renew for one year.",
+					note: reasoning,
+				},
+			},
+		);
+		// The case keeps both notes, for those who may open it.
+		expect(decided.history.map(({ event, note }) => [event, note])).toEqual([
+			["opened", context],
+			["assigned", undefined],
+			["approved", reasoning],
+		]);
+		const requested = await g.ok<DecisionCase>(
+			"GET",
+			`${g.workspace}/organization/cases/${caseId}`,
+			{ token: maker.token },
+		);
+		expect(requested.history.at(-1)?.note).toBe(reasoning);
+
+		// The card shows the question and the outcome's reason, and neither note.
+		const shown = JSON.stringify([
+			await g.read("B-1", { token: bystander.token }),
+			await g.decisions("B-1", { token: bystander.token }),
+		]);
+		expect(shown).toContain("Renew with the same vendor?");
+		expect(shown).toContain("Renew for one year.");
+		expect(shown).not.toContain(context);
+		expect(shown).not.toContain(reasoning);
+		// No agent has the card, so the decision is handed to nobody.
+		expect((await g.decisions("B-1"))[0]).toMatchObject({
+			outcome: { status: "approved" },
+		});
+		expect((await g.decisions("B-1"))[0].handoff).toBeUndefined();
+		// And only those the organization lets in open the case.
+		expect(
+			(
+				await g.refused("GET", `${g.workspace}/organization/cases/${caseId}`, {
+					token: bystander.token,
+				})
+			).status,
+		).toBe(404);
 	});
 
 	it("tells a card its outcome on a later sweep when the board could not be written to", async () => {

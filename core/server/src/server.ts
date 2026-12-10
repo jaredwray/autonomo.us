@@ -12,7 +12,7 @@ import {
 	MemoryAgentWebhookRepository,
 	MongoAgentWebhookRepository,
 } from "./agent-webhooks/repository.js";
-import type { WebhookTiming } from "./agent-webhooks/state.js";
+import { cardDecidedRef, type WebhookTiming } from "./agent-webhooks/state.js";
 import { AgentWebhooks } from "./agent-webhooks/webhooks.js";
 import {
 	registerApiAccess,
@@ -597,6 +597,20 @@ export function createServer(options: CreateServerOptions = {}) {
 		boardPeople,
 		{
 			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
+			// Whether the card's agent was told of a decision, by its case.
+			noticed: async (w, id, caseIds) => {
+				const receipts = await agentWebhooks.receipts(
+					w,
+					id,
+					caseIds.map(cardDecidedRef),
+				);
+				return new Map(
+					caseIds.flatMap((caseId) => {
+						const receipt = receipts.get(cardDecidedRef(caseId));
+						return receipt ? [[caseId, receipt] as const] : [];
+					}),
+				);
+			},
 			now: options.boardNow,
 		},
 	);

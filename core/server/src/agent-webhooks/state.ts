@@ -9,7 +9,11 @@ import {
 	agentWebhookSignatureStyle,
 	orderedAgentWebhookGroups,
 } from "@autonomo.us/common";
-import type { StoredAgentWebhook, StoredDelivery } from "./repository.js";
+import type {
+	StoredAgentWebhook,
+	StoredDelivery,
+	StoredReceipt,
+} from "./repository.js";
 
 /**
  * How a webhook's POSTs are spaced, retried, and given up on. The production
@@ -42,6 +46,63 @@ export const DEFAULT_TIMING: WebhookTiming = {
 
 /** Keys kept to recognize an event that is reported twice. */
 const RECENT_KEYS = 200;
+/** Receipts one webhook keeps; the oldest make room for new ones. */
+const RECEIPTS = 100;
+
+/** The receipt of a decision made on the agent's card, by its case. */
+export const cardDecidedRef = (caseId: string) => `card.decided:${caseId}`;
+
+/**
+ * What a receipt is kept under for this event, or null for an event nobody
+ * follows after it happened. A decision made on a card is followed from the
+ * card: it shows whether the card's agent was told.
+ */
+export function receiptRef(event: AgentWakeEvent): string | null {
+	return event.type === "card.decided" && event.caseId
+		? cardDecidedRef(event.caseId)
+		: null;
+}
+
+/** Records how telling the agent about these events went. */
+function noted(
+	webhook: StoredAgentWebhook,
+	events: readonly AgentWakeEvent[],
+	status: StoredReceipt["status"],
+	at: string,
+): StoredAgentWebhook {
+	const refs = new Set(
+		events.map(receiptRef).filter((ref): ref is string => ref !== null),
+	);
+	if (!refs.size) return webhook;
+	return {
+		...webhook,
+		receipts: [
+			...(webhook.receipts ?? []).filter((receipt) => !refs.has(receipt.ref)),
+			...[...refs].map((ref) => ({ ref, status, at })),
+		].slice(-RECEIPTS),
+	};
+}
+
+/**
+ * A receipt says `queued` only while its event waits: one whose event is no
+ * longer queued or in the delivery being tried was not sent, whatever dropped
+ * it (a full queue, a pause, a lost grant, a delivery given up on).
+ */
+function settled(webhook: StoredAgentWebhook, at: string): StoredAgentWebhook {
+	if (!webhook.receipts?.some((receipt) => receipt.status === "queued"))
+		return webhook;
+	const waiting = new Set(
+		[...webhook.queue, ...(webhook.delivery?.events ?? [])].map(receiptRef),
+	);
+	return {
+		...webhook,
+		receipts: webhook.receipts.map((receipt) =>
+			receipt.status === "queued" && !waiting.has(receipt.ref)
+				? { ...receipt, status: "failed", at }
+				: receipt,
+		),
+	};
+}
 
 /** Whether an active webhook chose this group of events. */
 export function wants(
@@ -129,14 +190,23 @@ export function enqueued(
 			queue = [...queue.slice(0, bulk), ...queue.slice(bulk + 1), event];
 		omitted += 1;
 	}
-	return {
-		...webhook,
-		queue,
-		omitted,
-		recentKeys: [...webhook.recentKeys, key].slice(-RECENT_KEYS),
-		// A delivery that is waiting or being sent keeps its own time.
-		dueAt: webhook.dueAt ?? iso(now + timing.gapMs),
-	};
+	const at = iso(now);
+	return settled(
+		noted(
+			{
+				...webhook,
+				queue,
+				omitted,
+				recentKeys: [...webhook.recentKeys, key].slice(-RECENT_KEYS),
+				// A delivery that is waiting or being sent keeps its own time.
+				dueAt: webhook.dueAt ?? iso(now + timing.gapMs),
+			},
+			[event],
+			"queued",
+			at,
+		),
+		at,
+	);
 }
 
 /** Stops a webhook: nothing waits and nothing more is sent. */
@@ -204,6 +274,17 @@ export function claimed(
 	/** The agent's grants now; without them every queued event is sent. */
 	permissions?: readonly string[],
 ): Claim | null {
+	const claim = taken(webhook, leaseId, now, timing, agentName, permissions);
+	return claim && { ...claim, webhook: settled(claim.webhook, iso(now)) };
+}
+function taken(
+	webhook: StoredAgentWebhook,
+	leaseId: string,
+	now: number,
+	timing: WebhookTiming,
+	agentName?: string,
+	permissions?: readonly string[],
+): Claim | null {
 	const at = iso(now);
 	if (webhook.status !== "active" || !webhook.dueAt || webhook.dueAt > at)
 		return null;
@@ -255,7 +336,8 @@ export function claimed(
 
 /** How one attempt ended. */
 export type Outcome =
-	| { kind: "ok" }
+	/** `sent`: the events the POST carried, when some of the delivery's were left out. */
+	| { kind: "ok"; sent?: readonly AgentWakeEvent[] }
 	/** 410 Gone: the receiver asks the sender to stop. */
 	| { kind: "gone" }
 	/** 429: the receiver is up but busy. The attempt does not count. */
@@ -280,6 +362,26 @@ export function finished(
 	timing: WebhookTiming,
 ): StoredAgentWebhook | null {
 	if (webhook.leaseId !== leaseId) return null;
+	const at = iso(now);
+	// What the receiver accepted was delivered, whatever happened to the
+	// webhook while the POST was out.
+	const told =
+		outcome.kind === "ok"
+			? noted(
+					webhook,
+					outcome.sent ?? webhook.delivery?.events ?? [],
+					"delivered",
+					at,
+				)
+			: webhook;
+	return settled(ended(told, outcome, now, timing), at);
+}
+function ended(
+	webhook: StoredAgentWebhook,
+	outcome: Outcome,
+	now: number,
+	timing: WebhookTiming,
+): StoredAgentWebhook {
 	const at = iso(now);
 	const base: StoredAgentWebhook = {
 		...webhook,
@@ -367,15 +469,18 @@ export function switched(
 				};
 	return webhook.status === "paused"
 		? webhook
-		: {
-				...webhook,
-				status: "paused",
-				disabledReason: null,
-				queue: [],
-				omitted: 0,
-				delivery: null,
-				dueAt: null,
-			};
+		: settled(
+				{
+					...webhook,
+					status: "paused",
+					disabledReason: null,
+					queue: [],
+					omitted: 0,
+					delivery: null,
+					dueAt: null,
+				},
+				webhook.updatedAt,
+			);
 }
 
 /** A webhook as the dashboard sees it: no secret, auth key, or header values. */

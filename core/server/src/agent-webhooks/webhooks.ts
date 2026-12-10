@@ -37,6 +37,7 @@ import {
 	mutateWebhook,
 	type StoredAgentWebhook,
 	type StoredDelivery,
+	type StoredReceipt,
 } from "./repository.js";
 import {
 	claimed,
@@ -424,6 +425,25 @@ export class AgentWebhooks {
 		return this.targetedNotice(workspaceId, agentId, notice);
 	}
 
+	/**
+	 * How telling an agent went, for the events kept under these refs (see
+	 * `receiptRef`). A ref without a receipt is left out: the agent has no
+	 * webhook, its webhook did not choose the event's group, or the receipt
+	 * made room for newer ones.
+	 */
+	async receipts(
+		workspaceId: string,
+		agentId: string,
+		refs: readonly string[],
+	): Promise<Map<string, Pick<StoredReceipt, "status" | "at">>> {
+		const found = new Map<string, Pick<StoredReceipt, "status" | "at">>();
+		if (!refs.length) return found;
+		const webhook = await this.options.repository.get(workspaceId, agentId);
+		for (const { ref, status, at } of webhook?.receipts ?? [])
+			if (refs.includes(ref)) found.set(ref, { status, at });
+		return found;
+	}
+
 	/** Called after a workspace admin decides a proposal: its author follows up. */
 	async onProposalDecided(
 		workspaceId: string,
@@ -715,7 +735,7 @@ export class AgentWebhooks {
 				case "cancelled":
 					return { kind: "released" };
 				case "ok":
-					return { kind: "ok" };
+					return { kind: "ok", sent: events };
 				case "gone":
 					return { kind: "gone" };
 				case "throttled":

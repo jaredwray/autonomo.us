@@ -82,6 +82,12 @@ export type DecisionHistoryEntry = {
 		| "approved"
 		| "changes_requested";
 	reason: string;
+	/**
+	 * What whoever did this wrote for the case alone: the reasoning that is
+	 * not for everyone. Only those who may open the case see it; a board card
+	 * shows the question and the outcome's reason, never this.
+	 */
+	note?: string;
 	by: OrgIdentity | null;
 	positionId: string | null;
 	assignee: OrgIdentity | null;
@@ -126,10 +132,18 @@ export type OpenDecisionCase = {
 	sourceRevision: string;
 	question: string;
 	evidence?: DecisionEvidence[];
+	/** Kept in the case's history, for those who may open the case. */
+	note?: string;
 };
 export type ActOnDecision = {
 	action: DecisionAction;
 	expectedRevision: number;
+	/**
+	 * Why. The reason of an outcome goes wherever the outcome goes: a case
+	 * asked from a board card shows it to everyone who reads the card.
+	 */
 	reason?: string;
+	/** Kept in the case's history, for those who may open the case. */
+	note?: string;
 	targetPositionId?: string;
 };

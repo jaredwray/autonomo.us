@@ -194,6 +194,111 @@ function DecisionStatus({
 	);
 }
 
+/** The site a run link leads to, said beside the link. */
+function runSite(run: string): string {
+	try {
+		return new URL(run).hostname;
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * How a decision got back to the card's agent, as three steps: who decided,
+ * whether the agent's webhook was told, and whether the agent took the card
+ * up again. The last step is what the agent itself did on the card, and
+ * links to the run it named: a notice that was delivered does not show that
+ * the agent acted on it.
+ */
+function HandoffReceipt({
+	decision,
+	now,
+}: {
+	decision: BoardCardDecision;
+	now: number;
+}) {
+	const { outcome, handoff } = decision;
+	if (!outcome || !handoff) return null;
+	const agent = handoff.to.name;
+	const { notice, resumed } = handoff;
+	const told = {
+		delivered: `${agent} notified`,
+		queued: `Notifying ${agent}`,
+		failed: `${agent} not notified`,
+		none: "No webhook notice",
+	}[notice.status];
+	// What the middle step does and does not say, while the last one is open.
+	const hint = resumed
+		? null
+		: {
+				delivered: `${agent}'s webhook accepted the notice. That does not show ${agent} took up the work: it has done nothing on the card since.`,
+				queued: `The notice to ${agent}'s webhook has not gone out yet.`,
+				failed: `The notice did not reach ${agent}'s webhook. ${agent} finds the card when it next reads its assignments. A workspace admin can check the webhook on the agent's page.`,
+				none: `${agent}'s webhook has no notice of this decision on record. ${agent} finds the card when it next reads its assignments.`,
+			}[notice.status];
+	return (
+		<div className="board-handoff">
+			<ol aria-label={`Handoff of the decision to ${agent}`}>
+				<li className="done">
+					{outcome.by.name}{" "}
+					{outcome.status === "approved" ? "approved" : "asked for changes"}
+				</li>
+				<li
+					className={
+						notice.status === "delivered"
+							? "done"
+							: notice.status === "queued"
+								? "pending"
+								: "missed"
+					}
+				>
+					{told}
+					{notice.status === "delivered" && notice.at && (
+						<>
+							{" "}
+							<time dateTime={notice.at} title={dateTime(notice.at)}>
+								{ago(notice.at, now)}
+							</time>
+						</>
+					)}
+				</li>
+				<li className={resumed ? "done" : "pending"}>
+					{resumed ? (
+						<>
+							{agent} resumed{" "}
+							<time dateTime={resumed.at} title={dateTime(resumed.at)}>
+								{ago(resumed.at, now)}
+							</time>
+							{resumed.run ? (
+								<>
+									{" · "}
+									<a
+										href={resumed.run}
+										target="_blank"
+										rel="noopener noreferrer"
+										title={resumed.run}
+										aria-label={`Open ${agent}'s run on ${runSite(resumed.run)}`}
+									>
+										Open the run
+									</a>{" "}
+									<span className="board-handoff-site">
+										({runSite(resumed.run)})
+									</span>
+								</>
+							) : (
+								<span className="board-handoff-site"> · it named no run</span>
+							)}
+						</>
+					) : (
+						`${agent} has not resumed`
+					)}
+				</li>
+			</ol>
+			{hint && <p className="board-card-status">{hint}</p>}
+		</div>
+	);
+}
+
 /**
  * The decisions asked on a card, and asking for one. A decision is an
  * organization case about the card: it is made on the Decisions tab, by
@@ -220,6 +325,7 @@ export function CardDecisions({
 	const [decisions, reload] = useCardList(read, refreshMs, card.revision);
 	const [asking, setAsking] = useState(false);
 	const [question, setQuestion] = useState("");
+	const [note, setNote] = useState("");
 	const [rule, setRule] = useState("");
 	const [position, setPosition] = useState("");
 	const [needsPosition, setNeedsPosition] = useState(false);
@@ -265,10 +371,12 @@ export function CardDecisions({
 							const next = await askBoardCardDecision(id, {
 								expectedRevision: card.revision,
 								question,
+								...(note.trim() ? { note: note.trim() } : {}),
 								...(rule.trim() ? { decisionKey: rule.trim() } : {}),
 								...(position ? { requesterPositionId: position } : {}),
 							});
 							setQuestion("");
+							setNote("");
 							setAsking(false);
 							onAsked(next);
 							void reload();
@@ -302,8 +410,25 @@ export function CardDecisions({
 						/>
 						<span className="field-hint">
 							It goes to whoever decides for your position, or to a workspace
-							admin when nobody does. Everyone who reads this card sees the
-							question and the outcome.
+							admin when nobody does. Everyone who can read this card sees the
+							question, and the outcome with the reason given for it.
+						</span>
+					</div>
+					<div className="form-field">
+						<label htmlFor="board-decision-note">
+							Note for the case (optional)
+						</label>
+						<textarea
+							id="board-decision-note"
+							rows={2}
+							maxLength={BOARD_LIMITS.caseNoteLength}
+							value={note}
+							onChange={(event) => setNote(event.target.value)}
+						/>
+						<span className="field-hint">
+							For what not everyone should read. It is kept in the case, where
+							only you, whoever decides, and workspace admins see it. The card
+							never shows it.
 						</span>
 					</div>
 					{needsPosition && (
@@ -398,6 +523,7 @@ export function CardDecisions({
 							{decision.outcome?.reason && (
 								<p className="board-activity-text">{decision.outcome.reason}</p>
 							)}
+							<HandoffReceipt decision={decision} now={now} />
 							{decision.canOpen && (
 								<a
 									href={loopLink(

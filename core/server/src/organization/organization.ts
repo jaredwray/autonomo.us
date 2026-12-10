@@ -39,6 +39,8 @@ const notFound = () =>
 	new ServiceError("Decision case not found in this workspace.", 404);
 const iso = (ms: number) => new Date(ms).toISOString();
 const RECHECK_MS = 60_000;
+/** A note kept in a case's history, for those who may open the case. */
+const CASE_NOTE = 2000;
 const member = ({ kind, id, name }: OrgIdentity): BoardMember => ({
 	kind,
 	id,
@@ -92,9 +94,19 @@ export class OrganizationService extends OrganizationChart {
 		by: OrgIdentity | null = null,
 		positionId = row.assigneePositionId,
 		assignee = row.assignee,
+		/** For the case alone: nothing outside the case's history shows it. */
+		note = "",
 	) {
 		const at = iso(this.now());
-		row.history.push({ event, reason, by, positionId, assignee, at });
+		row.history.push({
+			event,
+			reason,
+			...(note ? { note } : {}),
+			by,
+			positionId,
+			assignee,
+			at,
+		});
 		row.updatedAt = at;
 	}
 	private notice(
@@ -398,6 +410,8 @@ export class OrganizationService extends OrganizationChart {
 			question: string;
 			decisionKey?: string;
 			requesterPositionId?: string;
+			/** Kept in the case: the card shows the question, never this. */
+			note?: string;
 		},
 	): Promise<BoardCardDecision> {
 		const opened = await this.openCase(
@@ -410,6 +424,7 @@ export class OrganizationService extends OrganizationChart {
 				sourceWorkId: card.id,
 				sourceRevision: `r${card.revision}`,
 				question: input.question,
+				...(input.note ? { note: input.note } : {}),
 			},
 			{ cardId: card.id },
 		);
@@ -457,7 +472,8 @@ export class OrganizationService extends OrganizationChart {
 				120,
 			);
 		const key = decisionKey(input.decisionKey),
-			question = boundedText(input.question, "Question", 3000);
+			question = boundedText(input.question, "Question", 3000),
+			note = boundedText(input.note ?? "", "Case note", CASE_NOTE, true);
 		const reserved = sourceWorkId.startsWith("loop-run:");
 		if (fromLoop && !reserved)
 			throw new ServiceError(
@@ -493,6 +509,7 @@ export class OrganizationService extends OrganizationChart {
 				if (
 					!sameActor(c.actor, existing.requester) ||
 					existing.question !== question ||
+					(existing.history[0]?.note ?? "") !== note ||
 					JSON.stringify(existing.evidence) !== JSON.stringify(evidence) ||
 					existing.cardId !== origin.cardId ||
 					(input.requesterPositionId &&
@@ -545,6 +562,7 @@ export class OrganizationService extends OrganizationChart {
 				who.identity,
 				route.requesterPosition?.id ?? null,
 				null,
+				note,
 			);
 			const graph = await this.graphFor(row);
 			if (graph.revision !== graphRevision) continue;
@@ -591,6 +609,7 @@ export class OrganizationService extends OrganizationChart {
 			2000,
 			input.action !== "request_changes",
 		);
+		const note = boundedText(input.note ?? "", "Case note", CASE_NOTE, true);
 		const row = await this.accessible(c, who, id);
 		if (!this.visible(row, who)) throw notFound();
 		if (row.revision !== input.expectedRevision) throw conflict();
@@ -653,6 +672,9 @@ export class OrganizationService extends OrganizationChart {
 				"handoff",
 				reason || "The reviewer handed off the decision.",
 				who.identity,
+				undefined,
+				undefined,
+				note,
 			);
 			this.assign(
 				row,
@@ -672,6 +694,9 @@ export class OrganizationService extends OrganizationChart {
 				status,
 				reason || "Approved the requested change for this work revision.",
 				who.identity,
+				undefined,
+				undefined,
+				note,
 			);
 			row.status = status;
 			row.deadline = null;

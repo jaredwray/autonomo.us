@@ -183,6 +183,7 @@ export async function boardRoutes(
 							minLength: 1,
 							maxLength: 200,
 						},
+						note: text(BOARD_LIMITS.caseNoteLength * 2),
 					},
 					["expectedRevision", "question"],
 				),
