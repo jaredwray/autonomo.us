@@ -890,9 +890,18 @@ export class BoardService {
 					costCents: input.costCents,
 				},
 			);
-			return note
-				? this.note({ workspaceId, actor }, done.id, note, false, run)
-				: this.named(workspaceId, done, actor, run);
+			if (note)
+				return this.note({ workspaceId, actor }, done.id, note, false, run);
+			// What the step logged for the agent: its entries since the move.
+			const before = loopCard.activityOmitted + loopCard.activity.length;
+			return this.named(workspaceId, done, actor, run, (card) => {
+				const added = card.activityOmitted + card.activity.length - before;
+				return added > 0
+					? card.activity
+							.slice(-added)
+							.findLast((entry) => same(entry.by, actor))
+					: undefined;
+			});
 		}
 		return this.change(
 			workspaceId,
@@ -1038,6 +1047,11 @@ export class BoardService {
 				),
 				actor,
 				run,
+				// The claim the loop logged for it, on this call or an earlier one.
+				(card) =>
+					card.activity.findLast(
+						(entry) => entry.type === "claimed" && same(entry.by, actor),
+					),
 			);
 		return this.change(
 			workspaceId,
@@ -1086,15 +1100,18 @@ export class BoardService {
 	}
 
 	/**
-	 * Puts the run an agent named on the latest thing it did on a loop card.
-	 * The loop's workflow writes that card's activity, and knows no runs, so
-	 * the link is added once the step is done. A run it named already stays.
+	 * Puts the run an agent named on what a loop step logged for it. The
+	 * loop's workflow writes that card's activity, and knows no runs, so the
+	 * link is added once the step is done, to the entry `logged` finds. A card
+	 * with no such entry, or whose entry names a run already, is left as it
+	 * is: doing the step again changes nothing.
 	 */
 	private async named(
 		workspaceId: string,
 		card: BoardCard,
 		actor: BoardMember,
 		run: string | undefined,
+		logged: (card: StoredCard) => BoardActivity | undefined,
 	): Promise<BoardCard> {
 		if (!run) return card;
 		return this.change(
@@ -1102,9 +1119,7 @@ export class BoardService {
 			card.id,
 			null,
 			(stored) => {
-				const entry = stored.activity.findLast((entry) =>
-					same(entry.by, actor),
-				);
+				const entry = logged(stored);
 				if (!entry || entry.run) return null;
 				entry.run = run;
 				return [];
