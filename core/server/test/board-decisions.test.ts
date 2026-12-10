@@ -37,7 +37,7 @@ type AgentCard = BoardCard & {
 
 /** A gateway with a board, an organization, a clock, and a webhook receiver. */
 async function start() {
-	const clock = { now: START };
+	const clock = { now: START, broken: false };
 	const posts: AgentWakePayload[] = [];
 	const transport: WebhookTransport = Object.assign(
 		async (request: WebhookRequest): Promise<WebhookResponse> => {
@@ -50,7 +50,11 @@ async function start() {
 		cleanups,
 		{},
 		{
-			boardNow: () => clock.now,
+			boardNow: () => {
+				// Stands in for a board write that fails.
+				if (clock.broken) throw new Error("The board is unavailable.");
+				return clock.now;
+			},
 			agentWebhooks: { transport, timing: { gapMs: 20 } },
 		},
 	);
@@ -389,6 +393,70 @@ describe("decisions on a board card", () => {
 		expect(after.data.claim?.expiresAt).toBe(
 			new Date(g.clock.now + BOARD_LIMITS.claimMinutes * MINUTE).toISOString(),
 		);
+	});
+
+	it("catches a card up on an outcome it was not told of, when the card is next read", async () => {
+		const g = await start();
+		const scout = await g.agent("Scout", WORKER);
+		await g.listen(scout.id);
+		const director = await g.position("Director", {
+			kind: "user",
+			id: g.owner.user.id,
+		});
+		await g.position(
+			"Researcher",
+			{ kind: "agent", id: scout.id },
+			director.id,
+		);
+		await g.create({
+			title: "Pick a vendor",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		const claimed = await g.tool<BoardCard>(scout.secret, "board_claim", {
+			card: "B-1",
+		});
+		const asked = await g.tool<AgentCard>(scout.secret, "board_ask_decision", {
+			card: "B-1",
+			expectedRevision: claimed.data.revision,
+			question: "Approve the $400 plan?",
+		});
+		const { caseId } = asked.data.decisions[0];
+		await g.woken();
+
+		// The case is decided, and the board cannot be written to just then.
+		g.clock.broken = true;
+		const decided = await g.decide(caseId, "approve", "Within budget.");
+		g.clock.broken = false;
+		expect(decided.status).toBe("approved");
+		expect(await g.woken()).toEqual([]);
+		const missed = await g.read("B-1");
+		expect(missed.revision).toBe(asked.data.revision);
+		expect(missed.claim?.expiresAt).toBeNull();
+		expect(missed.pendingDecisions).toBeUndefined();
+
+		// Whoever reads the card's decisions next brings the card up to date.
+		expect(await g.decisions("B-1")).toMatchObject([
+			{ caseId, status: "approved" },
+		]);
+		expect(await g.woken()).toMatchObject([
+			{ type: "card.decided", cardId: "B-1" },
+		]);
+		const after = await g.read("B-1");
+		expect(after.revision).toBe(asked.data.revision + 1);
+		expect(after.activity.at(-1)).toMatchObject({
+			type: "decided",
+			outcome: "approved",
+			text: "Within budget.",
+			caseId,
+			by: { kind: "user", id: g.owner.user.id },
+		});
+		expect(boardClaimHeld(after.claim, g.clock.now)).toBe(true);
+		expect(after.claim?.expiresAt).not.toBeNull();
+		// Once, however often it is read.
+		await g.decisions("B-1");
+		await g.tool(scout.secret, "board_read", { card: "B-1" });
+		expect((await g.read("B-1")).revision).toBe(after.revision);
+		expect(await g.woken()).toEqual([]);
 	});
 
 	it("waits in triage when nobody decides for the asker, and limits what one card has waiting", async () => {

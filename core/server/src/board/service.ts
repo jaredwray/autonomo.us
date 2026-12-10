@@ -463,13 +463,38 @@ export class BoardService {
 	): Promise<BoardCardDecisions> {
 		const card = await this.load(workspaceId, id);
 		if (own && !same(card.assignee, actor)) throw notFound();
-		return {
-			decisions: await this.asked().list(
-				{ workspaceId, actor },
-				card.id,
-				BOARD_LIMITS.decisionsListed,
-			),
-		};
+		const decisions = await this.asked().list(
+			{ workspaceId, actor },
+			card.id,
+			BOARD_LIMITS.decisionsListed,
+		);
+		await this.catchUp(card, decisions);
+		return { decisions };
+	}
+
+	/**
+	 * A decision is told to its card after its case is stored, so a failure
+	 * between the two leaves the card without the outcome: its agent asleep,
+	 * its hold paused. The card catches up when its decisions are next read,
+	 * by a person opening it or an agent reading it.
+	 */
+	private async catchUp(card: StoredCard, decisions: BoardCardDecision[]) {
+		const logged = (type: BoardActivity["type"], caseId: string) =>
+			card.activity.some(
+				(entry) => entry.type === type && entry.caseId === caseId,
+			);
+		for (const { caseId, outcome } of decisions) {
+			if (!outcome || logged("decided", caseId)) continue;
+			// Activity drops its oldest entries: an outcome is missing only if
+			// none were dropped, or the asking it would follow is still kept.
+			if (card.activityOmitted > 0 && !logged("decision", caseId)) continue;
+			await this.decided(card.workspaceId, card.id, {
+				caseId,
+				status: outcome.status,
+				reason: outcome.reason,
+				by: outcome.by,
+			}).catch(() => {});
+		}
 	}
 
 	/**
