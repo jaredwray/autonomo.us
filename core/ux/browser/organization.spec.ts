@@ -59,6 +59,9 @@ test("a narrow reporting map and a desktop escalation trace use the same workspa
 			"true",
 		);
 	} finally {
+		// A request the dashboard still has in flight is answered after the
+		// browser context starts to close, when its response is gone.
+		await page.unrouteAll({ behavior: "ignoreErrors" });
 		gateway.server.closeAllConnections();
 		await gateway.close();
 	}
