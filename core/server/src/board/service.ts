@@ -890,7 +890,9 @@ export class BoardService {
 					costCents: input.costCents,
 				},
 			);
-			return note ? this.note({ workspaceId, actor }, done.id, note) : done;
+			return note
+				? this.note({ workspaceId, actor }, done.id, note, false, run)
+				: this.named(workspaceId, done, actor, run);
 		}
 		return this.change(
 			workspaceId,
@@ -1027,9 +1029,16 @@ export class BoardService {
 		const run = runOf(input.run);
 		const loopCard = await this.load(workspaceId, id);
 		if (loopCard.loop)
-			return this.steps().act({ workspaceId, actor }, cardOf(loopCard, actor), {
-				action: "claim",
-			});
+			return this.named(
+				workspaceId,
+				await this.steps().act(
+					{ workspaceId, actor },
+					cardOf(loopCard, actor),
+					{ action: "claim" },
+				),
+				actor,
+				run,
+			);
 		return this.change(
 			workspaceId,
 			id,
@@ -1070,6 +1079,34 @@ export class BoardService {
 						...(from === "working" ? {} : { from, to: "working" }),
 						...ran(run),
 					});
+				return [];
+			},
+			actor,
+		);
+	}
+
+	/**
+	 * Puts the run an agent named on the latest thing it did on a loop card.
+	 * The loop's workflow writes that card's activity, and knows no runs, so
+	 * the link is added once the step is done. A run it named already stays.
+	 */
+	private async named(
+		workspaceId: string,
+		card: BoardCard,
+		actor: BoardMember,
+		run: string | undefined,
+	): Promise<BoardCard> {
+		if (!run) return card;
+		return this.change(
+			workspaceId,
+			card.id,
+			null,
+			(stored) => {
+				const entry = stored.activity.findLast((entry) =>
+					same(entry.by, actor),
+				);
+				if (!entry || entry.run) return null;
+				entry.run = run;
 				return [];
 			},
 			actor,
