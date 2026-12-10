@@ -462,6 +462,27 @@ describe("recording an event", () => {
 		expect(posted).toHaveLength(1);
 	});
 
+	it("says so when more was recorded during the storing than the feed holds", async () => {
+		const { service, posted, publish, repository } = events();
+		const insert = repository.insert.bind(repository);
+		repository.insert = async (value) => {
+			for (let n = 1; n <= FEED_SIZE + 1; n++) await publish(n);
+			return insert(value);
+		};
+		const subscribed = (await service.handle(
+			agent,
+			"events/subscribe",
+			subscription,
+			true,
+		)) as { id: string; truncated: boolean };
+		// The first of them is gone from the feed, and the client is told.
+		expect(subscribed.truncated).toBe(true);
+		await service.idle();
+		// Everything the feed still held is the subscription's, oldest first.
+		expect((await repository.get(subscribed.id))?.seen).toHaveLength(FEED_SIZE);
+		expect(posted[0].id).toBe(eventId("agent", "rename:2"));
+	});
+
 	it("completes the delivery it sent when an earlier event was queued ahead of it", async () => {
 		const { service, posted, publish, repository, state } = events();
 		const { id } = (await service.handle(

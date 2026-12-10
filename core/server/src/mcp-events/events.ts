@@ -699,10 +699,11 @@ export class McpEvents {
 				);
 		// An event recorded after the feed was read and before the subscription
 		// was stored reached neither the replay nor the subscription.
-		const row =
-			(!live && stored
+		const late =
+			!live && stored
 				? await this.caughtUp(owner, agent.token.permissions, wanted, feed, id)
-				: null) ?? stored;
+				: null;
+		const row = late?.row ?? stored;
 		if (row?.queue.length) this.catchUp();
 		const queue = row?.queue ?? [];
 		return {
@@ -714,7 +715,10 @@ export class McpEvents {
 					? { epoch: feed.epoch, seq: queue[0].seq - 1 }
 					: (replay?.position ?? head(feed)),
 			),
-			truncated: (replay?.truncated ?? false) || (live && !!current?.gap),
+			truncated:
+				(replay?.truncated ?? false) ||
+				(late?.truncated ?? false) ||
+				(live && !!current?.gap),
 			...(live && row
 				? {
 						deliveryStatus: {
@@ -735,7 +739,8 @@ export class McpEvents {
 	/**
 	 * Queues what the feed recorded since `snapshot` was read, for a
 	 * subscription that has just been stored. An event `publish` queued in the
-	 * meantime is recognized and not queued twice. Null when nothing was added.
+	 * meantime is recognized and not queued twice. `row` is null when nothing
+	 * was added; `truncated` says the feed no longer held all of them.
 	 */
 	private async caughtUp(
 		owner: Owner,
@@ -743,14 +748,12 @@ export class McpEvents {
 		wanted: Wanted,
 		snapshot: Feed,
 		id: string,
-	): Promise<Subscription | null> {
+	): Promise<{ row: Subscription | null; truncated: boolean }> {
 		const latest = await this.options.feeds.get(owner.agentId);
-		if (
-			!latest ||
-			latest.epoch !== snapshot.epoch ||
-			latest.next === snapshot.next
-		)
-			return null;
+		// A feed that was replaced in the meantime may have lost what it held.
+		if (!latest || latest.epoch !== snapshot.epoch)
+			return { row: null, truncated: true };
+		if (latest.next === snapshot.next) return { row: null, truncated: false };
 		const missed = await this.read(
 			owner,
 			permissions,
@@ -759,9 +762,10 @@ export class McpEvents {
 			head(snapshot),
 			FEED_SIZE,
 		);
-		if (!missed.events.length) return null;
+		const { truncated } = missed;
+		if (!missed.events.length) return { row: null, truncated };
 		const now = this.now();
-		return mutate(this.options.repository, id, (stored) => {
+		const row = await mutate(this.options.repository, id, (stored) => {
 			if (!stored.active) return null;
 			const added = missed.events.filter(
 				(entry) =>
@@ -783,6 +787,7 @@ export class McpEvents {
 				].sort((a, b) => a.seq - b.seq),
 			};
 		});
+		return { row, truncated };
 	}
 
 	private async unsubscribe(agent: McpAgent, params: Record<string, unknown>) {
