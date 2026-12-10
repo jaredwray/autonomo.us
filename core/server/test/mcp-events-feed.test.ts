@@ -509,6 +509,43 @@ describe("recording an event", () => {
 		expect((await repository.get(id))?.queue).toEqual([]);
 	});
 
+	it("drops a queued event of a type that is no longer offered", async () => {
+		const { service, posted, repository } = events();
+		const { id } = (await service.handle(
+			agent,
+			"events/subscribe",
+			subscription,
+			true,
+		)) as { id: string };
+		const row = await repository.get(id);
+		if (!row) throw new Error("no subscription");
+		// As a database upgraded from the channel events would hold it.
+		await repository.replace(
+			{
+				...row,
+				version: row.version + 1,
+				queue: [
+					{
+						seq: 0,
+						attempts: 0,
+						dueAt: 0,
+						event: {
+							eventId: "legacy",
+							name: "channel.message",
+							timestamp: "2026-01-01T00:00:00.000Z",
+							cursor: null,
+							data: { channel_id: "c", message_id: "m" },
+						},
+					},
+				],
+			},
+			row.version,
+		);
+		await service.sweep();
+		expect(posted).toEqual([]);
+		expect(await repository.get(id)).toMatchObject({ active: true, queue: [] });
+	});
+
 	it("reaches a subscription with a report that failed the first time", async () => {
 		const { service, posted, publish, repository } = events();
 		await service.handle(agent, "events/subscribe", subscription, true);

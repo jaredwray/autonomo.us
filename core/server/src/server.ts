@@ -503,6 +503,14 @@ export function createServer(options: CreateServerOptions = {}) {
 				})
 			: undefined;
 
+	/**
+	 * Whether decisions and loop steps report to agents: wherever MCP Events
+	 * are offered, so every event type in their catalog has a source, and
+	 * wherever webhooks have durable storage and a pinned transport.
+	 */
+	const noticeSources =
+		!!mcpEvents || (!!eventRepository && webhookTransport.pinsAddress);
+
 	const origin = (request: Parameters<typeof publicOrigin>[0]) =>
 		publicOrigin(request, {
 			publicUrl: config.publicUrl,
@@ -582,7 +590,7 @@ export function createServer(options: CreateServerOptions = {}) {
 					},
 				}),
 			// Use the same durable-storage and pinned-transport capabilities as MCP push.
-			...(eventRepository && webhookTransport.pinsAddress
+			...(noticeSources
 				? {
 						notify: (w, caseId, n) =>
 							agentWebhooks.onOrganizationNotice(w, n.recipient.id, {
@@ -619,7 +627,7 @@ export function createServer(options: CreateServerOptions = {}) {
 	const assignments: LoopsAssignments = new LoopsAssignments(
 		loopRepo,
 		(row) => loops.reconcileRun(row),
-		eventRepository && webhookTransport.pinsAddress
+		noticeSources
 			? (w, id, notice) => agentWebhooks.onLoopAssignment(w, id, notice)
 			: undefined,
 		undefined,

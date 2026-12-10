@@ -954,6 +954,9 @@ export class McpEvents {
 		const first = held.queue[0];
 		/** The agent's grants now, and whether this event still holds for it. */
 		const stillHolds = async () => {
+			// An event queued by an earlier version, of a type no longer offered,
+			// is dropped rather than sent in a shape nobody subscribed to.
+			if (!eventDefinition(first.event.name)) return false;
 			const permissions = await this.options.permissions(held.agentId);
 			return (
 				!!permissions &&
