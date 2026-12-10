@@ -62,9 +62,15 @@ export function useOrgRead<T>(
 		}
 		const controller = new AbortController();
 		let pending = false;
+		// A refresh asked for while a read is under way is made after it: the
+		// read under way may have started before what the refresh is for.
+		let again = false;
 		const read = async () => {
-			if (pending || controller.signal.aborted || (live && document.hidden))
+			if (controller.signal.aborted || (live && document.hidden)) return;
+			if (pending) {
+				again = true;
 				return;
+			}
 			pending = true;
 			try {
 				const data = await request<T>(workspace, path, {
@@ -89,6 +95,10 @@ export function useOrgRead<T>(
 				);
 			} finally {
 				pending = false;
+				if (again) {
+					again = false;
+					void read();
+				}
 			}
 		};
 		if (live || lastRead.current !== key) void read();
