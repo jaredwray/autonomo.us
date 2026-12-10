@@ -9,8 +9,11 @@ import {
 	boardClaimHeld,
 	type LoopRun,
 } from "@autonomo.us/common";
+import { Dialog } from "@base-ui/react/dialog";
 import {
 	type FormEvent,
+	type ReactNode,
+	type RefObject,
 	useCallback,
 	useEffect,
 	useRef,
@@ -48,6 +51,47 @@ import { loopLink } from "./loops-state.js";
 
 const errorText = (cause: unknown, fallback: string) =>
 	cause instanceof Error ? cause.message : fallback;
+
+/**
+ * The open card, centered over the board and sized for the screen it is on.
+ * Base UI keeps focus inside, closes it on Escape or a click outside, and
+ * gives focus back. An open draft holds it open: closing would lose it.
+ */
+function CardDialog({
+	id,
+	editing,
+	initialFocus,
+	onClose,
+	children,
+}: {
+	id: string;
+	editing: boolean;
+	/** The card's title, once it has loaded; the dialog itself until then. */
+	initialFocus: RefObject<HTMLElement | null>;
+	onClose(): void;
+	children: ReactNode;
+}) {
+	return (
+		<Dialog.Root
+			open
+			disablePointerDismissal={editing}
+			onOpenChange={(next) => {
+				if (!next && !editing) onClose();
+			}}
+		>
+			<Dialog.Portal>
+				<Dialog.Backdrop className="dialog-backdrop" />
+				<Dialog.Popup
+					className="dialog-popup board-panel board-card-dialog"
+					aria-label={`Card ${id}`}
+					initialFocus={initialFocus}
+				>
+					{children}
+				</Dialog.Popup>
+			</Dialog.Portal>
+		</Dialog.Root>
+	);
+}
 
 /** What someone did to a card, after their name. */
 function did(entry: BoardActivity): string {
@@ -435,12 +479,11 @@ export function BoardCardPanel({
 	);
 
 	return (
-		<aside
-			className="card board-panel"
-			aria-label={`Card ${id}`}
-			onKeyDown={(event) => {
-				if (event.key === "Escape" && !editing) onClose();
-			}}
+		<CardDialog
+			id={id}
+			editing={editing}
+			initialFocus={heading}
+			onClose={onClose}
 		>
 			<div className="board-panel-top">
 				<div className="board-panel-id">
@@ -837,6 +880,6 @@ export function BoardCardPanel({
 					)}
 				</>
 			)}
-		</aside>
+		</CardDialog>
 	);
 }
