@@ -6,7 +6,6 @@ import {
 	type BoardCard,
 	type BoardCardSummary,
 	type BoardColumn,
-	boardClaimHeld,
 	type TeamMember,
 	type WorkspaceAccess,
 } from "@autonomo.us/common";
@@ -21,14 +20,16 @@ import {
 } from "./BoardWho.js";
 import {
 	BOARD_VIEW_COLUMNS,
+	cardStatus,
 	decisionsWaiting,
 	needsAttention,
 	shownColumn,
 } from "./board-columns.js";
-import { boardHash } from "./board-route.js";
+import { boardHash, type CardTab } from "./board-route.js";
 import { Dropdown } from "./Dropdown.js";
-import { ago } from "./dashboard-format.js";
 import { Icon } from "./Icons.js";
+
+export { cardStatus };
 
 const errorText = (cause: unknown, fallback: string) =>
 	cause instanceof Error ? cause.message : fallback;
@@ -44,29 +45,6 @@ const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 				? b.movedAt.localeCompare(a.movedAt) || b.number - a.number
 				: a.number - b.number,
 		);
-
-/** Where a card stands, in the line under its assignee. */
-export function cardStatus(card: BoardCardSummary, now: number): string {
-	if (card.column === "needs_you")
-		return card.question
-			? `Asked ${ago(card.question.at, now)}`
-			: `Waiting since ${ago(card.movedAt, now)}`;
-	if (card.column === "in_review")
-		return `In review since ${ago(card.movedAt, now)}`;
-	if (card.column === "done")
-		return card.loop?.status === "failed"
-			? `Failed verification ${ago(card.movedAt, now)}`
-			: `Done ${ago(card.movedAt, now)}`;
-	if (card.column === "working") {
-		if (!card.claim) return `Working since ${ago(card.movedAt, now)}`;
-		return boardClaimHeld(card.claim, now) || !card.claim.expiresAt
-			? `Claimed ${ago(card.claim.at, now)}`
-			: `Hold lapsed ${ago(card.claim.expiresAt, now)}`;
-	}
-	return card.assignee?.kind === "agent"
-		? "Assigned, not claimed yet"
-		: `Added ${ago(card.createdAt, now)}`;
-}
 
 function NewCardForm({
 	assignees,
@@ -192,6 +170,8 @@ export function BoardCards({
 	workspace,
 	board,
 	openId,
+	openTab,
+	openThread,
 	assignees,
 	refreshMs,
 	onAssignees,
@@ -205,6 +185,9 @@ export function BoardCards({
 	workspace: WorkspaceAccess;
 	board: Board;
 	openId: string | null;
+	/** The open card's tab, and the thread opened in it. */
+	openTab: CardTab;
+	openThread: string | null;
 	assignees: BoardAssignee[];
 	refreshMs: number;
 	onAssignees(): void;
@@ -220,6 +203,27 @@ export function BoardCards({
 	const [attentionOnly, setAttentionOnly] = useState(false);
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [over, setOver] = useState<BoardColumn | null>(null);
+	// A card that was closed stays until it has shrunk back into its tile.
+	// One opened from another card takes its place at once.
+	// It keeps the tab it was on while it closes.
+	const [panel, setPanel] = useState({
+		id: openId,
+		fromTile: true,
+		tab: openTab,
+		thread: openThread,
+	});
+	if (
+		openId &&
+		(openId !== panel.id ||
+			openTab !== panel.tab ||
+			openThread !== panel.thread)
+	)
+		setPanel({
+			id: openId,
+			fromTile: openId === panel.id ? panel.fromTile : panel.id === null,
+			tab: openTab,
+			thread: openThread,
+		});
 	const open = (id: string | null) => {
 		window.location.hash = boardHash(workspace.id, id);
 	};
@@ -259,8 +263,8 @@ export function BoardCards({
 	const waiting = assigned.filter(needsAttention).length;
 	const shown = attentionOnly ? assigned.filter(needsAttention) : assigned;
 	const now = Date.now();
-	const openCard = openId
-		? (cards.find((card) => card.id === openId) ?? null)
+	const openCard = panel.id
+		? (cards.find((card) => card.id === panel.id) ?? null)
 		: null;
 
 	return (
@@ -381,6 +385,7 @@ export function BoardCards({
 											<li key={card.id}>
 												<article
 													className={`board-card${card.loop ? " loop" : ""}${dragging === card.id ? " dragging" : ""}${openId === card.id ? " open" : ""}`}
+													data-board-card={card.id}
 													// A loop card moves with its run, not by hand.
 													draggable={!card.loop}
 													onDragStart={(event) => {
@@ -483,11 +488,15 @@ export function BoardCards({
 						})}
 					</div>
 				</div>
-				{openId && (
+				{panel.id && (
 					// Keyed by card: a late response for one never lands in another.
 					<BoardCardPanel
-						key={openId}
-						id={openId}
+						key={panel.id}
+						id={panel.id}
+						open={openId === panel.id}
+						tab={panel.tab}
+						threadId={panel.thread}
+						fromTile={panel.fromTile}
 						workspace={workspace.id}
 						userId={user.id}
 						loopsOn={workspace.features?.loops === true}
@@ -506,6 +515,13 @@ export function BoardCards({
 							open(null);
 						}}
 						onClose={() => open(null)}
+						onClosed={() =>
+							setPanel((current) =>
+								current.id === panel.id && openId !== panel.id
+									? { ...current, id: null, fromTile: true }
+									: current,
+							)
+						}
 					/>
 				)}
 			</div>

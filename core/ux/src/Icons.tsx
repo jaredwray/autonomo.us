@@ -22,10 +22,31 @@ export function Icon({
 		| "exit-fullscreen"
 		| "search"
 		| "close"
-		| "check";
+		| "check"
+		| "back"
+		| "forward"
+		| "overview"
+		| "thread"
+		| "decision"
+		| "loop"
+		| "reply"
+		| "clock"
+		| "edit"
+		| "trash";
 }) {
 	const paths = {
 		check: "m5 12 4 4 10-10",
+		back: "M19 12H5 M11 6l-6 6 6 6",
+		forward: "m9 6 6 6-6 6",
+		overview: "M5 4h14v16H5z M9 9h6 M9 13h6 M9 17h3",
+		thread: "M4 5h16v11h-9l-5 4v-4H4z",
+		decision:
+			"M12 4v16 M8 20h8 M5 7h14 M5 7l-3 7a3 3 0 0 0 6 0z M19 7l-3 7a3 3 0 0 0 6 0z",
+		loop: "M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3",
+		reply: "M10 8l-5 5 5 5 M5 13h9a5 5 0 0 1 5 5v1",
+		clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2",
+		edit: "M4 20h4L19 9l-4-4L4 16z M13 7l4 4",
+		trash: "M5 7h14 M10 7V4h4v3 M7 7l1 13h8l1-13",
 		dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
 		models: "m12 3 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5",
 		proxies:

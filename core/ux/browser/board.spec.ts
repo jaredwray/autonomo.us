@@ -7,7 +7,7 @@ const owner = {
 	password: "correct horse battery",
 };
 
-test("a card is dragged between columns, and the board fits a phone", async ({
+test("a card is dragged between columns, opens over the whole screen, and fits a phone", async ({
 	page,
 }) => {
 	const gateway = createServer({
@@ -67,7 +67,7 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		});
 		expect(moved.json().column).toBe("in_review");
 
-		// A click anywhere on a card opens it, in a dialog centered on the screen.
+		// A click anywhere on a card opens it over the whole screen.
 		await column("To do")
 			.locator("article", { hasText: "Review the budget" })
 			.click({ position: { x: 12, y: 12 } });
@@ -78,35 +78,105 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		// Measured against the page's own width, which leaves out any scrollbar.
 		const width = () =>
 			page.evaluate(() => document.documentElement.clientWidth);
-		const centered = async () => {
+		const fills = async (height: number) => {
 			const box = await dialog.boundingBox();
 			if (!box) return false;
-			return Math.abs(box.x * 2 + box.width - (await width())) <= 2;
+			const edges = [box.x, box.y, box.width, box.height].map(Math.round);
+			return edges.join() === [0, 0, await width(), height].join();
 		};
-		await expect.poll(centered).toBe(true);
+		await expect.poll(() => fills(900)).toBe(true);
 
-		// Every card has its threads, loops, and decisions. A decision asked
-		// here is listed on the card and counted on its face.
-		for (const name of ["Threads", "Loops", "Decisions"])
-			await expect(dialog.getByRole("heading", { name })).toBeVisible();
-		await dialog.getByRole("button", { name: "Ask for a decision" }).click();
-		const question = dialog.getByLabel("What needs deciding");
+		// Every card has four views. Each has its own address, and the arrow
+		// keys move between them.
+		const tab = (name: string) => dialog.getByRole("tab", { name });
+		for (const name of ["Overview", "Threads", "Decisions", "Loops"])
+			await expect(tab(name)).toBeVisible();
+		await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+		await tab("Overview").focus();
+		await page.keyboard.press("ArrowRight");
+		await expect(tab("Threads")).toHaveAttribute("aria-selected", "true");
+		await expect(tab("Threads")).toBeFocused();
+		await expect(page).toHaveURL(/\/board\/B-2\/threads$/);
+
+		// A decision asked here is listed on the card, counted on its tab, and
+		// counted on its face.
+		await tab("Decisions").click();
+		await expect(page).toHaveURL(/\/board\/B-2\/decisions$/);
+		const decisions = dialog.getByRole("tabpanel", { name: "Decisions" });
+		await decisions.getByRole("button", { name: "Ask for a decision" }).click();
+		const question = decisions.getByLabel("What needs deciding");
 		await expect(question).toBeFocused();
 		await question.fill("Move the reshoot into this quarter's budget?");
-		await dialog.getByRole("button", { name: "Ask", exact: true }).click();
+		await decisions.getByRole("button", { name: "Ask", exact: true }).click();
 		await expect(
-			dialog
+			decisions
 				.getByRole("list", { name: "Decisions on B-2" })
 				.getByRole("listitem"),
 		).toContainText("Move the reshoot into this quarter's budget?");
+		await expect(tab("Decisions")).toContainText("1 decision waiting");
 		await expect(dialog.getByText("Needs attention")).toBeVisible();
 		await page.keyboard.press("Escape");
 		await expect(dialog).toBeHidden();
+		await expect(page).toHaveURL(/\/board$/);
 		await expect(
 			column("To do")
 				.locator("article", { hasText: "Review the budget" })
 				.getByText("1 decision"),
 		).toBeVisible();
+
+		// A thread opens inside its card, over the whole screen too, with its
+		// subject on top and the way back to the card.
+		const opened = await gateway.inject({
+			method: "POST",
+			url: `/v1/${workspaceId}/board/threads`,
+			headers: { authorization },
+			payload: {
+				subject: "Which budget line covers the reshoot?",
+				text: "A long enough first message to wrap on a phone screen, twice over.",
+				card: "B-2",
+			},
+		});
+		expect(opened.statusCode, opened.body).toBe(201);
+		await column("To do")
+			.locator("article", { hasText: "Review the budget" })
+			.click({ position: { x: 12, y: 12 } });
+		await tab("Threads").click();
+		await dialog
+			.getByRole("link", { name: "Which budget line covers the reshoot?" })
+			.click();
+		const inCard = dialog.getByRole("region", { name: "Thread T-1" });
+		await expect(
+			inCard.getByRole("heading", {
+				name: "Which budget line covers the reshoot?",
+			}),
+		).toBeFocused();
+		await expect(page).toHaveURL(/\/board\/B-2\/threads\/T-1$/);
+		await expect(tab("Threads")).toBeHidden();
+		// It slides in, so it is measured once it has settled.
+		await expect
+			.poll(async () => {
+				const box = await inCard.boundingBox();
+				return box && [box.x, box.y, box.height].map(Math.round).join();
+			})
+			.toBe("0,0,900");
+		const message = inCard.getByLabel("Message", { exact: true });
+		await message.fill("The production line, under contingency.");
+		await message.press("ControlOrMeta+Enter");
+		await expect(
+			inCard.getByRole("list", { name: "Messages" }).getByRole("listitem"),
+		).toHaveCount(2);
+		await expect(message).toHaveValue("");
+		// Escape leaves the thread for its card, and the card for the board.
+		await page.keyboard.press("Escape");
+		await expect(inCard).toBeHidden();
+		await expect(tab("Threads")).toHaveAttribute("aria-selected", "true");
+		await expect(
+			dialog.getByRole("link", {
+				name: "Which budget line covers the reshoot?",
+			}),
+		).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(dialog).toBeHidden();
 
 		// Four columns do not fit a phone: they scroll inside the board, and the
 		// page itself stays as wide as the screen, with a card open or not.
@@ -121,34 +191,29 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		// The open sidebar lies over the first column at this width, so the
 		// card is opened by its address, as a shared link opens it.
 		await page.goto(`/#/w/${workspaceId}/board/B-2`);
-		const panel = page.getByRole("dialog", { name: "Card B-2" });
 		await expect(
-			panel.getByRole("heading", { name: "Review the budget" }),
+			dialog.getByRole("heading", { name: "Review the budget" }),
 		).toBeFocused();
 		await expect.poll(fits).toBe(true);
-		// On a phone the open card takes the whole screen.
-		const fills = async () => {
-			const box = await panel.boundingBox();
-			if (!box) return false;
-			const edges = [box.x, box.y, box.width, box.height].map(Math.round);
-			return edges.join() === [0, 0, await width(), 844].join();
-		};
-		await expect.poll(fills).toBe(true);
+		await expect.poll(() => fills(844)).toBe(true);
+		// The four tabs fit the phone, and so does a thread opened by its address.
+		await expect(tab("Loops")).toBeInViewport();
+		await page.goto(`/#/w/${workspaceId}/board/B-2/threads/T-1`);
+		await expect(
+			inCard.getByRole("heading", {
+				name: "Which budget line covers the reshoot?",
+			}),
+		).toBeFocused();
+		await expect(message).toBeVisible();
+		await expect.poll(fits).toBe(true);
+		await inCard.getByRole("link", { name: "Back to card B-2" }).click();
+		await expect(inCard).toBeHidden();
+		await expect(tab("Threads")).toHaveAttribute("aria-selected", "true");
 		await page.keyboard.press("Escape");
-		await expect(panel).toBeHidden();
+		await expect(dialog).toBeHidden();
 
-		// A thread opens beside its list the way a card does, and fits too.
-		const opened = await gateway.inject({
-			method: "POST",
-			url: `/v1/${workspaceId}/board/threads`,
-			headers: { authorization },
-			payload: {
-				subject: "Which budget line covers the reshoot?",
-				text: "A long enough first message to wrap on a phone screen, twice over.",
-				card: "B-2",
-			},
-		});
-		expect(opened.statusCode, opened.body).toBe(201);
+		// On the board's own Threads tab a thread opens beside its list, and
+		// fits too.
 		await page.goto(`/#/w/${workspaceId}/board/threads/T-1`);
 		const thread = page.getByRole("complementary", { name: "Thread T-1" });
 		await expect(
