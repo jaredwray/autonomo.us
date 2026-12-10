@@ -1,5 +1,6 @@
 import {
 	type AnswerBoardCardRequest,
+	type AskBoardCardDecisionRequest,
 	BOARD_COLUMN_ORDER,
 	BOARD_LIMITS,
 	BOARD_THREAD_LIMITS,
@@ -163,6 +164,43 @@ export async function boardRoutes(
 		},
 		(request) =>
 			board.note(caller(request), request.params.card, request.body.text),
+	);
+	server.get<{ Params: CardParams }>(
+		"/board/cards/:card/decisions",
+		(request) => board.decisions(caller(request), request.params.card),
+	);
+	server.post<{ Params: CardParams; Body: AskBoardCardDecisionRequest }>(
+		"/board/cards/:card/decisions",
+		{
+			schema: {
+				body: object(
+					{
+						expectedRevision: revision,
+						question: text(BOARD_LIMITS.decisionQuestionLength * 2),
+						decisionKey: text(80),
+						requesterPositionId: {
+							type: "string",
+							minLength: 1,
+							maxLength: 200,
+						},
+					},
+					["expectedRevision", "question"],
+				),
+			},
+		},
+		async (request, reply) =>
+			reply
+				.code(201)
+				.send(
+					await board.askDecision(
+						caller(request),
+						request.params.card,
+						request.body,
+					),
+				),
+	);
+	server.get<{ Params: CardParams }>("/board/cards/:card/loops", (request) =>
+		board.loopRuns(caller(request), request.params.card),
 	);
 	if (!threads) return;
 	server.get<{

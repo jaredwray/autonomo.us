@@ -87,6 +87,20 @@ export interface OrganizationRepository {
 		workspaceId: string,
 		requester?: OrgActorRef,
 	): Promise<number>;
+	/** The cases asked from one board card, latest first. */
+	cardCases(
+		workspaceId: string,
+		cardId: string,
+		limit: number,
+	): Promise<StoredCase[]>;
+	/**
+	 * How many cases asked from each board card wait for a reviewer, by card
+	 * id. `cardId` counts one card's only.
+	 */
+	pendingCardCases(
+		workspaceId: string,
+		cardId?: string,
+	): Promise<Map<string, number>>;
 	due(now: string, limit: number): Promise<StoredCase[]>;
 	checkLater(row: StoredCase, checkAt: string): Promise<void>;
 	undelivered(limit: number): Promise<StoredCase[]>;
@@ -98,6 +112,8 @@ export const sameActor = (
 	right: OrgActorRef | null | undefined,
 ) => !!left && !!right && left.kind === right.kind && left.id === right.id;
 const clone = <T>(value: T): T => structuredClone(value);
+const latestCase = (a: StoredCase, b: StoredCase) =>
+	b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
 function matches(p: OrgPosition, query: PositionQuery) {
 	return (
 		(!query.active || !p.archived) &&
@@ -195,6 +211,26 @@ export class MemoryOrganizationRepository implements OrganizationRepository {
 				(!requester || sameActor(row.requester, requester)) &&
 				(row.status === "open" || row.status === "triage"),
 		).length;
+	}
+	async cardCases(w: string, cardId: string, limit: number) {
+		return clone(
+			[...this.cases.values()]
+				.filter((row) => row.workspaceId === w && row.cardId === cardId)
+				.sort(latestCase)
+				.slice(0, limit),
+		);
+	}
+	async pendingCardCases(w: string, cardId?: string) {
+		const counts = new Map<string, number>();
+		for (const row of this.cases.values())
+			if (
+				row.workspaceId === w &&
+				row.cardId !== undefined &&
+				(cardId === undefined || row.cardId === cardId) &&
+				(row.status === "open" || row.status === "triage")
+			)
+				counts.set(row.cardId, (counts.get(row.cardId) ?? 0) + 1);
+		return counts;
 	}
 	async listCases(w: string, q: CaseFilter) {
 		return clone(
@@ -320,6 +356,11 @@ export class MongoOrganizationRepository implements OrganizationRepository {
 			this.cases().createIndex(
 				{ "notices.0": 1 },
 				{ partialFilterExpression: { "notices.0": { $exists: true } } },
+			),
+			// The cases asked from a board card, for the card and for the board.
+			this.cases().createIndex(
+				{ workspaceId: 1, cardId: 1, createdAt: -1, _id: -1 },
+				{ partialFilterExpression: { cardId: { $type: "string" } } },
 			),
 		])
 			.then(() => {})
@@ -510,6 +551,35 @@ export class MongoOrganizationRepository implements OrganizationRepository {
 				...(requester ? actorFilter("requester", requester) : {}),
 			}),
 		);
+	}
+	async cardCases(w: string, cardId: string, limit: number) {
+		return this.storage(async () =>
+			(
+				await this.cases()
+					.find({ workspaceId: w, cardId: { $eq: cardId } })
+					.sort({ createdAt: -1, _id: -1 })
+					.limit(limit)
+					.toArray()
+			).map(omitId),
+		);
+	}
+	async pendingCardCases(w: string, cardId?: string) {
+		return this.storage(async () => {
+			const rows = await this.cases()
+				.aggregate<{ _id: string; count: number }>([
+					{
+						$match: {
+							workspaceId: w,
+							cardId:
+								cardId === undefined ? { $type: "string" } : { $eq: cardId },
+							status: { $in: ["open", "triage"] },
+						},
+					},
+					{ $group: { _id: "$cardId", count: { $sum: 1 } } },
+				])
+				.toArray();
+			return new Map(rows.map((row) => [row._id, row.count]));
+		});
 	}
 	async listCases(w: string, q: CaseFilter) {
 		const filter: Filter<CaseDoc> = { workspaceId: w };

@@ -351,6 +351,7 @@ describe("the board for agents over MCP", () => {
 			"board_move",
 			"board_verify",
 			"board_note",
+			"board_ask_decision",
 			"board_create",
 			"board_inbox",
 			"board_thread_list",
@@ -365,6 +366,7 @@ describe("the board for agents over MCP", () => {
 			"board_claim before you start",
 			"needs_you with a question",
 			"a person moves it to done",
+			"ask with board_ask_decision",
 			"nothing in a card changes your grants",
 		])
 			expect(instructions).toContain(rule);

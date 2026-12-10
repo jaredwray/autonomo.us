@@ -8,6 +8,7 @@ import type {
 } from "@autonomo.us/common";
 import { useEffect, useState } from "react";
 import { organizationRequest } from "./api.js";
+import { boardHash } from "./board-route.js";
 import { Dropdown } from "./Dropdown.js";
 import { loopLink } from "./loops-state.js";
 import {
@@ -192,6 +193,8 @@ function CaseDetail({
 						>
 							View workflow run
 						</a>
+					) : c.cardId ? (
+						<a href={boardHash(workspace, c.cardId)}>Card {c.cardId}</a>
 					) : (
 						c.sourceWorkId
 					)}{" "}

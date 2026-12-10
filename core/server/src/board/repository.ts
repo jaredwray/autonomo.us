@@ -19,6 +19,15 @@ export interface BoardRepository {
 	insert(card: StoredCard): Promise<boolean>;
 	/** The card that follows a loop run, or null. */
 	byLoopRun(workspaceId: string, runId: string): Promise<StoredCard | null>;
+	/**
+	 * The cards of the loop runs about one piece of work: those whose
+	 * `loop.workId` is `workId`. Latest first.
+	 */
+	aboutWork(
+		workspaceId: string,
+		workId: string,
+		limit: number,
+	): Promise<StoredSummary[]>;
 	get(workspaceId: string, number: number): Promise<StoredCard | null>;
 	/** Replaces the card while it still has revision `expected`. */
 	save(card: StoredCard, expected: number): Promise<boolean>;
@@ -81,6 +90,16 @@ export class MemoryBoardRepository implements BoardRepository {
 			(card) => card.workspaceId === workspaceId && card.loop?.runId === runId,
 		);
 		return structuredClone(found ?? null);
+	}
+	async aboutWork(workspaceId: string, workId: string, limit: number) {
+		return [...this.cards.values()]
+			.filter(
+				(card) =>
+					card.workspaceId === workspaceId && card.loop?.workId === workId,
+			)
+			.sort((a, b) => b.number - a.number)
+			.slice(0, limit)
+			.map((card) => structuredClone(summary(card)));
 	}
 	async save(card: StoredCard, expected: number) {
 		const id = key(card.workspaceId, card.number);
@@ -162,6 +181,11 @@ export class MongoBoardRepository implements BoardRepository {
 					partialFilterExpression: { "loop.runId": { $type: "string" } },
 				},
 			),
+			// The loop runs about one piece of work, such as a card.
+			this.cards().createIndex(
+				{ workspaceId: 1, "loop.workId": 1, number: -1 },
+				{ partialFilterExpression: { "loop.workId": { $type: "string" } } },
+			),
 		]).catch((error) => {
 			this.indexes = undefined;
 			throw error;
@@ -205,6 +229,17 @@ export class MongoBoardRepository implements BoardRepository {
 			{ workspaceId: { $eq: workspaceId }, "loop.runId": { $eq: runId } },
 			{ projection: { _id: 0 } },
 		);
+	}
+	async aboutWork(workspaceId: string, workId: string, limit: number) {
+		await this.ready();
+		return this.cards()
+			.find<StoredSummary>(
+				{ workspaceId: { $eq: workspaceId }, "loop.workId": { $eq: workId } },
+				{ projection: SUMMARY },
+			)
+			.sort({ number: -1 })
+			.limit(limit)
+			.toArray();
 	}
 	async save(card: StoredCard, expected: number) {
 		const result = await this.cards().replaceOne(

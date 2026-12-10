@@ -63,7 +63,7 @@ A source system posts to `/v1/{workspace}/loops/{loopId}/observations` with a wo
 }
 ```
 
-This event records one first-render miss and one qualifying observation. A second distinct QC check on that revision can report zero for both counts and `trigger: true`. It contributes to the trigger while preserving the original metric population. A source can also report a batch, such as 18 accepted out of 25 evaluated. Use one stable event ID per upstream record. Replay the same body and credential on retry. A conflicting reuse of an ID returns HTTP 409.
+This event records one first-render miss and one qualifying observation. A second distinct QC check on that revision can report zero for both counts and `trigger: true`. It contributes to the trigger while preserving the original metric population. A source can also report a batch, such as 18 accepted out of 25 evaluated. An observation whose `workId` is a board card's id, such as `B-12`, makes its run a run about that card: the card lists the run under **Loops** and links to the run's own card. Use one stable event ID per upstream record. Replay the same body and credential on retry. A conflicting reuse of an ID returns HTTP 409.
 
 Each UTC day's percentage is 100 times its summed numerator divided by its summed denominator. A completed retry leaves an original first-pass miss in place. Later first renders supply new evidence about whether the change helped. Select **Inspect metric samples** on Overview to see the contributing records, reporter identities, and opaque evidence references. Keep the underlying artifact and its access controls in the source system.
 

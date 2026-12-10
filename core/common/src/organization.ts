@@ -93,6 +93,11 @@ export type DecisionCase = {
 	decisionKey: string;
 	sourceWorkId: string;
 	sourceRevision: string;
+	/**
+	 * The board card the case was asked from, such as `B-12`. Everyone who
+	 * reads that card sees the case's question and outcome there.
+	 */
+	cardId?: string;
 	question: string;
 	requester: OrgIdentity;
 	evidence: DecisionEvidence[];

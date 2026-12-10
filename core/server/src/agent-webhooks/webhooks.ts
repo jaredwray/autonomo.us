@@ -83,7 +83,13 @@ export type AgentWebhooksOptions = {
 		agentId: string,
 		event: Extract<
 			AgentWakeEvent,
-			{ type: "card.assigned" | "card.answered" | "card.returned" }
+			{
+				type:
+					| "card.assigned"
+					| "card.answered"
+					| "card.decided"
+					| "card.returned";
+			}
 		>,
 	): Promise<boolean>;
 	mayDeliverDecision?(
@@ -631,6 +637,7 @@ export class AgentWebhooks {
 			if (
 				event.type === "card.assigned" ||
 				event.type === "card.answered" ||
+				event.type === "card.decided" ||
 				event.type === "card.returned"
 			)
 				return (

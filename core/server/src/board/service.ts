@@ -1,6 +1,7 @@
 import {
 	type AgentWakeEvent,
 	type AnswerBoardCardRequest,
+	type AskBoardCardDecisionRequest,
 	BOARD_COLUMNS,
 	BOARD_LIMITS,
 	type Board,
@@ -9,7 +10,10 @@ import {
 	type BoardAssigneeRef,
 	type BoardAssignees,
 	type BoardCard,
+	type BoardCardDecision,
+	type BoardCardDecisions,
 	type BoardCardLoop,
+	type BoardCardLoopRuns,
 	type BoardCardSummary,
 	type BoardClaim,
 	type BoardColumn,
@@ -41,7 +45,9 @@ export type BoardCaller = {
 };
 export type CardWakeEvent = Extract<
 	AgentWakeEvent,
-	{ type: "card.assigned" | "card.answered" | "card.returned" }
+	{
+		type: "card.assigned" | "card.answered" | "card.decided" | "card.returned";
+	}
 >;
 /** What the board needs of its threads: counts to show, and cleanup. */
 export type BoardThreadHooks = {
@@ -49,6 +55,38 @@ export type BoardThreadHooks = {
 		caller: BoardCaller & { readsAll: boolean },
 	): Promise<{ open: number; unread: number; perCard: Map<string, number> }>;
 	deleteByCard(workspaceId: string, cardId: string): Promise<void>;
+};
+/**
+ * What the board needs of the organization: the decisions asked from a card.
+ * A decision is an organization case, which the organization routes, keeps,
+ * and has decided.
+ */
+export type BoardDecisionHooks = {
+	/** Opens the case. The same question on the same card revision returns it. */
+	ask(
+		caller: BoardCaller,
+		card: { id: string; revision: number },
+		input: {
+			question: string;
+			decisionKey?: string;
+			requesterPositionId?: string;
+		},
+	): Promise<BoardCardDecision>;
+	/** A card's decisions, latest first, as the caller may see them. */
+	list(
+		caller: BoardCaller,
+		cardId: string,
+		limit: number,
+	): Promise<BoardCardDecision[]>;
+	/** How many decisions wait for a reviewer, by card id; `cardId` for one card. */
+	pending(workspaceId: string, cardId?: string): Promise<Map<string, number>>;
+};
+/** How a decision asked on a card was made, as the organization reports it. */
+export type CardDecisionOutcome = {
+	caseId: string;
+	status: "approved" | "changes_requested";
+	reason: string;
+	by: BoardMember;
 };
 /** What a loop run looks like on its card, as `LoopCards` works it out. */
 export type LoopCardState = {
@@ -162,6 +200,7 @@ export class BoardService {
 	private readonly now: () => number;
 	private threads?: BoardThreadHooks;
 	private loopSteps?: BoardLoopSteps;
+	private decisionHooks?: BoardDecisionHooks;
 	constructor(
 		private readonly repository: BoardRepository,
 		private readonly directory: BoardDirectory,
@@ -178,6 +217,46 @@ export class BoardService {
 	/** Loop steps, which read cards through this service, so they come after it. */
 	useLoopSteps(loopSteps: BoardLoopSteps) {
 		this.loopSteps = loopSteps;
+	}
+
+	/** Decisions, which the organization keeps, so they come after it. */
+	useDecisions(decisions: BoardDecisionHooks) {
+		this.decisionHooks = decisions;
+	}
+
+	private asked(): BoardDecisionHooks {
+		if (!this.decisionHooks)
+			throw new ServiceError("Decisions are not available here.", 409);
+		return this.decisionHooks;
+	}
+
+	/**
+	 * Adds what is counted when one card is read: the decisions that wait on
+	 * it, and the loop runs in progress about it. A count that cannot be read
+	 * is left out: the card itself is right either way.
+	 */
+	private async counted<T extends BoardCardSummary>(
+		workspaceId: string,
+		card: T,
+	): Promise<T> {
+		const [pending, runs] = await Promise.all([
+			this.decisionHooks
+				?.pending(workspaceId, card.id)
+				.then((counts) => counts.get(card.id) ?? 0)
+				.catch(() => 0) ?? 0,
+			this.repository
+				.aboutWork(workspaceId, card.id, BOARD_LIMITS.loopRunsListed)
+				.then(
+					(cards) =>
+						cards.filter((run) => run.loop?.status === "active").length,
+				)
+				.catch(() => 0),
+		]);
+		return {
+			...card,
+			...(pending ? { pendingDecisions: pending } : {}),
+			...(runs ? { loopRuns: runs } : {}),
+		};
 	}
 
 	private steps(): BoardLoopSteps {
@@ -271,13 +350,13 @@ export class BoardService {
 			if (expected !== null && card.revision !== expected) throw conflict();
 			const before = card.revision;
 			const wakes = await apply(card);
-			if (!wakes) return cardOf(card, viewer);
+			if (!wakes) return this.counted(workspaceId, cardOf(card, viewer));
 			card.revision = before + 1;
 			card.updatedAt = iso(this.now());
 			card.preview = boardPreview(card.brief);
 			if (await this.repository.save(card, before)) {
 				await this.wake(card, wakes);
-				return cardOf(card, viewer);
+				return this.counted(workspaceId, cardOf(card, viewer));
 			}
 			if (expected !== null) break;
 		}
@@ -312,17 +391,29 @@ export class BoardService {
 	/** The whole board, for a person or an agent that reads all of it. */
 	async board(caller: BoardCaller): Promise<Board> {
 		const { workspaceId } = caller;
-		const [open, done, doneCount, threads] = await Promise.all([
+		const [open, done, doneCount, threads, pending] = await Promise.all([
 			this.repository.open(workspaceId),
 			this.repository.done(workspaceId, BOARD_LIMITS.doneShown),
 			this.repository.countDone(workspaceId),
 			this.threads?.counts({ ...caller, readsAll: true }),
+			this.decisionHooks?.pending(workspaceId),
 		]);
+		// A run in progress has its card outside Done, so these are all of them.
+		const runs = new Map<string, number>();
+		for (const card of open)
+			if (card.loop?.status === "active")
+				runs.set(card.loop.workId, (runs.get(card.loop.workId) ?? 0) + 1);
 		return {
 			cards: [...open, ...done].map((card) => {
-				const summary = summaryOf(card, caller.actor);
-				const count = threads?.perCard.get(card.id);
-				return count ? { ...summary, openThreads: count } : summary;
+				const threadCount = threads?.perCard.get(card.id);
+				const pendingCount = pending?.get(card.id);
+				const runCount = runs.get(card.id);
+				return {
+					...summaryOf(card, caller.actor),
+					...(threadCount ? { openThreads: threadCount } : {}),
+					...(pendingCount ? { pendingDecisions: pendingCount } : {}),
+					...(runCount ? { loopRuns: runCount } : {}),
+				};
 			}),
 			doneOmitted: Math.max(0, doneCount - done.length),
 			persistence: this.repository.persistence,
@@ -334,10 +425,18 @@ export class BoardService {
 
 	/** The cards outside Done that are assigned to the caller. */
 	async assignments({ workspaceId, actor }: BoardCaller) {
+		const [cards, pending] = await Promise.all([
+			this.repository.assigned(workspaceId, actor),
+			this.decisionHooks?.pending(workspaceId),
+		]);
 		return {
-			cards: (await this.repository.assigned(workspaceId, actor)).map((card) =>
-				summaryOf(card, actor),
-			),
+			cards: cards.map((card) => {
+				const waiting = pending?.get(card.id);
+				return {
+					...summaryOf(card, actor),
+					...(waiting ? { pendingDecisions: waiting } : {}),
+				};
+			}),
 		};
 	}
 
@@ -353,7 +452,167 @@ export class BoardService {
 	): Promise<BoardCard> {
 		const card = await this.load(workspaceId, id);
 		if (own && !same(card.assignee, actor)) throw notFound();
-		return cardOf(card, actor);
+		return this.counted(workspaceId, cardOf(card, actor));
+	}
+
+	/** `own`: only for a card assigned to the caller. */
+	async decisions(
+		{ workspaceId, actor }: BoardCaller,
+		id: string,
+		own = false,
+	): Promise<BoardCardDecisions> {
+		const card = await this.load(workspaceId, id);
+		if (own && !same(card.assignee, actor)) throw notFound();
+		return {
+			decisions: await this.asked().list(
+				{ workspaceId, actor },
+				card.id,
+				BOARD_LIMITS.decisionsListed,
+			),
+		};
+	}
+
+	/**
+	 * The cards of the loop runs about a card: those whose work id is the
+	 * card's id. `own`: only for a card assigned to the caller.
+	 */
+	async loopRuns(
+		{ workspaceId, actor }: BoardCaller,
+		id: string,
+		own = false,
+	): Promise<BoardCardLoopRuns> {
+		const card = await this.load(workspaceId, id);
+		if (own && !same(card.assignee, actor)) throw notFound();
+		const runs = await this.repository.aboutWork(
+			workspaceId,
+			card.id,
+			BOARD_LIMITS.loopRunsListed,
+		);
+		return { runs: runs.map((run) => summaryOf(run, actor)) };
+	}
+
+	/**
+	 * Asks for a decision on a card. The organization routes it to whoever
+	 * decides for the caller, and the card says it was asked. The card stays
+	 * in its column: the decisions that wait on it are counted when it is
+	 * read. `own`: only on a card assigned to the caller.
+	 */
+	async askDecision(
+		{ workspaceId, actor }: BoardCaller,
+		id: string,
+		input: AskBoardCardDecisionRequest,
+		own = false,
+	): Promise<BoardCard> {
+		const hooks = this.asked();
+		const question = required(
+			input?.question,
+			BOARD_LIMITS.decisionQuestionLength,
+			"A question",
+			"Say what needs deciding.",
+		);
+		const card = await this.load(workspaceId, id);
+		if (own && !same(card.assignee, actor)) throw notFound();
+		if (card.revision !== input.expectedRevision) throw conflict();
+		const waiting =
+			(await hooks.pending(workspaceId, card.id)).get(card.id) ?? 0;
+		if (waiting >= BOARD_LIMITS.pendingDecisions)
+			throw new ServiceError(
+				`A card has at most ${BOARD_LIMITS.pendingDecisions} decisions waiting. Ask again once one is made.`,
+				409,
+			);
+		// The case is opened on this revision of the card, so asking again
+		// after a lost response returns it and opens no second one.
+		const decision = await hooks.ask(
+			{ workspaceId, actor },
+			{ id: card.id, revision: card.revision },
+			{
+				question,
+				...(input.decisionKey === undefined
+					? {}
+					: { decisionKey: input.decisionKey }),
+				...(input.requesterPositionId
+					? { requesterPositionId: input.requesterPositionId }
+					: {}),
+			},
+		);
+		return this.change(
+			workspaceId,
+			card.id,
+			null,
+			(current) => {
+				if (
+					current.activity.some(
+						(entry) =>
+							entry.type === "decision" && entry.caseId === decision.caseId,
+					)
+				)
+					return null;
+				this.log(current, actor, {
+					type: "decision",
+					text: question,
+					caseId: decision.caseId,
+				});
+				// The agent keeps the card for the time the decision takes.
+				if (
+					!current.loop &&
+					current.column === "working" &&
+					current.claim &&
+					same(current.claim.by, actor)
+				)
+					current.claim.expiresAt = null;
+				return [];
+			},
+			actor,
+		);
+	}
+
+	/**
+	 * A decision asked on a card was made. The card's activity says how, the
+	 * agent that waited on it holds the card for a full lease again, and the
+	 * card's agent is told. A card deleted meanwhile is left alone.
+	 */
+	async decided(
+		workspaceId: string,
+		cardId: string,
+		outcome: CardDecisionOutcome,
+	): Promise<void> {
+		try {
+			await this.change(workspaceId, cardId, null, async (card) => {
+				if (
+					card.activity.some(
+						(entry) =>
+							entry.type === "decided" && entry.caseId === outcome.caseId,
+					)
+				)
+					return null;
+				this.log(card, outcome.by, {
+					type: "decided",
+					outcome: outcome.status,
+					caseId: outcome.caseId,
+					...(outcome.reason ? { text: outcome.reason } : {}),
+				});
+				if (
+					!card.loop &&
+					card.column === "working" &&
+					card.claim?.expiresAt === null
+				) {
+					const waiting =
+						(await this.decisionHooks?.pending(workspaceId, card.id))?.get(
+							card.id,
+						) ?? 0;
+					if (!waiting) card.claim.expiresAt = this.lease();
+				}
+				const assignee = card.assignee;
+				return assignee?.kind === "agent" &&
+					card.column !== "done" &&
+					!same(assignee, outcome.by)
+					? [{ agentId: assignee.id, type: "card.decided" }]
+					: [];
+			});
+		} catch (error) {
+			if (!(error instanceof ServiceError && error.statusCode === 404))
+				throw error;
+		}
 	}
 
 	async create(
@@ -902,6 +1161,8 @@ export class BoardService {
 			return false;
 		if (event.type === "card.answered")
 			return card.column === "working" && card.question === null;
+		// How a decision went is news until the card is done, whoever holds it.
+		if (event.type === "card.decided") return card.column !== "done";
 		// A card can be given to an agent in any column but Done; one that was
 		// sent back is news only while it is still back.
 		if (

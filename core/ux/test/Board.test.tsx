@@ -14,6 +14,11 @@ import { App } from "../src/App.js";
 import { clearCredential } from "../src/api.js";
 import { cardStatus } from "../src/BoardCards.js";
 import { setBoardRefreshMs } from "../src/BoardView.js";
+import {
+	decisionsWaiting,
+	needsAttention,
+	shownColumn,
+} from "../src/board-columns.js";
 import { boardHash, boardRouteCard } from "../src/board-route.js";
 import { changeControl, dropdownOptions } from "./controls.js";
 import { defaultWorkspaceId, setUpOwner, stopServer } from "./session.js";
@@ -680,6 +685,207 @@ describe("threads and loop cards on the board", () => {
 	});
 });
 
+describe("threads, loops, and decisions on every card", () => {
+	it("shows a decision asked on a card, asks for another, and shows the outcome", async () => {
+		const { api, base, agent, card, tool, call, show } = await boot();
+		const me = await api<{ user: { id: string } }>("GET", "/v1/auth/session");
+		const director = await api<{ id: string }>(
+			"POST",
+			`${base}/organization/positions`,
+			{ title: "Director", occupant: { kind: "user", id: me.user.id } },
+		);
+		const scout = await agent("Scout");
+		await api("POST", `${base}/organization/positions`, {
+			title: "Researcher",
+			occupant: { kind: "agent", id: scout.id },
+			managerId: director.id,
+		});
+		const made = await card("Pick a vendor", {
+			assignee: { kind: "agent", id: scout.id },
+		});
+		const claimed = await tool(scout.secret, "board_claim", { card: made.id });
+		const asked = await call<{ decisions: { caseId: string }[] }>(
+			scout.secret,
+			"board_ask_decision",
+			{
+				card: made.id,
+				expectedRevision: claimed.revision,
+				question: "Approve the $400 plan?",
+			},
+		);
+		const { caseId } = asked.decisions[0];
+
+		show();
+		// The card stays in its column, and counts what waits on it.
+		const face = await tile("Working", "Pick a vendor");
+		expect(within(face).getByText("1 decision")).toBeTruthy();
+		expect(
+			screen
+				.getByRole("button", { name: /Needs attention/ })
+				.querySelector(".board-count")?.textContent,
+		).toBe("1 card");
+
+		fireEvent.click(within(face).getByRole("link", { name: "Pick a vendor" }));
+		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
+		for (const name of ["Threads", "Loops", "Decisions"])
+			await within(panel).findByRole("heading", { name });
+		expect(within(panel).getByText("Needs attention")).toBeTruthy();
+		// A decision is not a question to answer on the card.
+		expect(
+			within(panel).queryByRole("button", {
+				name: "Send back without answering",
+			}),
+		).toBeNull();
+		await within(panel).findByText(/No loop run is about this card\./);
+		expect(
+			within(panel).getByText(/Loops are off for this workspace\./),
+		).toBeTruthy();
+
+		const list = await within(panel).findByRole("list", {
+			name: "Decisions on B-1",
+		});
+		expect(within(list).getByText("Approve the $400 plan?")).toBeTruthy();
+		expect(within(list).getByText("Waiting")).toBeTruthy();
+		expect(within(list).getByText(/Asked by Scout/).textContent).toMatch(
+			/Waits on .+\./,
+		);
+		// Whoever it waits on decides it on the Decisions tab.
+		expect(
+			within(list)
+				.getByRole("link", { name: "Decide: Approve the $400 plan?" })
+				.getAttribute("href"),
+		).toContain(caseId);
+		expect(
+			within(panel).getByText("asked for a decision", { exact: false }),
+		).toBeTruthy();
+
+		// A person asks from the card. Nobody is above the Director.
+		fireEvent.click(
+			within(panel).getByRole("button", { name: "Ask for a decision" }),
+		);
+		const form = await within(panel).findByRole("form", {
+			name: "Ask for a decision on B-1",
+		});
+		fireEvent.change(within(form).getByLabelText("What needs deciding"), {
+			target: { value: "Extend the deadline a week?" },
+		});
+		fireEvent.click(within(form).getByRole("button", { name: "Ask" }));
+		await waitFor(() =>
+			expect(within(list).getAllByRole("listitem")).toHaveLength(2),
+		);
+		expect(
+			within(panel).queryByRole("form", { name: "Ask for a decision on B-1" }),
+		).toBeNull();
+		expect(within(list).getAllByRole("listitem")[0].textContent).toContain(
+			"Extend the deadline a week?",
+		);
+		expect(
+			within(await tile("Working", "Pick a vendor")).getByText("2 decisions"),
+		).toBeTruthy();
+
+		// The outcome shows on the card once the decision is made.
+		const found = await api<{ revision: number }>(
+			"GET",
+			`${base}/organization/cases/${caseId}`,
+		);
+		await api("POST", `${base}/organization/cases/${caseId}/act`, {
+			expectedRevision: found.revision,
+			action: "approve",
+			reason: "Within budget.",
+		});
+		await within(list).findByText("Approved");
+		expect(within(list).getAllByText("Within budget.")).toHaveLength(1);
+		expect(within(list).getByText(/Asked by Scout/).textContent).toMatch(
+			/Approved by /,
+		);
+		await within(panel).findByText("approved a decision", { exact: false });
+		expect(
+			within(await tile("Working", "Pick a vendor")).getByText("1 decision"),
+		).toBeTruthy();
+	});
+
+	it("lists the loop runs about a card, and leads from a run to its card", async () => {
+		const { api, base, agent, card, show, workspaceId } = await boot();
+		await api("PUT", `/v1/workspaces/${workspaceId}/features`, {
+			loops: true,
+		});
+		const me = await api<{ user: { id: string } }>("GET", "/v1/auth/session");
+		const position = await api<{ id: string }>(
+			"POST",
+			`${base}/organization/positions`,
+			{ title: "Producer", occupant: { kind: "user", id: me.user.id } },
+		);
+		await api("PUT", `${base}/organization/rules/review`, {
+			ownerPositionId: position.id,
+			fallbackPositionIds: [],
+			deadlineMinutes: 30,
+			expectedVersion: 0,
+		});
+		const scout = await agent("Scout");
+		const loop = await api<{ id: string }>("POST", `${base}/loops`, {
+			name: "Render quality",
+			goal: "Accept first renders",
+			metric: { direction: "at_least", target: 80 },
+			workflow: {
+				decisionKey: "review",
+				actor: { kind: "agent", id: scout.id },
+				verifier: { kind: "user", id: me.user.id },
+			},
+		});
+		await card("Render shot 12");
+		show("B-1");
+		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
+		// With loops on, the card says how a run about it starts.
+		await within(panel).findByText(
+			/A loop starts one when it is sent an observation with work id B-1\./,
+		);
+		await within(panel).findByText("No decision has been asked on this card.");
+
+		await api("POST", `${base}/loops/${loop.id}/observations`, {
+			eventId: "e1",
+			workId: "B-1",
+			workRevision: "r1",
+			observedAt: new Date(Date.now() - 1000).toISOString(),
+			numerator: 0,
+			denominator: 1,
+			trigger: true,
+		});
+		const runs = await within(panel).findByRole("list", {
+			name: "Loop runs about B-1",
+		});
+		const run = within(runs).getByRole("link", {
+			name: "Render quality: B-1 r1",
+		});
+		expect(
+			within(runs).getByText("Step 1 of 3: Review the proposed change"),
+		).toBeTruthy();
+		expect(
+			within(await tile("To do", "Render shot 12")).getByText("1 loop run"),
+		).toBeTruthy();
+
+		// The run's own card leads back, and shows the decision it waits for.
+		fireEvent.click(run);
+		const runPanel = await screen.findByRole("dialog", { name: "Card B-2" });
+		await within(runPanel).findByText(
+			/This card follows a run of Render quality\./,
+		);
+		expect(
+			within(runPanel).getByRole("link", { name: "B-1" }).getAttribute("href"),
+		).toBe(boardHash(workspaceId, "B-1"));
+		const waits = await within(runPanel).findByRole("list", {
+			name: "Decisions on B-2",
+		});
+		expect(
+			within(waits).getByRole("link", { name: "Open the decision" }),
+		).toBeTruthy();
+		expect(
+			within(await tile("Working", "Render quality: B-1 r1")).getByText(
+				"1 decision",
+			),
+		).toBeTruthy();
+	});
+});
+
 describe("board helpers", () => {
 	const now = Date.parse("2026-11-28T12:00:00.000Z");
 	const at = (minutes: number) =>
@@ -743,6 +949,18 @@ describe("board helpers", () => {
 		expect(cardStatus({ ...base, column: "done" }, now)).toBe(
 			"Done 5 minutes ago",
 		);
+	});
+
+	it("counts a decision asked on a card as waiting, wherever the card is", () => {
+		const asked = { ...base, pendingDecisions: 2 };
+		expect(needsAttention(base)).toBe(false);
+		expect(needsAttention(asked)).toBe(true);
+		expect(needsAttention({ ...base, column: "needs_you" })).toBe(true);
+		// The card keeps its column and what it says of itself.
+		expect(shownColumn(asked)).toBe("todo");
+		expect(cardStatus(asked, now)).toBe("Added 2 hours ago");
+		expect(decisionsWaiting(base)).toBe(0);
+		expect(decisionsWaiting(asked)).toBe(2);
 	});
 
 	it("reads the open card from the address", () => {

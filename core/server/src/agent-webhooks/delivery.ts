@@ -163,6 +163,12 @@ export function wakeText(
 					`- ${who(event.by)} answered your question on card ${line(event.cardId)}, "${line(event.title)}".`,
 				);
 				break;
+			case "card.decided":
+				next.add("board");
+				lines.push(
+					`- ${who(event.by)} decided what was asked on card ${line(event.cardId)}, "${line(event.title)}".`,
+				);
+				break;
 			case "card.returned":
 				next.add("board");
 				lines.push(

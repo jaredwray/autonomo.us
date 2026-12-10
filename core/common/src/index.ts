@@ -98,8 +98,10 @@ export {
 } from "./api-tokens.js";
 export {
 	type AnswerBoardCardRequest,
+	type AskBoardCardDecisionRequest,
 	BOARD_COLUMN_ORDER,
 	BOARD_COLUMNS,
+	BOARD_DECISION_KEY,
 	BOARD_LIMITS,
 	BOARD_THREAD_LIMITS,
 	type Board,
@@ -109,7 +111,10 @@ export {
 	type BoardAssigneeRef,
 	type BoardAssignees,
 	type BoardCard,
+	type BoardCardDecision,
+	type BoardCardDecisions,
 	type BoardCardLoop,
+	type BoardCardLoopRuns,
 	type BoardCardSummary,
 	type BoardClaim,
 	type BoardColumn,

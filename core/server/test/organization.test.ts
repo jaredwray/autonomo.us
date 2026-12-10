@@ -1,4 +1,4 @@
-import type { OrgActorRef } from "@autonomo.us/common";
+import type { DecisionOutcome, OrgActorRef } from "@autonomo.us/common";
 import { MongoClient } from "mongodb";
 import { afterEach, describe, expect, it } from "vitest";
 import { controlPlaneConnection } from "../src/mongo.js";
@@ -56,9 +56,13 @@ function setup(repo: OrganizationRepository) {
 	let time = Date.UTC(2026, 0, 1);
 	let failDelivery = false;
 	const notices: CaseNotice[] = [];
+	const decided: Array<{ cardId: string; outcome: DecisionOutcome }> = [];
 	const service = (store = repo) =>
 		new OrganizationService(store, directory, {
 			now: () => time,
+			cardDecided: async (_w, cardId, outcome) => {
+				decided.push({ cardId, outcome });
+			},
 			notify: async (_w, _id, n) => {
 				if (failDelivery) throw new Error("Synthetic outbox interruption");
 				notices.push(n);
@@ -114,6 +118,7 @@ function setup(repo: OrganizationRepository) {
 		studio,
 		people,
 		notices,
+		decided,
 		directory,
 		clock: (ms: number) => {
 			time += ms;
@@ -401,5 +406,126 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 			status: "open",
 		});
 		expect(again.route).toEqual(c.route);
+	});
+	test("opens a case from a board card, shows it to whoever reads the card, and tells the board its outcome", async () => {
+		const { org, studio, decided, clock } = setup(repositories().repo);
+		const { requester } = await studio();
+		const card = { id: "B-12", revision: 3 };
+		const ask = {
+			question: "Ship the cut?",
+			requesterPositionId: requester.id,
+		};
+		const asked = await org.askFromCard(editor, card, ask);
+		// No rule for the board's key: it goes to the requester's manager.
+		expect(asked).toMatchObject({
+			status: "open",
+			decisionKey: "card-decision",
+			question: "Ship the cut?",
+			askedBy: { kind: "agent", id: "editor", name: "editor" },
+			waitsOn: { kind: "agent", id: "director" },
+			outcome: null,
+			canAct: false,
+			canOpen: true,
+		});
+		expect(asked.deadline).toBeTruthy();
+		// Asking again on the same card revision returns the case.
+		expect((await org.askFromCard(editor, card, ask)).caseId).toBe(
+			asked.caseId,
+		);
+		await expect(
+			org.askFromCard(editor, card, { ...ask, question: "Something else?" }),
+		).rejects.toMatchObject({ statusCode: 409 });
+		expect(await org.read(editor, asked.caseId)).toMatchObject({
+			cardId: "B-12",
+			sourceWorkId: "B-12",
+			sourceRevision: "r3",
+		});
+		// The organization tools do not answer for a card's case.
+		await expect(
+			org.open(editor, {
+				decisionKey: "card-decision",
+				sourceWorkId: "B-12",
+				sourceRevision: "r3",
+				question: "Ship the cut?",
+				requesterPositionId: requester.id,
+			}),
+		).rejects.toMatchObject({ statusCode: 409 });
+
+		clock(1000);
+		const later = await org.askFromCard(
+			editor,
+			{ id: "B-12", revision: 4 },
+			{ ...ask, question: "And the poster?", decisionKey: "continuity" },
+		);
+		await org.askFromCard(
+			artist,
+			{ id: "B-13", revision: 1 },
+			{ question: "Ship the cut?" },
+		);
+		// A case opened with the organization tools is no card's, whatever it names.
+		await org.open(editor, {
+			decisionKey: "continuity",
+			sourceWorkId: "B-12",
+			sourceRevision: "r9",
+			question: "Unrelated?",
+			requesterPositionId: requester.id,
+		});
+		expect(await org.pendingCardDecisions(workspaceId)).toEqual(
+			new Map([
+				["B-12", 2],
+				["B-13", 1],
+			]),
+		);
+		expect(await org.pendingCardDecisions(workspaceId, "B-13")).toEqual(
+			new Map([["B-13", 1]]),
+		);
+		expect(await org.pendingCardDecisions("another-workspace")).toEqual(
+			new Map(),
+		);
+
+		// Latest first. Whoever reads the card sees the question; the case
+		// itself opens only for those the organization lets in.
+		const seen = await org.cardDecisions(artist, "B-12", 10);
+		expect(seen).toMatchObject([
+			{ caseId: later.caseId, waitsOn: { id: "artist" }, canAct: true },
+			{ caseId: asked.caseId, canAct: false, canOpen: false },
+		]);
+		expect(await org.cardDecisions(director, "B-12", 1)).toMatchObject([
+			{ caseId: later.caseId, canAct: false, canOpen: false },
+		]);
+		expect((await org.cardDecisions(director, "B-12", 10))[1]).toMatchObject({
+			caseId: asked.caseId,
+			canAct: true,
+			canOpen: true,
+		});
+		expect(await org.cardDecisions(editor, "B-99", 10)).toEqual([]);
+
+		const live = await org.read(director, asked.caseId);
+		await org.act(director, asked.caseId, {
+			action: "approve",
+			expectedRevision: live.revision,
+			reason: "Go.",
+		});
+		expect(decided).toEqual([
+			{
+				cardId: "B-12",
+				outcome: expect.objectContaining({
+					caseId: asked.caseId,
+					status: "approved",
+					reason: "Go.",
+					by: expect.objectContaining({ id: "director" }),
+				}),
+			},
+		]);
+		expect(await org.pendingCardDecisions(workspaceId, "B-12")).toEqual(
+			new Map([["B-12", 1]]),
+		);
+		expect((await org.cardDecisions(editor, "B-12", 10))[1]).toMatchObject({
+			status: "approved",
+			waitsOn: null,
+			deadline: null,
+			outcome: { status: "approved", reason: "Go.", by: { id: "director" } },
+			canOpen: true,
+		});
 	});
 });

@@ -1,14 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import type {
-	ActOnDecision,
-	DecisionCase,
-	DecisionCasePage,
-	DecisionEvidence,
-	DecisionHistoryEntry,
-	OpenDecisionCase,
-	OrgIdentity,
-	OrgPosition,
-	OrgPositionDetail,
+import {
+	type ActOnDecision,
+	BOARD_DECISION_KEY,
+	type BoardCardDecision,
+	type BoardMember,
+	type DecisionCase,
+	type DecisionCasePage,
+	type DecisionEvidence,
+	type DecisionHistoryEntry,
+	type DecisionOutcome,
+	type OpenDecisionCase,
+	type OrgIdentity,
+	type OrgPosition,
+	type OrgPositionDetail,
 } from "@autonomo.us/common";
 import { ServiceError } from "../service-error.js";
 import {
@@ -35,6 +39,18 @@ const notFound = () =>
 	new ServiceError("Decision case not found in this workspace.", 404);
 const iso = (ms: number) => new Date(ms).toISOString();
 const RECHECK_MS = 60_000;
+const member = ({ kind, id, name }: OrgIdentity): BoardMember => ({
+	kind,
+	id,
+	name,
+});
+/** Where a case comes from, when not from the organization tools themselves. */
+type CaseOrigin = {
+	/** A loop opened it for an executable run. */
+	loop?: true;
+	/** It was asked from this board card. */
+	cardId?: string;
+};
 type CaseListQuery = {
 	view?: "assigned" | "requested" | "triage" | "pending";
 	limit?: number;
@@ -52,6 +68,16 @@ export class OrganizationService extends OrganizationChart {
 				workspaceId: string,
 				caseId: string,
 				notice: CaseNotice,
+			) => Promise<void>;
+			/**
+			 * Tells the board that a case asked from one of its cards was
+			 * decided. The case has already changed when it runs, and a failure
+			 * here does not undo the decision.
+			 */
+			cardDecided?: (
+				workspaceId: string,
+				cardId: string,
+				outcome: DecisionOutcome,
 			) => Promise<void>;
 		} = {},
 	) {
@@ -309,17 +335,114 @@ export class OrganizationService extends OrganizationChart {
 		};
 	}
 	open(c: OrgCaller, input: OpenDecisionCase): Promise<DecisionCase> {
-		return this.openCase(c, input, false);
+		return this.openCase(c, input);
 	}
 	/** Only Loops may bind a case to an executable run. */
 	openLoopCase(c: OrgCaller, input: OpenDecisionCase): Promise<DecisionCase> {
-		return this.openCase(c, input, true);
+		return this.openCase(c, input, { loop: true });
+	}
+	/** A case as its board card shows it, to everyone who reads the card. */
+	private cardDecision(
+		row: Pick<
+			StoredCase,
+			| "id"
+			| "status"
+			| "decisionKey"
+			| "question"
+			| "requester"
+			| "createdAt"
+			| "assignee"
+			| "deadline"
+			| "outcome"
+		>,
+		canAct: boolean,
+		canOpen: boolean,
+	): BoardCardDecision {
+		const open = row.status === "open";
+		return {
+			caseId: row.id,
+			status: row.status,
+			decisionKey: row.decisionKey,
+			question: row.question,
+			askedBy: member(row.requester),
+			askedAt: row.createdAt,
+			waitsOn: open && row.assignee ? member(row.assignee) : null,
+			deadline: open ? row.deadline : null,
+			outcome: row.outcome && {
+				status: row.outcome.status,
+				reason: row.outcome.reason,
+				by: member(row.outcome.by),
+				at: row.outcome.at,
+			},
+			canAct,
+			canOpen,
+		};
+	}
+	/**
+	 * Opens the case a board card asks for. The board has checked that the
+	 * caller may ask on this card. The case is routed like any other, and
+	 * everyone who reads the card sees its question and its outcome. Asking
+	 * again on the same card revision with the same question returns the case.
+	 */
+	async askFromCard(
+		c: OrgCaller,
+		card: { id: string; revision: number },
+		input: {
+			question: string;
+			decisionKey?: string;
+			requesterPositionId?: string;
+		},
+	): Promise<BoardCardDecision> {
+		const opened = await this.openCase(
+			c,
+			{
+				decisionKey: input.decisionKey ?? BOARD_DECISION_KEY,
+				...(input.requesterPositionId
+					? { requesterPositionId: input.requesterPositionId }
+					: {}),
+				sourceWorkId: card.id,
+				sourceRevision: `r${card.revision}`,
+				question: input.question,
+			},
+			{ cardId: card.id },
+		);
+		return this.cardDecision(opened, opened.canAct, true);
+	}
+	/** The decisions asked from a board card, latest first, for whoever reads the card. */
+	async cardDecisions(
+		c: OrgCaller,
+		cardId: string,
+		limit: number,
+	): Promise<BoardCardDecision[]> {
+		const who = await this.directory
+			.resolve(c.workspaceId, c.actor)
+			.catch(() => null);
+		const decisions: BoardCardDecision[] = [];
+		for (const row of await this.repo.cardCases(c.workspaceId, cardId, limit)) {
+			// A deadline that passed moves the case on before it is shown.
+			const live = await this.reconcile(row).catch(() => row);
+			decisions.push(
+				this.cardDecision(
+					live,
+					!!who?.decide &&
+						live.status === "open" &&
+						sameActor(who.identity, live.assignee),
+					!!who && this.visible(live, who),
+				),
+			);
+		}
+		return decisions;
+	}
+	/** How many decisions asked from each board card wait for a reviewer. */
+	pendingCardDecisions(workspaceId: string, cardId?: string) {
+		return this.repo.pendingCardCases(workspaceId, cardId);
 	}
 	private async openCase(
 		c: OrgCaller,
 		input: OpenDecisionCase,
-		fromLoop: boolean,
+		origin: CaseOrigin = {},
 	): Promise<DecisionCase> {
+		const fromLoop = origin.loop === true;
 		const sourceWorkId = boundedText(input.sourceWorkId, "Source work ID", 200),
 			sourceRevision = boundedText(
 				input.sourceRevision,
@@ -364,6 +487,7 @@ export class OrganizationService extends OrganizationChart {
 					!sameActor(c.actor, existing.requester) ||
 					existing.question !== question ||
 					JSON.stringify(existing.evidence) !== JSON.stringify(evidence) ||
+					existing.cardId !== origin.cardId ||
 					(input.requesterPositionId &&
 						existing.route.requesterPosition?.id !== input.requesterPositionId)
 				)
@@ -383,6 +507,7 @@ export class OrganizationService extends OrganizationChart {
 			const at = iso(this.now());
 			const row: StoredCase = {
 				...(fromLoop ? { loopOwned: true as const } : {}),
+				...(origin.cardId ? { cardId: origin.cardId } : {}),
 				id,
 				workspaceId: c.workspaceId,
 				revision: 0,
@@ -560,6 +685,11 @@ export class OrganizationService extends OrganizationChart {
 		if (!(await this.store(row, input.expectedRevision, g.revision)))
 			throw conflict();
 		await this.wake(row);
+		// The card the case was asked from says how it was decided.
+		if (row.outcome && row.cardId)
+			await this.options
+				.cardDecided?.(row.workspaceId, row.cardId, row.outcome)
+				.catch(() => {});
 		return this.present(row, who, input.action === "handoff");
 	}
 	private async page(

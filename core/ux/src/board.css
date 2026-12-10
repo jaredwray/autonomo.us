@@ -120,6 +120,14 @@
 .board-card-threads { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .board-card-threads li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .board-thread-new { margin-top: 8px; }
+/* A card's loop runs and decisions: one row each, the waiting ones marked. */
+.board-card-links { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.board-card-links li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 8px; }
+.board-card-links li.waiting { border-left: 3px solid var(--status-warning); }
+.board-card-links p { margin: 0; }
+.board-link-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; width: 100%; }
+.board-link-title { font-weight: 600; white-space: pre-wrap; }
+.board-link-head .board-pill { flex: none; }
 
 @media (max-width: 720px) {
 	/* The tabs scroll on a phone, as Admin's and Synapse's do. */
