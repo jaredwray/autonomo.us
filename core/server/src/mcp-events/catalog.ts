@@ -124,7 +124,17 @@ const TYPES: Record<
 	"card.decided": {
 		description: "A decision asked on this agent's card was made.",
 		filters: cardFilter,
-		payload: cardPayload,
+		payload: {
+			...cardPayload,
+			properties: {
+				...(cardPayload.properties as Json),
+				// Not required: a decision made without an organization case has none.
+				caseId: {
+					type: "string",
+					description: "The organization case that was decided, when known.",
+				},
+			},
+		},
 	},
 	"card.returned": {
 		description: "A person sent this agent's card back for more work.",
