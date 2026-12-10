@@ -67,6 +67,26 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		});
 		expect(moved.json().column).toBe("in_review");
 
+		// A click anywhere on a card opens it, in a dialog centered on the screen.
+		await column("To do")
+			.locator("article", { hasText: "Review the budget" })
+			.click({ position: { x: 12, y: 12 } });
+		const dialog = page.getByRole("dialog", { name: "Card B-2" });
+		await expect(
+			dialog.getByRole("heading", { name: "Review the budget" }),
+		).toBeFocused();
+		// Measured against the page's own width, which leaves out any scrollbar.
+		const width = () =>
+			page.evaluate(() => document.documentElement.clientWidth);
+		const centered = async () => {
+			const box = await dialog.boundingBox();
+			if (!box) return false;
+			return Math.abs(box.x * 2 + box.width - (await width())) <= 2;
+		};
+		await expect.poll(centered).toBe(true);
+		await page.keyboard.press("Escape");
+		await expect(dialog).toBeHidden();
+
 		// Four columns do not fit a phone: they scroll inside the board, and the
 		// page itself stays as wide as the screen, with a card open or not.
 		await page.setViewportSize({ width: 390, height: 844 });
@@ -80,11 +100,19 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		// The open sidebar lies over the first column at this width, so the
 		// card is opened by its address, as a shared link opens it.
 		await page.goto(`/#/w/${workspaceId}/board/B-2`);
-		const panel = page.getByRole("complementary", { name: "Card B-2" });
+		const panel = page.getByRole("dialog", { name: "Card B-2" });
 		await expect(
 			panel.getByRole("heading", { name: "Review the budget" }),
 		).toBeFocused();
 		await expect.poll(fits).toBe(true);
+		// On a phone the open card takes the whole screen.
+		const fills = async () => {
+			const box = await panel.boundingBox();
+			if (!box) return false;
+			const edges = [box.x, box.y, box.width, box.height].map(Math.round);
+			return edges.join() === [0, 0, await width(), 844].join();
+		};
+		await expect.poll(fills).toBe(true);
 		await page.keyboard.press("Escape");
 		await expect(panel).toBeHidden();
 

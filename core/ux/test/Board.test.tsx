@@ -131,10 +131,16 @@ async function boot() {
 	return { workspaceId, base, api, agent, card, read, tool, call, show };
 }
 
-const column = (name: string) => screen.findByRole("region", { name });
+// An open card is a modal dialog, which hides the board from assistive tech:
+// the board behind it is still checked, as it changes with the card.
+const column = (name: string) =>
+	screen.findByRole("region", { name, hidden: true });
 const tile = async (name: string, title: string) =>
 	(
-		await within(await column(name)).findByRole("link", { name: title })
+		await within(await column(name)).findByRole("link", {
+			name: title,
+			hidden: true,
+		})
 	).closest("article") as HTMLElement;
 
 describe("the board in the dashboard", () => {
@@ -236,7 +242,7 @@ describe("the board in the dashboard", () => {
 				name: "Rename the collections",
 			}),
 		);
-		const panel = await screen.findByRole("complementary", {
+		const panel = await screen.findByRole("dialog", {
 			name: "Card B-1",
 		});
 		const heading = await within(panel).findByRole("heading", {
@@ -312,7 +318,7 @@ describe("the board in the dashboard", () => {
 		fireEvent.click(
 			screen.getByRole("link", { name: "Rename the collections" }),
 		);
-		const panel = await screen.findByRole("complementary", {
+		const panel = await screen.findByRole("dialog", {
 			name: "Card B-2",
 		});
 		const question = await within(panel).findByRole("form", {
@@ -348,7 +354,7 @@ describe("the board in the dashboard", () => {
 			question: "Migrate in place?",
 		});
 		show(asked.id);
-		const panel = await screen.findByRole("complementary", {
+		const panel = await screen.findByRole("dialog", {
 			name: "Card B-1",
 		});
 		const question = await within(panel).findByRole("form", {
@@ -384,7 +390,7 @@ describe("the board in the dashboard", () => {
 		expect((await read("B-1")).column).toBe("in_review");
 
 		fireEvent.click(screen.getByRole("link", { name: "Draft the plan" }));
-		const panel = await screen.findByRole("complementary", {
+		const panel = await screen.findByRole("dialog", {
 			name: "Card B-1",
 		});
 		// The same move without a pointer: the panel's Column field.
@@ -425,12 +431,11 @@ describe("the board in the dashboard", () => {
 		fireEvent.click(
 			within(panel).getByRole("button", { name: "Confirm delete" }),
 		);
+		// The open card hides the board, so its going is what shows the delete.
 		await waitFor(() =>
-			expect(screen.queryByRole("link", { name: "Write the plan" })).toBeNull(),
+			expect(screen.queryByRole("dialog", { name: "Card B-1" })).toBeNull(),
 		);
-		expect(
-			screen.queryByRole("complementary", { name: "Card B-1" }),
-		).toBeNull();
+		expect(screen.queryByRole("link", { name: "Write the plan" })).toBeNull();
 		expect(window.location.hash).toBe(boardHash(workspaceId));
 		expect(await screen.findByText(/No cards yet\. Create one/)).toBeTruthy();
 	});
@@ -439,7 +444,7 @@ describe("the board in the dashboard", () => {
 		const { card, read, show, workspaceId } = await boot();
 		const made = await card("Plan", { brief: "First draft." });
 		show(made.id);
-		const panel = await screen.findByRole("complementary", {
+		const panel = await screen.findByRole("dialog", {
 			name: "Card B-1",
 		});
 		fireEvent.click(await within(panel).findByRole("button", { name: "Edit" }));
@@ -485,7 +490,7 @@ describe("the board in the dashboard", () => {
 		});
 		setBoardRefreshMs(60_000);
 		show(made.id);
-		const panel = await screen.findByRole("complementary", {
+		const panel = await screen.findByRole("dialog", {
 			name: "Card B-1",
 		});
 		await within(panel).findByRole("heading", { name: "Taken" });
@@ -653,7 +658,7 @@ describe("threads and loop cards on the board", () => {
 		fireEvent.click(
 			within(run).getByRole("link", { name: "Render quality: shot-1 r1" }),
 		);
-		const panel = await screen.findByRole("complementary", {
+		const panel = await screen.findByRole("dialog", {
 			name: "Card B-1",
 		});
 		await within(panel).findByRole("heading", { name: "Loop step" });

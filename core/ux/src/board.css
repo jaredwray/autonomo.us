@@ -22,16 +22,21 @@
 .board-column > .card-note { margin: 0; color: var(--text-secondary); font-size: 12px; }
 
 .board-cards { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.board-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 5%, transparent); cursor: grab; overflow-wrap: anywhere; }
+.board-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 5%, transparent); cursor: pointer; overflow-wrap: anywhere; }
 .board-card.dragging { opacity: 0.5; }
 .board-card.open { border-color: var(--series-1); }
 .board-card-top, .board-panel-top, .board-panel-id { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .board-card-id { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .board-pill { padding: 1px 8px; border-radius: 999px; background: var(--hairline); color: var(--text-primary); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .board-card h3 { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
-.board-card h3 a { color: inherit; text-decoration: none; }
-.board-card h3 a:hover { text-decoration: underline; }
-.board-card h3 a:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; border-radius: 3px; }
+/* The title link's click area covers the card, so a click anywhere opens it. */
+.board-card { position: relative; }
+.board-card:hover { border-color: color-mix(in srgb, var(--series-1) 45%, var(--hairline)); }
+.board-card h3 a { color: inherit; text-decoration: none; cursor: pointer; }
+.board-card h3 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.board-card:hover h3 a { text-decoration: underline; }
+.board-card h3 a:focus-visible { outline: none; }
+.board-card h3 a:focus-visible::after { outline: 2px solid var(--series-1); outline-offset: 2px; border-radius: 8px; }
 .board-card-preview { margin: 0; color: var(--text-secondary); font-size: 12px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .board-card-question, .board-question { border: 1px solid color-mix(in srgb, var(--status-warning) 35%, var(--hairline)); background: color-mix(in srgb, var(--status-warning) 9%, var(--surface-1)); }
 .board-card-question { margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 12px; }
@@ -48,11 +53,21 @@
 .board-new { max-width: 640px; margin-bottom: 16px; }
 .board-new h2 { margin: 0; font-size: 15px; }
 .board-form .form-field, .board-question .form-field, .board-note .form-field { margin: 12px 0; }
-.board-view textarea { width: 100%; resize: vertical; border: 1px solid var(--hairline); padding: 10px 12px; border-radius: 6px; background: var(--page); color: var(--text-primary); font: inherit; font-weight: 400; }
-.board-view textarea:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
-.board-view .form-actions { margin-top: 12px; }
+/* The open card is portaled out of the board view, so it is named too. */
+.board-view textarea, .board-card-dialog textarea { width: 100%; resize: vertical; border: 1px solid var(--hairline); padding: 10px 12px; border-radius: 6px; background: var(--page); color: var(--text-primary); font: inherit; font-weight: 400; }
+.board-view textarea:focus-visible, .board-card-dialog textarea:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.board-view .form-actions, .board-card-dialog .form-actions { margin-top: 12px; }
 
 .board-layout > .board-panel { display: flex; flex-direction: column; gap: 18px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+/*
+ * The open card: a dialog centered over the board. It scrolls as one, under
+ * a header that stays put. Wide on a desktop, nearly the full width on a
+ * tablet, and the whole screen on a phone.
+ */
+.board-card-dialog { top: 50%; left: 50%; width: min(760px, calc(100vw - 64px)); max-height: calc(100dvh - 64px); gap: 18px; padding: 0 24px 24px; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; border-radius: 12px; transform: translate(-50%, -50%); transition: opacity 150ms ease, transform 150ms ease; }
+.board-card-dialog[data-starting-style], .board-card-dialog[data-ending-style] { opacity: 0; transform: translate(-50%, -48%) scale(.98); }
+.board-card-dialog > * { flex: none; }
+.board-card-dialog > .board-panel-top { position: sticky; top: 0; z-index: 1; margin: 0 -24px; padding: 14px 24px; border-bottom: 1px solid var(--hairline); background: var(--surface-1); }
 .board-panel .board-panel-title { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.3; }
 .board-panel-title:focus { outline: none; }
 .board-panel h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); }
@@ -77,7 +92,7 @@
 .board-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
 
 /* A loop card moves with its run, not by hand. */
-.board-card.loop { cursor: default; border-left: 3px solid color-mix(in srgb, var(--series-1) 55%, var(--hairline)); }
+.board-card.loop { border-left: 3px solid color-mix(in srgb, var(--series-1) 55%, var(--hairline)); }
 .board-card-top { justify-content: flex-start; flex-wrap: wrap; }
 .board-card-top > .board-card-id { margin-right: auto; }
 .board-loop-settings { max-width: 640px; margin: 0 0 14px; }
@@ -117,6 +132,16 @@
 	.board-layout.with-panel { grid-template-columns: minmax(0, 1fr); }
 	.board-layout.with-panel > .board-panel { order: -1; }
 }
+@media (max-width: 900px) {
+	.board-card-dialog { width: calc(100vw - 32px); max-height: calc(100dvh - 32px); padding: 0 20px 20px; }
+	.board-card-dialog > .board-panel-top { margin: 0 -20px; padding: 12px 20px; }
+}
 @media (max-width: 600px) {
 	.board-panel-actions { grid-template-columns: minmax(0, 1fr); }
+	.board-card-dialog { inset: 0; width: 100%; max-height: none; padding: 0 16px calc(16px + env(safe-area-inset-bottom)); border: 0; border-radius: 0; transform: none; }
+	.board-card-dialog[data-starting-style], .board-card-dialog[data-ending-style] { transform: translateY(24px); }
+	.board-card-dialog > .board-panel-top { margin: 0 -16px; padding: 10px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.board-card-dialog { transition: none; }
 }

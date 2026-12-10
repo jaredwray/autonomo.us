@@ -323,7 +323,7 @@ export function BoardCards({
 					}}
 				/>
 			)}
-			<div className={`board-layout${openId ? " with-panel" : ""}`}>
+			<div className="board-layout">
 				<div className="board-scroll">
 					{cards.length === 0 ? (
 						<p className="card-note">
@@ -408,8 +408,11 @@ export function BoardCards({
 														)}
 													</div>
 													<h3>
+														{/* It covers the whole card, and is not draggable
+														itself, so a drag from it moves the card. */}
 														<a
 															href={boardHash(workspace.id, card.id)}
+															draggable={false}
 															aria-current={
 																openId === card.id ? "true" : undefined
 															}
