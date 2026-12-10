@@ -823,6 +823,16 @@ describe("threads, loops, and decisions on every card", () => {
 		fireEvent.change(within(form).getByLabelText("What needs deciding"), {
 			target: { value: "Extend the deadline a week?" },
 		});
+		// What is not for everyone goes in the case, and the form says so.
+		expect(
+			within(form).getByText(
+				/Everyone who can read this card sees the\s+question/,
+			),
+		).toBeTruthy();
+		fireEvent.change(
+			within(form).getByLabelText("Note for the case (optional)"),
+			{ target: { value: "The client has not paid yet." } },
+		);
 		fireEvent.click(within(form).getByRole("button", { name: "Ask" }));
 		await waitFor(() =>
 			expect(within(list).getAllByRole("listitem")).toHaveLength(2),
@@ -854,12 +864,49 @@ describe("threads, loops, and decisions on every card", () => {
 		).toMatch(/^Approved by Founder /);
 		// What still waits stays above what was decided.
 		expect(
-			within(list)
-				.getAllByRole("listitem")
-				.map((item) => item.querySelector(".board-state")?.textContent),
+			[...list.children].map(
+				(item) => item.querySelector(".board-state")?.textContent,
+			),
 		).toEqual(["Waiting", "Approved"]);
 		await within(panel).findByText("approved a decision", { exact: false });
 		await faceCount("Working", "Pick a vendor", "1 decision");
+		// The note went to the case, and the card shows none of it.
+		expect(within(panel).queryByText(/The client has not paid yet/)).toBeNull();
+		const mine = await api<{ cases: { history: { note?: string }[] }[] }>(
+			"GET",
+			`${base}/organization/cases?view=requested`,
+		);
+		expect(mine.cases[0].history[0].note).toBe("The client has not paid yet.");
+
+		// The receipt of the handoff: Scout has no webhook, and has done
+		// nothing on the card since the decision.
+		const receipt = await within(list).findByRole("list", {
+			name: "Handoff of the decision to Scout",
+		});
+		const steps = () =>
+			within(receipt)
+				.getAllByRole("listitem")
+				.map((step) => step.textContent);
+		expect(steps()).toEqual([
+			expect.stringMatching(/ approved$/),
+			"No webhook notice",
+			"Scout has not resumed",
+		]);
+		expect(
+			within(list).getByText(/has no notice of this decision on record/),
+		).toBeTruthy();
+		// It takes the card up again in a run, and the last step leads there.
+		const run = "https://runs.example.com/sessions/42";
+		await tool(scout.secret, "board_claim", { card: made.id, run });
+		const link = await within(receipt).findByRole("link", {
+			name: "Open Scout's run on runs.example.com",
+		});
+		expect(link.getAttribute("href")).toBe(run);
+		expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+		expect(steps()[2]).toMatch(/^Scout resumed /);
+		expect(
+			within(list).queryByText(/has no notice of this decision on record/),
+		).toBeNull();
 	});
 
 	it("opens a card's thread over the card, with its subject on top and the way back", async () => {

@@ -287,6 +287,21 @@
 .board-decision.changes_requested .board-outcome { background: color-mix(in srgb, var(--status-warning) 10%, var(--surface-1)); }
 .board-outcome time { color: var(--text-secondary); font-size: 12px; }
 .board-outcome .board-activity-text { color: var(--text-primary); line-height: 1.5; }
+/* How a decision got back to the card's agent: three steps in a row. */
+.board-handoff { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.board-handoff ol { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.board-handoff li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 5px; color: var(--text-primary); }
+.board-handoff li::before { content: ""; flex: none; width: 7px; height: 7px; margin-right: 2px; border-radius: 50%; background: var(--status-good); }
+.board-handoff li + li { padding-left: 26px; background: linear-gradient(var(--hairline), var(--hairline)) 4px 50% / 16px 1px no-repeat; }
+.board-handoff li.done { font-weight: 600; }
+.board-handoff li.pending { color: var(--text-secondary); }
+.board-handoff li.pending::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
+.board-handoff li.missed { color: var(--status-warning); font-weight: 600; }
+.board-handoff li.missed::before { background: var(--status-warning); }
+.board-handoff time, .board-handoff-site { color: var(--text-secondary); font-weight: 400; }
+.board-card-dialog .board-handoff a { color: var(--series-1); font-weight: 550; text-decoration: none; }
+.board-card-dialog .board-handoff a:hover { text-decoration: underline; }
+.board-panel .board-handoff .board-card-status { margin: 0; font-size: 12.5px; }
 .board-run-card.following { border-color: color-mix(in srgb, var(--series-1) 35%, var(--hairline)); background: color-mix(in srgb, var(--series-1) 4%, var(--surface-1)); }
 li.board-run-card { padding-right: 44px; }
 li.board-run-card > .board-row-arrow { position: absolute; top: 50%; right: 16px; margin-top: -8px; }

@@ -215,8 +215,11 @@ describe("loop runs on the board", () => {
 		expect(listed.data.cards.map((c) => c.id)).toEqual(["B-1"]);
 
 		// Claiming returns the execution key, again on a repeat; nobody else sees it.
+		// The run it names is kept on the card, though the loop logs the claim.
+		const session = "https://runs.example.com/sessions/9";
 		const claimed = await tool<BoardCard>(renderer.secret, "board_claim", {
 			card: "B-1",
+			run: session,
 		});
 		expect(claimed.isError).toBe(false);
 		expect(claimed.data).toMatchObject({
@@ -224,8 +227,14 @@ describe("loop runs on the board", () => {
 			claim: { by: { id: renderer.id }, expiresAt: null },
 			loop: { executionKey: `${runId}:retry` },
 		});
+		expect(claimed.data.activity.at(-1)).toMatchObject({
+			type: "claimed",
+			by: { id: renderer.id },
+			run: session,
+		});
 		const again = await tool<BoardCard>(renderer.secret, "board_claim", {
 			card: "B-1",
+			run: session,
 		});
 		expect(again.data.loop?.executionKey).toBe(`${runId}:retry`);
 		expect(again.data.revision).toBe(claimed.data.revision);
@@ -273,6 +282,7 @@ describe("loop runs on the board", () => {
 			evidence: "work:render/1",
 			costCents: 50,
 			note: "Rendered with the new reference.",
+			run: session,
 		});
 		expect(handed.isError).toBe(false);
 		expect(handed.data).toMatchObject({
@@ -284,6 +294,7 @@ describe("loop runs on the board", () => {
 		expect(handed.data.activity.at(-1)).toMatchObject({
 			type: "note",
 			text: "Rendered with the new reference.",
+			run: session,
 		});
 		expect(await g.woken()).toEqual([
 			{
@@ -356,6 +367,28 @@ describe("loop runs on the board", () => {
 			card: "B-1",
 		});
 		expect(claimedByTool.isError).toBe(false);
+		// A run named on claiming again goes on the claim, once. A note written
+		// since is not what the run is put on, and the card stays as it is.
+		const session = "https://runs.example.com/sessions/11";
+		const named = await tool<BoardCard>(renderer.secret, "board_claim", {
+			card: "B-1",
+			run: session,
+		});
+		expect(named.data.activity.at(-1)).toMatchObject({
+			type: "claimed",
+			run: session,
+		});
+		const noted = await tool<BoardCard>(renderer.secret, "board_note", {
+			card: "B-1",
+			text: "Rendering the second pass.",
+		});
+		const repeated = await tool<BoardCard>(renderer.secret, "board_claim", {
+			card: "B-1",
+			run: "https://runs.example.com/sessions/12",
+		});
+		expect(repeated.data.revision).toBe(noted.data.revision);
+		expect(repeated.data.activity.at(-1)).not.toHaveProperty("run");
+		expect(repeated.data.activity.at(-2)).toMatchObject({ run: session });
 		const working = await card("B-1");
 		const done = await tool<BoardCard>(renderer.secret, "board_move", {
 			card: "B-1",
@@ -363,8 +396,18 @@ describe("loop runs on the board", () => {
 			column: "in_review",
 			evidence: "work:render/2",
 			costCents: 10,
+			run: session,
 		});
 		expect(done.isError).toBe(false);
+		// The move names its run on what the step logged for the agent, and on
+		// nothing it did before.
+		const moves = done.data.activity.filter(
+			(entry) => entry.type === "moved" && entry.by.id === renderer.id,
+		);
+		expect(moves.at(-1)).toMatchObject({ to: "in_review", run: session });
+		expect(
+			done.data.activity.find((entry) => entry.type === "note"),
+		).not.toHaveProperty("run");
 		// The verifier fails it: the run ends, and the card says how.
 		const failed = await tool<BoardCard>(verifier.secret, "board_verify", {
 			card: "B-1",

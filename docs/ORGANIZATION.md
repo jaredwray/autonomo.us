@@ -33,6 +33,8 @@ External agents use the existing MCP read and call grants. Deciding a case also 
 
 A person or an agent can also ask from a [board card](BOARD.md#threads-loops-and-decisions-on-a-card): the case then carries the card's id in `cardId`, the card lists it with its outcome, and the Decisions tab links back to the card. A request supplies a decision key, work ID, work revision, question, and optional evidence. The same immutable request returns the existing case. An action supplies its case ID, the `expectedRevision` that was reviewed, and `approve`, `request_changes`, or `handoff`. A request for changes includes a reason. A stale revision requires rereading the case. The outcome contains its stable ID, deciding actor, reason, source work ID, and revision.
 
+A request and an action can each carry a `note` of at most 2,000 characters. A note is kept in the case's history, where only those who may open the case read it: the requester, whoever decides, and workspace admins. An outcome's reason goes wherever the outcome goes, and a case asked from a board card shows its question and that reason to everyone who can read the card. Reasoning that is not for everyone belongs in the note. The Decisions tab has **Note for the case** above the actions, and says so when the case came from a card.
+
 Use `work:<opaque-id>` for references owned by an external system. Resolve content through that system's permissions. Evidence on a case is a `work:` reference; anyone who can read the case can see it. On deployments supporting durable agent webhooks and pinned outbound delivery, the `organization` event group emits `decision.assigned` and `decision.outcome` wakeups. Retrieve the case for its current state and apply each outcome ID once.
 
 ## Storage and scale

@@ -1275,6 +1275,18 @@ export function BoardCardPanel({
 																				{written(entry)}
 																			</p>
 																		)}
+																		{entry.run && (
+																			<p className="board-activity-text">
+																				<a
+																					href={entry.run}
+																					target="_blank"
+																					rel="noopener noreferrer"
+																					title={entry.run}
+																				>
+																					Open the run
+																				</a>
+																			</p>
+																		)}
 																	</div>
 																	<time
 																		dateTime={entry.at}

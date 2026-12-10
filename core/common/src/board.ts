@@ -42,6 +42,10 @@ export const BOARD_LIMITS = {
 	decisionsListed: 50,
 	/** Loop runs about a card that it lists, latest first. */
 	loopRunsListed: 50,
+	/** A note kept in a decision's case, which the card never shows. */
+	caseNoteLength: 2000,
+	/** The link an agent gives to the run it works a card in. */
+	runLength: 500,
 } as const;
 /** The decision key a card's decision is routed by when it names none. */
 export const BOARD_DECISION_KEY = "card-decision";
@@ -136,6 +140,17 @@ export type BoardActivity = {
 	caseId?: string;
 	/** `decided`: how it was decided. */
 	outcome?: "approved" | "changes_requested";
+	/**
+	 * `decided`: the card's agent when the decision was made, which takes the
+	 * card up again. Left out when no agent had the card, or the agent made
+	 * the decision itself.
+	 */
+	handedTo?: BoardMember;
+	/**
+	 * The https link to the run the agent did this in, such as its session,
+	 * when it named one.
+	 */
+	run?: string;
 };
 
 /** A card as the board lists it: everything but its brief and activity. */
@@ -224,6 +239,8 @@ export type MoveBoardCardRequest = {
 	column: BoardColumn;
 	/** Why, for whoever reads the card next. */
 	note?: string;
+	/** An agent: the https link to the run it does this in. */
+	run?: string;
 	/** An agent moving its card to Needs you: what it needs to know. */
 	question?: string;
 	/** A loop card moved to In review: the `work:` reference to what was done. */
@@ -243,6 +260,38 @@ export type AnswerBoardCardRequest = {
 	answer: string;
 };
 export type NoteBoardCardRequest = { text: string };
+
+/**
+ * What came of a decision after it was made, when an agent had the card: the
+ * receipt of the handoff back to it. A notice that was delivered shows that
+ * the agent's webhook took it, not that the agent took the work up again:
+ * `resumed` is what the agent itself did on the card afterwards.
+ */
+export type BoardCardHandoff = {
+	/** The card's agent when the decision was made. */
+	to: BoardMember;
+	/**
+	 * How telling the agent went. `queued`: the notice waits to be sent, or
+	 * for another try. `delivered`: its webhook accepted the notice at `at`.
+	 * `failed`: the notice was given up on or called off. `none`: no webhook
+	 * notice is on record, as for an agent whose webhook does not send board
+	 * cards; it finds the card with `board_assignments`.
+	 */
+	notice: {
+		status: "queued" | "delivered" | "failed" | "none";
+		at: string | null;
+	};
+	/**
+	 * The first thing the agent did on the card after the decision, with its
+	 * own credential, or null while it has done nothing. `run` is the link to
+	 * the run it works the card in, when it named one.
+	 */
+	resumed: {
+		at: string;
+		action: BoardActivity["type"];
+		run: string | null;
+	} | null;
+};
 
 /**
  * A decision asked on a card: an organization case about the card, routed to
@@ -272,6 +321,8 @@ export type BoardCardDecision = {
 	canAct: boolean;
 	/** For the caller: whether they may open the case itself, with its route and history. */
 	canOpen: boolean;
+	/** Once decided, when an agent had the card: how the card got back to it. */
+	handoff?: BoardCardHandoff;
 };
 export type BoardCardDecisions = { decisions: BoardCardDecision[] };
 export type AskBoardCardDecisionRequest = {
@@ -281,6 +332,11 @@ export type AskBoardCardDecisionRequest = {
 	decisionKey?: string;
 	/** Which of the asker's positions asks, when they hold several. */
 	requesterPositionId?: string;
+	/**
+	 * What only those who may open the case should read. It is kept in the
+	 * case and never shown on the card, unlike the question.
+	 */
+	note?: string;
 };
 /** The cards of the loop runs about a card, latest first. */
 export type BoardCardLoopRuns = { runs: BoardCardSummary[] };
@@ -406,6 +462,27 @@ export function boardCardId(number: number): string {
 export function boardCardNumber(id: string): number | null {
 	const match = CARD_ID.exec(id.trim());
 	return match ? Number(match[1]) : null;
+}
+
+/**
+ * What is wrong with the link an agent gives to its run, or null. A run link
+ * is an absolute https URL without a user name or password, so the dashboard
+ * can show it as a link.
+ */
+export function boardRunProblem(value: unknown): string | null {
+	const problem =
+		"A run is the https link to it, such as the address of your session.";
+	if (typeof value !== "string" || !value.trim()) return problem;
+	if (value.trim().length > BOARD_LIMITS.runLength)
+		return `A run link is at most ${BOARD_LIMITS.runLength} characters.`;
+	let url: URL;
+	try {
+		url = new URL(value.trim());
+	} catch {
+		return problem;
+	}
+	if (url.protocol !== "https:" || url.username || url.password) return problem;
+	return null;
 }
 
 /** Whether a claim still holds its card at `now` (epoch milliseconds). */

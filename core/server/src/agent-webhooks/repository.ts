@@ -30,6 +30,20 @@ export type StoredDelivery = {
 };
 
 /**
+ * How telling the agent about one event went, for an event people follow
+ * from where it happened, such as a decision made on the agent's card.
+ * `queued`: it waits for its POST, or for another try. `delivered`: the
+ * receiver accepted the POST at `at`. `failed`: it was given up on, or called
+ * off before it went out.
+ */
+export type StoredReceipt = {
+	/** What the event is about, as `receiptRef` names it. */
+	ref: string;
+	status: "queued" | "delivered" | "failed";
+	at: string;
+};
+
+/**
  * An agent's webhook: its settings, the events waiting for the next POST, the
  * delivery being tried, and the lease of whoever is sending it. One document
  * per agent, changed only by compare-and-set on `version`, so every rule
@@ -76,6 +90,8 @@ export type StoredAgentWebhook = {
 	 * post retried long after its key left `recentKeys` is still recognized.
 	 */
 	channelSeqs: Record<string, number[]>;
+	/** The latest receipts, oldest first. Absent on a webhook from before receipts. */
+	receipts?: StoredReceipt[];
 	version: number;
 };
 

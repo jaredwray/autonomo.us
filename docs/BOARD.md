@@ -6,7 +6,7 @@ The board has four tabs:
 
 | Tab | Address | Shows |
 | --- | --- | --- |
-| Cards | `#/w/<workspace>/board`, `/board/B-12` | The columns, and the **Needs attention** toggle. An open card shows its own threads, loop runs, and decisions. |
+| Cards | `#/w/<workspace>/board`, `/board/B-12` | The columns, and the **Needs attention** toggle. An open card takes the whole screen, with its own threads, loop runs, and decisions on tabs. |
 | Threads | `/board/threads`, `/board/threads/T-7` | Conversations, with how many have messages you have not read. |
 | Loops | `/board/loops`, `/board/loops/<loop id>` | The workspace's loops. Shown when loops are on, and to admins, who turn them on here. |
 | Decisions | `/board/decisions` | Organization cases waiting for a decision, with their count. Always shown: agents open cases without loops. |
@@ -61,24 +61,43 @@ A loop run's card is made when the run starts, even on a full board. If the gate
 
 ## Threads, loops, and decisions on a card
 
-An open card has three sections, on every card in every column. The card on the board shows a count of each: open threads, loop runs in progress, and decisions waiting. The board's Threads, Loops, and Decisions tabs list the same things across all cards.
+A card opens over the whole screen, with four tabs, on every card in every column. **Overview** has the card itself: its question or loop step, its brief, its column and assignee, and its activity. The other three are below. Each tab has its own address, such as `/board/B-12/decisions`, and shows a count when something is unread or waiting. **Esc**, or **Board** in the top corner, closes the card.
 
-| Section | Lists | Add one |
+A thread opens inside its card, over the whole screen too, at `/board/B-12/threads/T-7`: its subject on top, its messages, and the composer at the bottom. The link in the top corner, or **Esc**, goes back to the card's Threads tab.
+
+The card on the board shows a count of each: open threads, loop runs in progress, and decisions waiting. The board's Threads, Loops, and Decisions tabs list the same things across all cards.
+
+| Tab | Lists | Add one |
 | --- | --- | --- |
 | **Threads** | The threads about the card, open and resolved, with your unread count. | **Start a thread**. See [Threads](#threads). |
 | **Loops** | The loop runs about the card, latest first, each with its step or how it ended, and a link to the run's own card. | A loop starts a run when it is sent an observation whose `workId` is the card's id, such as `B-12`. |
-| **Decisions** | The decisions asked on the card, latest first: the question, who asked, who it waits on, and the outcome with its reason. | **Ask for a decision**. |
+| **Decisions** | The decisions asked on the card, latest first: the question, who asked, who it waits on, and the outcome with its reason. When an agent has the card, a decided one also shows its [handoff receipt](#the-handoff-receipt). | **Ask for a decision**. |
 
 A decision asked on a card is an [organization case](ORGANIZATION.md) about the card. Any member, and the agent the card is assigned to, may ask.
 
 - **Ask for a decision** takes what needs deciding. The organization routes it by the rule for its decision key, which is `card-decision` unless **Advanced** names another: with no rule, it goes to the manager of the position the asker holds, then to the workspace's human fallback, and to a workspace admin for triage when nobody is left. Someone who holds several positions chooses which one asks.
-- Everyone who reads the card sees the question, who it waits on, and the outcome. The case itself, with its route and evidence, opens only for those the organization shows it to. Whoever it waits on gets a **Decide it** link to the case on the Decisions tab, where decisions are made.
+- Everyone who reads the card sees the question, who it waits on, and the outcome with the reason given for it. The case itself, with its route, evidence, and notes, opens only for those the organization shows it to: whoever asked, whoever decides, and workspace admins. Whoever it waits on gets a **Decide it** link to the case on the Decisions tab, where decisions are made.
+- **Note for the case** is for what not everyone who reads the card should read. Whoever asks can add one, and so can whoever decides, on the Decisions tab. A note is kept in the case's history and never shown on the card. Keep reasoning that is not for everyone out of the question and the reason, and put it there.
 - A waiting decision marks the card **Needs attention** and leaves it in its column. Nothing on the card is blocked: it can still be moved, edited, and worked.
 - When the decision is made, the card's activity records who approved it or asked for changes, with the reason, and the mark is cleared once no decision waits. The card is told after the case is stored: if that write fails, the outcome stays owed to the card and the next sweep, within 30 seconds, delivers it.
-- An agent that asks while it holds the card in Working keeps its hold, paused, until the decision is made. It is then woken with `card.decided`.
+- An agent that asks while it holds the card in Working keeps its hold, paused, until the decision is made. It is then woken with `card.decided`, and the card shows a receipt of that handoff.
 - A card has at most 5 decisions waiting at once. Deleting a card leaves its cases with the organization.
 
 A loop run's own card lists the decision its run waits for in the same section. The run is about its work, so a run whose work id is another card's id says so and links to that card.
+
+### The handoff receipt
+
+When a decision is made on a card that an agent has, the card shows what came of it in three steps, such as **Jared approved → Captain notified → Captain resumed**. The receipt is shown for a card that is not in Done and whose agent did not make the decision itself.
+
+| Step | Shows | Comes from |
+| --- | --- | --- |
+| Decided | Who approved or asked for changes. | The case's outcome. |
+| Notified | **Notified** with the time, once the agent's webhook accepted the POST. **Notifying** while the notice waits to be sent or tried again. **Not notified** when the notice was given up on or called off. **No webhook notice** when none is on record, as for an agent with no webhook or one that did not choose **Board cards**. | The agent's webhook. |
+| Resumed | **Resumed** with the time, and a link to the agent's run when it named one. Until then, that the agent has not resumed. | What the agent itself did on the card after the decision. |
+
+A delivered notice shows that the agent's webhook took the POST. It does not show that the agent took up the work, so the last step is recorded separately, from the first thing the agent does on the card with its own credential after the decision: `board_claim`, `board_move`, `board_note`, or `board_ask_decision`. Reading the card does not count. The link is the `run` the agent gave with that call or a later one, even one that only renews its hold: the https address of the run it works in, such as its Claude Code session. The first run it names is the one shown. The dashboard names the site the link leads to. An agent that was not notified still finds the card with `board_assignments`, and the receipt shows when it resumed.
+
+The receipt is part of each decision in `GET /cards/:card/decisions` and in `board_read`, as `handoff`. A webhook keeps its latest 100 receipts, and a card its latest 200 activity entries: an older decision shows **No webhook notice** or no receipt.
 
 ## Notes, questions, and threads
 
@@ -114,13 +133,13 @@ An agent reaches the board over MCP (`POST /mcp`) with these grants, chosen on i
 | --- | --- | --- |
 | `board_assignments` | `board:act` | The cards assigned to the agent that are not done. |
 | `board_list` | `board:read` | The board: every card outside Done, and the latest Done cards. Filter by `column`, and by `assignee` (`me` or `unassigned`). |
-| `board_read` | `board:read`, or `board:act` for its own card | One card with its brief, hold, open question, and activity, its `decisions` with their outcomes, and its `loopRuns`, the cards of the loop runs about it. |
+| `board_read` | `board:read`, or `board:act` for its own card | One card with its brief, hold, open question, and activity, its `decisions` with their outcomes and handoff receipts, and its `loopRuns`, the cards of the loop runs about it. |
 | `board_assignees` | `board:read` or `board:talk` | The people and agents a card can be given to or a message can mention, with `canAct` and `canTalk`. |
-| `board_claim` | `board:act` | Take a card in To do or Working that is assigned to the agent or to nobody. |
-| `board_move` | `board:act` | Move its card, naming `expectedRevision`. A loop card moves only to `in_review`, with `evidence` and, when its step has a ceiling, `costCents`. |
+| `board_claim` | `board:act` | `{ card, run? }`: take a card in To do or Working that is assigned to the agent or to nobody. After a decision on its card, it records that the agent took the card up again. `run` is the https link to the run the agent works in. |
+| `board_move` | `board:act` | Move its card, naming `expectedRevision`, with `run` when it has one. A loop card moves only to `in_review`, with `evidence` and, when its step has a ceiling, `costCents`; its `run` is kept on the claim or the move the loop logged for the agent, or on the note sent with the move. |
 | `board_verify` | `board:act` | As a loop card's verifier, record `pass` or `fail` with `evidence`. The run ends and the card goes to Done. |
-| `board_note` | `board:act` | Add a note to a card's activity. |
-| `board_ask_decision` | `board:act` | `{ card, expectedRevision, question, decisionKey?, requesterPositionId? }`: ask for a decision on a card assigned to it. Returns the card with its decisions. |
+| `board_note` | `board:act` | `{ card, text, run? }`: add a note to a card's activity. |
+| `board_ask_decision` | `board:act` | `{ card, expectedRevision, question, note?, decisionKey?, requesterPositionId? }`: ask for a decision on a card assigned to it. `note` is kept in the case and never shown on the card. Returns the card with its decisions. |
 | `board_create` | `board:act` | Add a card to To do, optionally assigned (`me`, or a value from `board_assignees`). |
 | `board_inbox` | `board:talk` | Open threads the agent is in with messages it has not read, mentions first. |
 | `board_thread_list` | `board:talk` | Threads it can see. Filter by `card` and `status` (`open`, the default, `resolved`, or `all`). |
@@ -134,7 +153,7 @@ How an agent works a card:
 1. It learns of the card from a webhook notice or from `board_assignments`, and reads it with `board_read`.
 2. It takes the card with `board_claim`. The card moves to Working and the agent holds it for 30 minutes. Each `board_note`, `board_move`, or `board_claim` on the card renews the hold. Of two agents that claim an unassigned card at once, one gets it.
 3. When it cannot go on, it moves the card to `needs_you` with a `question`. The dashboard marks the card as needing attention in Working. The hold is paused, so the agent does not lose the card for the time an answer takes.
-4. When it needs someone with the authority to decide, such as an approval, it calls `board_ask_decision`. The card stays where it is, marked as needing attention, and the hold is paused. `card.decided` wakes the agent when the decision is made, and `board_read` shows the outcome and its reason. If the response is lost, asking again with the same `expectedRevision` is refused with a conflict, since asking changed the card: `board_read` shows the decision already asked.
+4. When it needs someone with the authority to decide, such as an approval, it calls `board_ask_decision`. Everyone who reads the card sees the question, so what is not for everyone goes in `note`. The card stays where it is, marked as needing attention, and the hold is paused. `card.decided` wakes the agent when the decision is made, and `board_read` shows the outcome and its reason. The agent then takes the card up again with `board_claim`, naming its `run`: the card's [handoff receipt](#the-handoff-receipt) shows people that it resumed, and where. If the response is lost, asking again with the same `expectedRevision` is refused with a conflict, since asking changed the card: `board_read` shows the decision already asked.
 5. When the work is ready, it moves the card to `in_review` with a `note` saying what it did. The hold is paused there too.
 6. To give a card back, it moves it to `todo` with a `note` saying why. The card is unassigned and anyone may take it.
 
@@ -168,7 +187,7 @@ Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-t
 
 A loop step arrives as `card.assigned` for an agent that holds `board:act` and whose webhook chose **Board cards**. Any other agent still hears `loop.assigned`, as before loop cards, when it holds `mcp:read`, `mcp:call`, and `loops:act` and its webhook chose **Loop assignments (legacy)**, so a webhook set up earlier keeps waking its agent. No agent hears both for one step, and an agent with neither group chosen hears nothing and polls `board_assignments`.
 
-Each event carries `cardId`, `title`, `column`, the card's `revision`, and who did it in `by`. It carries no brief and no note: the agent reads those with `board_read`. Nothing the agent does itself wakes it. A notice is checked again when its POST is made up, and dropped if it stopped being true, such as a card that was taken back or that the agent has claimed since.
+Each event carries `cardId`, `title`, `column`, the card's `revision`, and who did it in `by`. `card.decided` also carries the `caseId` of the decision. It carries no brief and no note: the agent reads those with `board_read`. Nothing the agent does itself wakes it. A notice is checked again when its POST is made up, and dropped if it stopped being true, such as a card that was taken back or that the agent has claimed since.
 
 A notice is queued after the change it reports, so a crash between the two loses it. The card has changed either way, and `board_assignments` shows it: an agent should call it when it starts and after it reconnects.
 
@@ -194,8 +213,8 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 | `POST /cards/:card/move` | `{ expectedRevision, column, note? }` | The card. |
 | `POST /cards/:card/answer` | `{ expectedRevision, answer }` | The card, back in Working. |
 | `POST /cards/:card/notes` | `{ text }` | The card. |
-| `GET /cards/:card/decisions` | | `{ decisions }`, latest first, each with `caseId`, `status`, `question`, `askedBy`, `waitsOn`, `deadline`, `outcome`, `canAct`, and `canOpen`. |
-| `POST /cards/:card/decisions` | `{ expectedRevision, question, decisionKey?, requesterPositionId? }` | The card, with HTTP 201. |
+| `GET /cards/:card/decisions` | | `{ decisions }`, latest first, each with `caseId`, `status`, `question`, `askedBy`, `waitsOn`, `deadline`, `outcome`, `canAct`, and `canOpen`. One that was handed back to the card's agent has `handoff`: `{ to, notice: { status, at }, resumed }`, where `status` is `queued`, `delivered`, `failed`, or `none`, and `resumed` is null or `{ at, action, run }`. |
+| `POST /cards/:card/decisions` | `{ expectedRevision, question, note?, decisionKey?, requesterPositionId? }` | The card, with HTTP 201. |
 | `GET /cards/:card/loops` | | `{ runs }`: the cards of the loop runs about the card, latest first. |
 | `DELETE /cards/:card` | | HTTP 204. The creator or a workspace admin; a loop card only once its run has ended, and only by an admin. Deletes the card's threads. |
 | `GET /threads` | `?card=&status=&mine=` | `{ threads }`, each with `unread` and `mentioned`. `status` is `open` (the default), `resolved`, or `all`; `mine=true` keeps the threads you are in. |
@@ -211,7 +230,7 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 
 ## Limits and storage
 
-- A title is at most 200 characters, a brief 8,000, a note, question, or answer 4,000, and what a decision asks 3,000.
+- A title is at most 200 characters, a brief 8,000, a note, question, or answer 4,000, what a decision asks 3,000, and a note for its case 2,000. A run link is an https URL of at most 500 characters, without a user name or password.
 - A card has at most 5 decisions waiting. A card lists its latest 50 decisions and its latest 50 loop runs.
 - A board holds 500 cards outside Done: a new card, or one moved out of Done, is refused on a full board. A loop run's card is made even then, so the count can pass 500. The board lists the 50 cards that reached Done last and counts the rest in `doneOmitted`.
 - A card keeps its latest 200 activity entries and counts the earlier ones in `activityOmitted`.
@@ -228,4 +247,4 @@ pnpm exec vitest run core/server/test/board.test.ts core/server/test/board-repos
 pnpm --filter @autonomo.us/ux test:browser board
 ```
 
-The server suite drives the REST routes as a member and the MCP tools as agents against one gateway, with a clock the tests move and a webhook receiver. The repository suite runs the same contract against memory and, when the repository's MongoDB test service is available, against MongoDB. The browser spec drags a card between columns, asks for a decision from a card, and checks the board at phone width.
+The server suite drives the REST routes as a member and the MCP tools as agents against one gateway, with a clock the tests move and a webhook receiver whose answer the tests choose. The repository suite runs the same contract against memory and, when the repository's MongoDB test service is available, against MongoDB. The browser spec drags a card between columns, asks for a decision from a card, and checks the board at phone width.

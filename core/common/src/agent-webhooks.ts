@@ -557,6 +557,8 @@ export type AgentWakeEvent =
 			/** The card's revision after the change. */
 			revision: number;
 			by: AgentWakeActor;
+			/** `card.decided`: the organization case that was decided. */
+			caseId?: string;
 	  }
 	| {
 			/**

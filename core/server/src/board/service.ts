@@ -12,6 +12,7 @@ import {
 	type BoardCard,
 	type BoardCardDecision,
 	type BoardCardDecisions,
+	type BoardCardHandoff,
 	type BoardCardLoop,
 	type BoardCardLoopRuns,
 	type BoardCardSummary,
@@ -22,6 +23,7 @@ import {
 	boardCardNumber,
 	boardClaimHeld,
 	boardPreview,
+	boardRunProblem,
 	type CreateBoardCardRequest,
 	type MoveBoardCardRequest,
 	type UpdateBoardCardRequest,
@@ -70,6 +72,8 @@ export type BoardDecisionHooks = {
 			question: string;
 			decisionKey?: string;
 			requesterPositionId?: string;
+			/** For the case alone: the card never shows it. */
+			note?: string;
 		},
 	): Promise<BoardCardDecision>;
 	/** A card's decisions, latest first, as the caller may see them. */
@@ -125,6 +129,17 @@ export type BoardServiceOptions = {
 		agentId: string,
 		notice: AgentNotice,
 	): Promise<void>;
+	/**
+	 * How telling an agent about the decisions made on its card went, by case
+	 * id. A case without a notice on record is left out.
+	 */
+	noticed?(
+		workspaceId: string,
+		agentId: string,
+		caseIds: readonly string[],
+	): Promise<
+		Map<string, { status: "queued" | "delivered" | "failed"; at: string }>
+	>;
 	now?: () => number;
 };
 
@@ -193,8 +208,22 @@ function cardOf(
 	return keyFor(card, viewer);
 }
 
+/** The link an agent gave to its run, or undefined when it gave none. */
+function runOf(value: unknown): string | undefined {
+	if (value === undefined || value === null || value === "") return undefined;
+	const problem = boardRunProblem(value);
+	if (problem) throw new ServiceError(problem);
+	return (value as string).trim();
+}
+const ran = (run: string | undefined) => (run ? { run } : {});
+
 /** What a change did besides changing the card: the agents to wake. */
-type Wake = { agentId: string; type: CardWakeEvent["type"] };
+type Wake = {
+	agentId: string;
+	type: CardWakeEvent["type"];
+	/** `card.decided`: the case that was decided. */
+	caseId?: string;
+};
 
 export class BoardService {
 	private readonly now: () => number;
@@ -362,7 +391,7 @@ export class BoardService {
 		const by = card.activity.at(-1)?.by;
 		if (!notify || !by) return;
 		await Promise.all(
-			wakes.map(({ agentId, type }) =>
+			wakes.map(({ agentId, type, caseId }) =>
 				notify(card.workspaceId, agentId, {
 					// One notice per change to a card, however often it is reported.
 					key: `card:${type}:${card.workspaceId}:${card.number}:${card.revision}`,
@@ -374,6 +403,7 @@ export class BoardService {
 						column: card.column,
 						revision: card.revision,
 						by,
+						...(caseId ? { caseId } : {}),
 					},
 					// The card has changed whether or not the agent hears of it; it
 					// finds the card with board_assignments either way.
@@ -458,12 +488,103 @@ export class BoardService {
 		const card = await this.load(workspaceId, id);
 		if (own && !same(card.assignee, actor)) throw notFound();
 		return {
-			decisions: await this.asked().list(
-				{ workspaceId, actor },
-				card.id,
-				BOARD_LIMITS.decisionsListed,
+			decisions: await this.handoffs(
+				card,
+				await this.asked().list(
+					{ workspaceId, actor },
+					card.id,
+					BOARD_LIMITS.decisionsListed,
+				),
 			),
 		};
+	}
+
+	/**
+	 * Whether what `actor` does now belongs on the receipt of the decision
+	 * that handed it the card: it has done nothing on the card since, so this
+	 * takes the card up again, or it names a `run` and nothing it did since
+	 * named one.
+	 */
+	private awaited(card: StoredCard, actor: Ref, run?: string): boolean {
+		let acted = false;
+		for (let index = card.activity.length - 1; index >= 0; index--) {
+			const entry = card.activity[index];
+			if (entry.type === "decided" && same(entry.handedTo, actor))
+				return !acted || run !== undefined;
+			if (!same(entry.by, actor)) continue;
+			if (entry.run || run === undefined) return false;
+			acted = true;
+		}
+		return false;
+	}
+
+	/**
+	 * Adds to each decision that was handed to the card's agent what came of
+	 * the handoff: whether the agent was told, from its webhook's receipts,
+	 * and what it did on the card afterwards, from the card's activity. A
+	 * receipt that cannot be read is shown as none on record.
+	 */
+	private async handoffs(
+		card: StoredCard,
+		decisions: BoardCardDecision[],
+	): Promise<BoardCardDecision[]> {
+		const handed = new Map<string, Pick<BoardCardHandoff, "to" | "resumed">>();
+		card.activity.forEach((entry, index) => {
+			const to = entry.handedTo;
+			if (entry.type !== "decided" || !entry.caseId || !to) return;
+			// What the agent did after this decision, up to the next one handed
+			// to it once it had acted: that one has a receipt of its own.
+			const own: BoardActivity[] = [];
+			for (const later of card.activity.slice(index + 1)) {
+				if (same(later.by, to)) own.push(later);
+				else if (
+					own.length &&
+					later.type === "decided" &&
+					same(later.handedTo, to)
+				)
+					break;
+			}
+			handed.set(entry.caseId, {
+				to,
+				resumed: own.length
+					? {
+							at: own[0].at,
+							action: own[0].type,
+							run: own.find((later) => later.run)?.run ?? null,
+						}
+					: null,
+			});
+		});
+		if (!handed.size) return decisions;
+		const cases = new Map<string, string[]>();
+		for (const [caseId, { to }] of handed)
+			cases.set(to.id, [...(cases.get(to.id) ?? []), caseId]);
+		const notices = new Map<string, BoardCardHandoff["notice"]>();
+		await Promise.all(
+			[...cases].map(async ([agentId, caseIds]) => {
+				const found = await this.options
+					.noticed?.(card.workspaceId, agentId, caseIds)
+					.catch(() => null);
+				for (const [caseId, { status, at }] of found ?? [])
+					notices.set(caseId, { status, at });
+			}),
+		);
+		return decisions.map((decision) => {
+			const handoff = handed.get(decision.caseId);
+			return handoff && decision.outcome
+				? {
+						...decision,
+						handoff: {
+							to: handoff.to,
+							notice: notices.get(decision.caseId) ?? {
+								status: "none",
+								at: null,
+							},
+							resumed: handoff.resumed,
+						},
+					}
+				: decision;
+		});
 	}
 
 	/**
@@ -504,6 +625,12 @@ export class BoardService {
 			"A question",
 			"Say what needs deciding.",
 		);
+		// Kept in the case: the card shows the question, never this.
+		const note = words(
+			input.note,
+			BOARD_LIMITS.caseNoteLength,
+			"A note for the case",
+		);
 		const card = await this.load(workspaceId, id);
 		if (own && !same(card.assignee, actor)) throw notFound();
 		if (card.revision !== input.expectedRevision) throw conflict();
@@ -527,6 +654,7 @@ export class BoardService {
 				...(input.requesterPositionId
 					? { requesterPositionId: input.requesterPositionId }
 					: {}),
+				...(note ? { note } : {}),
 			},
 		);
 		return this.change(
@@ -566,7 +694,9 @@ export class BoardService {
 	/**
 	 * A decision asked on a card was made. The card's activity says how, the
 	 * agent that waited on it holds the card for a full lease again, and the
-	 * card's agent is told. A card deleted meanwhile is left alone.
+	 * card's agent is told. The activity names that agent, so the card can
+	 * show whether it took the card up again. A card deleted meanwhile is
+	 * left alone.
 	 */
 	async decided(
 		workspaceId: string,
@@ -582,11 +712,20 @@ export class BoardService {
 					)
 				)
 					return null;
+				// The agent that has the card takes it up again, unless it made
+				// the decision itself or the card is done.
+				const agent =
+					card.assignee?.kind === "agent" &&
+					card.column !== "done" &&
+					!same(card.assignee, outcome.by)
+						? card.assignee
+						: null;
 				this.log(card, outcome.by, {
 					type: "decided",
 					outcome: outcome.status,
 					caseId: outcome.caseId,
 					...(outcome.reason ? { text: outcome.reason } : {}),
+					...(agent ? { handedTo: { ...agent } } : {}),
 				});
 				if (
 					!card.loop &&
@@ -599,11 +738,14 @@ export class BoardService {
 						) ?? 0;
 					if (!waiting) card.claim.expiresAt = this.lease();
 				}
-				const assignee = card.assignee;
-				return assignee?.kind === "agent" &&
-					card.column !== "done" &&
-					!same(assignee, outcome.by)
-					? [{ agentId: assignee.id, type: "card.decided" }]
+				return agent
+					? [
+							{
+								agentId: agent.id,
+								type: "card.decided",
+								caseId: outcome.caseId,
+							},
+						]
 					: [];
 			});
 		} catch (error) {
@@ -729,6 +871,7 @@ export class BoardService {
 			"A question",
 		);
 		const agent = actor.kind === "agent";
+		const run = agent ? runOf(input.run) : undefined;
 		if (question && !(agent && to === "needs_you"))
 			throw new ServiceError(
 				"A question goes with an agent's move to Needs you.",
@@ -747,7 +890,18 @@ export class BoardService {
 					costCents: input.costCents,
 				},
 			);
-			return note ? this.note({ workspaceId, actor }, done.id, note) : done;
+			if (note)
+				return this.note({ workspaceId, actor }, done.id, note, false, run);
+			// What the step logged for the agent: its entries since the move.
+			const before = loopCard.activityOmitted + loopCard.activity.length;
+			return this.named(workspaceId, done, actor, run, (card) => {
+				const added = card.activityOmitted + card.activity.length - before;
+				return added > 0
+					? card.activity
+							.slice(-added)
+							.findLast((entry) => same(entry.by, actor))
+					: undefined;
+			});
 		}
 		return this.change(
 			workspaceId,
@@ -755,7 +909,7 @@ export class BoardService {
 			input.expectedRevision,
 			async (card) => {
 				const from = card.column;
-				if (agent) return this.agentMove(card, actor, to, note, question);
+				if (agent) return this.agentMove(card, actor, to, note, question, run);
 				if (from === to)
 					throw new ServiceError(
 						`This card is already in ${BOARD_COLUMNS[to]}.`,
@@ -795,8 +949,10 @@ export class BoardService {
 		to: BoardColumn,
 		note: string,
 		question: string,
+		run?: string,
 	): Wake[] {
 		const from = card.column;
+		const resumes = this.awaited(card, actor, run);
 		if (!same(card.assignee, actor))
 			throw new ServiceError(
 				card.assignee
@@ -828,7 +984,13 @@ export class BoardService {
 			card.claim = null;
 			card.question = null;
 			card.assignee = null;
-			this.log(card, actor, { type: "moved", from, to, text: note });
+			this.log(card, actor, {
+				type: "moved",
+				from,
+				to,
+				text: note,
+				...ran(run),
+			});
 			this.log(card, actor, { type: "unassigned" });
 			return [];
 		}
@@ -851,7 +1013,11 @@ export class BoardService {
 				type: from === to ? "note" : "moved",
 				...(from === to ? {} : { from, to }),
 				...(note ? { text: note } : {}),
+				...ran(run),
 			});
+		// Renewing its hold is how it takes the card up after a decision, and
+		// how it names its run when it took the card up without one.
+		else if (resumes) this.log(card, actor, { type: "claimed", ...ran(run) });
 		if (card.question)
 			this.log(card, actor, { type: "question", text: question });
 		return [];
@@ -860,14 +1026,33 @@ export class BoardService {
 	/**
 	 * An agent takes a card that is assigned to it or to nobody, and holds it
 	 * for `BOARD_LIMITS.claimMinutes`. Claiming a card it already holds
-	 * renews that hold.
+	 * renews that hold, and is recorded when a decision handed the card back
+	 * to it: that is the agent taking the card up again, or naming the run it
+	 * took the card up in. `run` is the link to the run it works the card in.
 	 */
-	async claim({ workspaceId, actor }: BoardCaller, id: string) {
+	async claim(
+		{ workspaceId, actor }: BoardCaller,
+		id: string,
+		input: { run?: string } = {},
+	) {
+		const run = runOf(input.run);
 		const loopCard = await this.load(workspaceId, id);
 		if (loopCard.loop)
-			return this.steps().act({ workspaceId, actor }, cardOf(loopCard, actor), {
-				action: "claim",
-			});
+			return this.named(
+				workspaceId,
+				await this.steps().act(
+					{ workspaceId, actor },
+					cardOf(loopCard, actor),
+					{ action: "claim" },
+				),
+				actor,
+				run,
+				// The claim the loop logged for it, on this call or an earlier one.
+				(card) =>
+					card.activity.findLast(
+						(entry) => entry.type === "claimed" && same(entry.by, actor),
+					),
+			);
 		return this.change(
 			workspaceId,
 			id,
@@ -891,6 +1076,7 @@ export class BoardService {
 					same(card.claim.by, actor) &&
 					boardClaimHeld(card.claim, this.now());
 				const from = card.column;
+				const resumes = this.awaited(card, actor, run);
 				if (!card.assignee) {
 					card.assignee = actor;
 					this.log(card, actor, { type: "assigned", assignee: actor });
@@ -901,11 +1087,41 @@ export class BoardService {
 					expiresAt: this.lease(),
 				};
 				this.enter(card, "working");
-				if (!holds)
+				if (!holds || resumes)
 					this.log(card, actor, {
 						type: "claimed",
 						...(from === "working" ? {} : { from, to: "working" }),
+						...ran(run),
 					});
+				return [];
+			},
+			actor,
+		);
+	}
+
+	/**
+	 * Puts the run an agent named on what a loop step logged for it. The
+	 * loop's workflow writes that card's activity, and knows no runs, so the
+	 * link is added once the step is done, to the entry `logged` finds. A card
+	 * with no such entry, or whose entry names a run already, is left as it
+	 * is: doing the step again changes nothing.
+	 */
+	private async named(
+		workspaceId: string,
+		card: BoardCard,
+		actor: BoardMember,
+		run: string | undefined,
+		logged: (card: StoredCard) => BoardActivity | undefined,
+	): Promise<BoardCard> {
+		if (!run) return card;
+		return this.change(
+			workspaceId,
+			card.id,
+			null,
+			(stored) => {
+				const entry = logged(stored);
+				if (!entry || entry.run) return null;
+				entry.run = run;
 				return [];
 			},
 			actor,
@@ -956,6 +1172,8 @@ export class BoardService {
 		id: string,
 		text: unknown,
 		own = false,
+		/** An agent: the link to the run it writes this from. */
+		run?: unknown,
 	) {
 		const note = required(
 			text,
@@ -963,13 +1181,14 @@ export class BoardService {
 			"A note",
 			"Write a note.",
 		);
+		const from = actor.kind === "agent" ? runOf(run) : undefined;
 		return this.change(
 			workspaceId,
 			id,
 			null,
 			(card) => {
 				if (own && !same(card.assignee, actor)) throw notFound();
-				this.log(card, actor, { type: "note", text: note });
+				this.log(card, actor, { type: "note", text: note, ...ran(from) });
 				// A note from the agent holding the card shows it is still at work.
 				if (card.claim?.expiresAt && same(card.claim.by, actor))
 					card.claim.expiresAt = this.lease();
