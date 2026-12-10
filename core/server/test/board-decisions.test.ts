@@ -19,6 +19,8 @@ import type {
 	WebhookResponse,
 	WebhookTransport,
 } from "../src/agent-webhooks/delivery.js";
+import { MemoryBoardRepository } from "../src/board/repository.js";
+import { BoardService } from "../src/board/service.js";
 import { settleBackgroundWork, sweepBackgroundWork } from "../src/server.js";
 import { startChannels } from "./channel-helpers.js";
 
@@ -395,7 +397,7 @@ describe("decisions on a board card", () => {
 		);
 	});
 
-	it("catches a card up on an outcome it was not told of, when the card is next read", async () => {
+	it("tells a card its outcome on a later sweep when the board could not be written to", async () => {
 		const g = await start();
 		const scout = await g.agent("Scout", WORKER);
 		await g.listen(scout.id);
@@ -426,18 +428,16 @@ describe("decisions on a board card", () => {
 		// The case is decided, and the board cannot be written to just then.
 		g.clock.broken = true;
 		const decided = await g.decide(caseId, "approve", "Within budget.");
-		g.clock.broken = false;
 		expect(decided.status).toBe("approved");
+		await sweepBackgroundWork(g.server);
+		g.clock.broken = false;
 		expect(await g.woken()).toEqual([]);
 		const missed = await g.read("B-1");
 		expect(missed.revision).toBe(asked.data.revision);
 		expect(missed.claim?.expiresAt).toBeNull();
-		expect(missed.pendingDecisions).toBeUndefined();
 
-		// Whoever reads the card's decisions next brings the card up to date.
-		expect(await g.decisions("B-1")).toMatchObject([
-			{ caseId, status: "approved" },
-		]);
+		// The outcome is still owed to the card: the next sweep delivers it.
+		await sweepBackgroundWork(g.server);
 		expect(await g.woken()).toMatchObject([
 			{ type: "card.decided", cardId: "B-1" },
 		]);
@@ -452,11 +452,81 @@ describe("decisions on a board card", () => {
 		});
 		expect(boardClaimHeld(after.claim, g.clock.now)).toBe(true);
 		expect(after.claim?.expiresAt).not.toBeNull();
-		// Once, however often it is read.
-		await g.decisions("B-1");
-		await g.tool(scout.secret, "board_read", { card: "B-1" });
+		// Once.
+		await sweepBackgroundWork(g.server);
 		expect((await g.read("B-1")).revision).toBe(after.revision);
 		expect(await g.woken()).toEqual([]);
+	});
+
+	it("does not pause a hold for a decision that was made before the card heard of it", async () => {
+		const scout = { kind: "agent" as const, id: "a1", name: "Scout" };
+		const founder = { kind: "user" as const, id: "u1", name: "Founder" };
+		const service = new BoardService(new MemoryBoardRepository(), {
+			find: async () => ({ ...scout, canAct: true, canTalk: true }),
+			list: async () => [],
+		});
+		const workspaceId = "w1";
+		let waiting = 0;
+		const decision = (caseId: string): BoardCardDecision => ({
+			caseId,
+			status: "open",
+			decisionKey: BOARD_DECISION_KEY,
+			question: "Go?",
+			askedBy: scout,
+			askedAt: new Date(START).toISOString(),
+			waitsOn: founder,
+			deadline: null,
+			outcome: null,
+			canAct: false,
+			canOpen: true,
+		});
+		let quick = true;
+		service.useDecisions({
+			// The reviewer is quicker than the card: the case is decided, and
+			// the card told, before asking has written to the card.
+			ask: async (_caller, card) => {
+				const caseId = `case-${card.revision}`;
+				if (quick)
+					await service.decided(workspaceId, card.id, {
+						caseId,
+						status: "approved",
+						reason: "Go.",
+						by: founder,
+					});
+				else waiting = 1;
+				return decision(caseId);
+			},
+			list: async () => [],
+			pending: async (_w, cardId) =>
+				new Map(waiting && cardId ? [[cardId, waiting]] : []),
+		});
+		const caller = { workspaceId, actor: scout };
+		await service.create(
+			{ workspaceId, actor: founder },
+			{ title: "Pick a vendor", assignee: { kind: "agent", id: scout.id } },
+		);
+		const claimed = await service.claim(caller, "B-1");
+		const asked = await service.askDecision(
+			caller,
+			"B-1",
+			{ expectedRevision: claimed.revision, question: "Go?" },
+			true,
+		);
+		expect(asked.activity.map((entry) => entry.type).slice(-2)).toEqual([
+			"decided",
+			"decision",
+		]);
+		// Nothing would end a pause, so the hold keeps running.
+		expect(asked.claim?.expiresAt).not.toBeNull();
+		// A decision that still waits pauses it.
+		quick = false;
+		const paused = await service.askDecision(
+			caller,
+			"B-1",
+			{ expectedRevision: asked.revision, question: "And this?" },
+			true,
+		);
+		expect(paused.claim?.expiresAt).toBeNull();
 	});
 
 	it("waits in triage when nobody decides for the asker, and limits what one card has waiting", async () => {

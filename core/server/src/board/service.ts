@@ -244,13 +244,7 @@ export class BoardService {
 				?.pending(workspaceId, card.id)
 				.then((counts) => counts.get(card.id) ?? 0)
 				.catch(() => 0) ?? 0,
-			this.repository
-				.aboutWork(workspaceId, card.id, BOARD_LIMITS.loopRunsListed)
-				.then(
-					(cards) =>
-						cards.filter((run) => run.loop?.status === "active").length,
-				)
-				.catch(() => 0),
+			this.repository.countActiveAboutWork(workspaceId, card.id).catch(() => 0),
 		]);
 		return {
 			...card,
@@ -463,38 +457,13 @@ export class BoardService {
 	): Promise<BoardCardDecisions> {
 		const card = await this.load(workspaceId, id);
 		if (own && !same(card.assignee, actor)) throw notFound();
-		const decisions = await this.asked().list(
-			{ workspaceId, actor },
-			card.id,
-			BOARD_LIMITS.decisionsListed,
-		);
-		await this.catchUp(card, decisions);
-		return { decisions };
-	}
-
-	/**
-	 * A decision is told to its card after its case is stored, so a failure
-	 * between the two leaves the card without the outcome: its agent asleep,
-	 * its hold paused. The card catches up when its decisions are next read,
-	 * by a person opening it or an agent reading it.
-	 */
-	private async catchUp(card: StoredCard, decisions: BoardCardDecision[]) {
-		const logged = (type: BoardActivity["type"], caseId: string) =>
-			card.activity.some(
-				(entry) => entry.type === type && entry.caseId === caseId,
-			);
-		for (const { caseId, outcome } of decisions) {
-			if (!outcome || logged("decided", caseId)) continue;
-			// Activity drops its oldest entries: an outcome is missing only if
-			// none were dropped, or the asking it would follow is still kept.
-			if (card.activityOmitted > 0 && !logged("decision", caseId)) continue;
-			await this.decided(card.workspaceId, card.id, {
-				caseId,
-				status: outcome.status,
-				reason: outcome.reason,
-				by: outcome.by,
-			}).catch(() => {});
-		}
+		return {
+			decisions: await this.asked().list(
+				{ workspaceId, actor },
+				card.id,
+				BOARD_LIMITS.decisionsListed,
+			),
+		};
 	}
 
 	/**
@@ -564,7 +533,7 @@ export class BoardService {
 			workspaceId,
 			card.id,
 			null,
-			(current) => {
+			async (current) => {
 				if (
 					current.activity.some(
 						(entry) =>
@@ -577,12 +546,15 @@ export class BoardService {
 					text: question,
 					caseId: decision.caseId,
 				});
-				// The agent keeps the card for the time the decision takes.
+				// The agent keeps the card for the time the decision takes. A
+				// decision made already has nothing left to end the pause, so
+				// the hold is paused only while one still waits.
 				if (
 					!current.loop &&
 					current.column === "working" &&
 					current.claim &&
-					same(current.claim.by, actor)
+					same(current.claim.by, actor) &&
+					(await hooks.pending(workspaceId, current.id)).get(current.id)
 				)
 					current.claim.expiresAt = null;
 				return [];

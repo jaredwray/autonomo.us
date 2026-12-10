@@ -55,12 +55,14 @@ function setup(repo: OrganizationRepository) {
 	};
 	let time = Date.UTC(2026, 0, 1);
 	let failDelivery = false;
+	let failBoard = false;
 	const notices: CaseNotice[] = [];
 	const decided: Array<{ cardId: string; outcome: DecisionOutcome }> = [];
 	const service = (store = repo) =>
 		new OrganizationService(store, directory, {
 			now: () => time,
 			cardDecided: async (_w, cardId, outcome) => {
+				if (failBoard) throw new Error("Synthetic board interruption");
 				decided.push({ cardId, outcome });
 			},
 			notify: async (_w, _id, n) => {
@@ -125,6 +127,9 @@ function setup(repo: OrganizationRepository) {
 		},
 		fail: (on: boolean) => {
 			failDelivery = on;
+		},
+		failBoard: (on: boolean) => {
+			failBoard = on;
 		},
 	};
 }
@@ -408,7 +413,9 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 		expect(again.route).toEqual(c.route);
 	});
 	test("opens a case from a board card, shows it to whoever reads the card, and tells the board its outcome", async () => {
-		const { org, studio, decided, clock } = setup(repositories().repo);
+		const { org, studio, decided, clock, failBoard } = setup(
+			repositories().repo,
+		);
 		const { requester } = await studio();
 		const card = { id: "B-12", revision: 3 };
 		const ask = {
@@ -526,6 +533,27 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 			deadline: null,
 			outcome: { status: "approved", reason: "Go.", by: { id: "director" } },
 			canOpen: true,
+		});
+
+		// The board cannot be told just then. The decision stands, and the
+		// outcome stays owed to the card until a sweep delivers it, once.
+		failBoard(true);
+		const waiting = await org.read(artist, later.caseId);
+		const changed = await org.act(artist, later.caseId, {
+			action: "request_changes",
+			expectedRevision: waiting.revision,
+			reason: "Not yet.",
+		});
+		expect(changed.status).toBe("changes_requested");
+		await org.sweep();
+		expect(decided).toHaveLength(1);
+		failBoard(false);
+		await org.sweep();
+		await org.sweep();
+		expect(decided).toHaveLength(2);
+		expect(decided[1]).toMatchObject({
+			cardId: "B-12",
+			outcome: { caseId: later.caseId, status: "changes_requested" },
 		});
 	});
 });

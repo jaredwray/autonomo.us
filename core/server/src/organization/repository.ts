@@ -33,6 +33,7 @@ export type PositionQuery = {
 	limit?: number;
 	active?: boolean;
 };
+/** A wakeup owed to an agent about a case. */
 export type CaseNotice = {
 	key: string;
 	type: "decision.assigned" | "decision.outcome";
@@ -40,13 +41,16 @@ export type CaseNotice = {
 	at: string;
 	outcomeId: string | null;
 };
+/** The outcome of a case asked from a board card, not yet told to the board. */
+export type CardNotice = { key: string; type: "card.decided"; at: string };
 export type StoredCase = Omit<DecisionCase, "canAct" | "canHandoff"> & {
 	/** Set only when the gateway opens a case for an executable loop run. */
 	loopOwned?: true;
 	workspaceId: string;
 	stepIndex: number;
 	checkAt: string | null;
-	notices: CaseNotice[];
+	/** What is still owed about the case. Each is kept until it is done. */
+	notices: Array<CaseNotice | CardNotice>;
 	/** Identifies a prepared transition even if a different process helps it finish. */
 	changeIds: string[];
 };

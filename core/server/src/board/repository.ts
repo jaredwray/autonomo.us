@@ -28,6 +28,8 @@ export interface BoardRepository {
 		workId: string,
 		limit: number,
 	): Promise<StoredSummary[]>;
+	/** How many loop runs about one piece of work are in progress. */
+	countActiveAboutWork(workspaceId: string, workId: string): Promise<number>;
 	get(workspaceId: string, number: number): Promise<StoredCard | null>;
 	/** Replaces the card while it still has revision `expected`. */
 	save(card: StoredCard, expected: number): Promise<boolean>;
@@ -100,6 +102,14 @@ export class MemoryBoardRepository implements BoardRepository {
 			.sort((a, b) => b.number - a.number)
 			.slice(0, limit)
 			.map((card) => structuredClone(summary(card)));
+	}
+	async countActiveAboutWork(workspaceId: string, workId: string) {
+		return [...this.cards.values()].filter(
+			(card) =>
+				card.workspaceId === workspaceId &&
+				card.loop?.workId === workId &&
+				card.loop.status === "active",
+		).length;
 	}
 	async save(card: StoredCard, expected: number) {
 		const id = key(card.workspaceId, card.number);
@@ -240,6 +250,14 @@ export class MongoBoardRepository implements BoardRepository {
 			.sort({ number: -1 })
 			.limit(limit)
 			.toArray();
+	}
+	async countActiveAboutWork(workspaceId: string, workId: string) {
+		await this.ready();
+		return this.cards().countDocuments({
+			workspaceId: { $eq: workspaceId },
+			"loop.workId": { $eq: workId },
+			"loop.status": { $eq: "active" },
+		});
 	}
 	async save(card: StoredCard, expected: number) {
 		const result = await this.cards().replaceOne(

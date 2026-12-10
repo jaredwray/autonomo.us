@@ -71,8 +71,9 @@ export class OrganizationService extends OrganizationChart {
 			) => Promise<void>;
 			/**
 			 * Tells the board that a case asked from one of its cards was
-			 * decided. The case has already changed when it runs, and a failure
-			 * here does not undo the decision.
+			 * decided. The case has already changed when it runs. A failure
+			 * here does not undo the decision: it is tried again on each sweep
+			 * until it succeeds, so it must be safe to repeat.
 			 */
 			cardDecided?: (
 				workspaceId: string,
@@ -224,23 +225,29 @@ export class OrganizationService extends OrganizationChart {
 		return sameActor(graph.positions[0]?.occupant, actor);
 	}
 	private async deliver(row: StoredCase) {
-		// An inbox-only process leaves any previously queued push for a capable worker.
-		const notify = this.options.notify;
-		if (!notify) return;
+		const { notify, cardDecided } = this.options;
 		for (const n of row.notices) {
-			if (
-				await this.mayNotify(row.workspaceId, n.recipient.id, {
-					...n,
-					caseId: row.id,
-				})
-			) {
-				await notify(row.workspaceId, row.id, n);
+			if (n.type === "card.decided") {
+				if (!cardDecided) continue;
+				if (row.cardId && row.outcome)
+					await cardDecided(row.workspaceId, row.cardId, row.outcome);
+			} else {
+				// An inbox-only process leaves any previously queued push for a capable worker.
+				if (!notify) continue;
+				if (
+					await this.mayNotify(row.workspaceId, n.recipient.id, {
+						...n,
+						caseId: row.id,
+					})
+				)
+					await notify(row.workspaceId, row.id, n);
 			}
 			await this.repo.acknowledge(row, n.key);
 		}
 	}
 	private async wake(row: StoredCase) {
-		// If enqueuing fails, the pending event survives in the case for the next sweep.
+		// If enqueuing fails, or the board cannot be told, what is owed
+		// survives in the case for the next sweep.
 		await this.deliver(row).catch(() => {});
 	}
 	private async reconcile(initial: StoredCase): Promise<StoredCase> {
@@ -681,15 +688,19 @@ export class OrganizationService extends OrganizationChart {
 				at: row.updatedAt,
 			};
 			this.notice(row, "decision.outcome", row.requester);
+			// The card the case was asked from says how it was decided. This is
+			// stored with the outcome, so the card is told even if telling it
+			// fails the first time.
+			if (row.cardId && this.options.cardDecided)
+				row.notices.push({
+					key: `${row.id}:card.decided`,
+					type: "card.decided",
+					at: row.updatedAt,
+				});
 		}
 		if (!(await this.store(row, input.expectedRevision, g.revision)))
 			throw conflict();
 		await this.wake(row);
-		// The card the case was asked from says how it was decided.
-		if (row.outcome && row.cardId)
-			await this.options
-				.cardDecided?.(row.workspaceId, row.cardId, row.outcome)
-				.catch(() => {});
 		return this.present(row, who, input.action === "handoff");
 	}
 	private async page(
@@ -806,7 +817,7 @@ export class OrganizationService extends OrganizationChart {
 				await this.reconcile(row);
 			else await this.repo.checkLater(row, iso(this.now() + RECHECK_MS));
 		}
-		if (this.options.notify)
+		if (this.options.notify || this.options.cardDecided)
 			for (const row of await this.repo.undelivered(limit))
 				await this.wake(row);
 	}
