@@ -117,7 +117,7 @@ const NEXT = {
 	loops:
 		"Call board_assignments (or loops_assignments) to retrieve your current loop steps.",
 	board:
-		"Read each card above with board_read. Take a card with board_claim before you work on it.",
+		"Read each card above with board_read. Take a card with board_claim before you work on it, and give the link to this run as run when it has one: the card then shows that you took the work up, and where.",
 	threads:
 		"Read each thread above with board_thread_read. Reply with board_thread_post only when you have something to add.",
 	organization:

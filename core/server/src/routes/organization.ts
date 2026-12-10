@@ -161,6 +161,7 @@ export async function organizationRoutes(
 						sourceWorkId: text(200),
 						sourceRevision: text(120),
 						question: text(3000),
+						note: text(2000),
 						evidence: {
 							type: "array",
 							maxItems: 12,
@@ -184,6 +185,7 @@ export async function organizationRoutes(
 					{
 						action: { enum: ["approve", "request_changes", "handoff"] },
 						reason: text(2000),
+						note: text(2000),
 						targetPositionId: id,
 						expectedRevision: { type: "integer", minimum: 1 },
 					},

@@ -17,6 +17,7 @@ import {
 } from "../src/agent-webhooks/delivery.js";
 import type { StoredAgentWebhook } from "../src/agent-webhooks/repository.js";
 import {
+	cardDecidedRef,
 	claimed,
 	enqueued,
 	finished,
@@ -316,6 +317,119 @@ describe("webhook state", () => {
 			consecutiveFailures: 1,
 			status: "active",
 		});
+	});
+
+	it("keeps a receipt of a decision made on the agent's card: queued, then delivered or failed", () => {
+		const decided = (caseId: string): AgentWakeEvent => ({
+			type: "card.decided",
+			at: iso(NOW),
+			cardId: "B-1",
+			title: "Pick a vendor",
+			column: "working",
+			revision: 4,
+			by: { kind: "user", id: "u1", name: "Jared" },
+			caseId,
+		});
+		const receipt = (webhook: StoredAgentWebhook | null, caseId: string) =>
+			webhook?.receipts?.find((r) => r.ref === cardDecidedRef(caseId));
+		const board = stored({ events: ["board", "proposals"] });
+		// An event nobody follows leaves none.
+		expect(
+			enqueued(board, decision(1), "k0", NOW, timing)?.receipts,
+		).toBeUndefined();
+
+		const queued = enqueued(board, decided("c1"), "k1", NOW, timing);
+		expect(receipt(queued, "c1")).toEqual({
+			ref: "card.decided:c1",
+			status: "queued",
+			at: iso(NOW),
+		});
+		// It waits through a failed attempt that will be tried again.
+		const first = claimed(
+			queued as StoredAgentWebhook,
+			"a",
+			NOW + 5_000,
+			timing,
+		);
+		const retrying = finished(
+			first?.webhook as StoredAgentWebhook,
+			"a",
+			{ kind: "failed", error: "http_500" },
+			NOW + 6_000,
+			timing,
+		);
+		expect(receipt(retrying, "c1")?.status).toBe("queued");
+		// The receiver accepts it: delivered, and when.
+		const second = claimed(
+			retrying as StoredAgentWebhook,
+			"b",
+			NOW + 16_000,
+			timing,
+		);
+		const delivered = finished(
+			second?.webhook as StoredAgentWebhook,
+			"b",
+			{ kind: "ok", sent: second?.delivery?.events },
+			NOW + 17_000,
+			timing,
+		) as StoredAgentWebhook;
+		expect(receipt(delivered, "c1")).toMatchObject({
+			status: "delivered",
+			at: iso(NOW + 17_000),
+		});
+
+		// A POST that went out without the event did not deliver it.
+		const again = claimed(
+			enqueued(delivered, decided("c2"), "k2", NOW + 20_000, timing) ??
+				delivered,
+			"c",
+			NOW + 30_000,
+			timing,
+		);
+		const leftOut = finished(
+			again?.webhook as StoredAgentWebhook,
+			"c",
+			{ kind: "ok", sent: [] },
+			NOW + 31_000,
+			timing,
+		) as StoredAgentWebhook;
+		expect(receipt(leftOut, "c2")).toMatchObject({
+			status: "failed",
+			at: iso(NOW + 31_000),
+		});
+		expect(receipt(leftOut, "c1")?.status).toBe("delivered");
+
+		// Neither did a delivery that was given up on, or a webhook paused
+		// while the event waited.
+		let failing = enqueued(leftOut, decided("c3"), "k3", NOW + 40_000, timing);
+		for (const [lease, at] of [
+			["d", NOW + 50_000],
+			["e", NOW + 70_000],
+			["f", NOW + 140_000],
+		] as const) {
+			const attempt = claimed(failing as StoredAgentWebhook, lease, at, timing);
+			failing = finished(
+				attempt?.webhook as StoredAgentWebhook,
+				lease,
+				{ kind: "failed", error: "timeout" },
+				at + 1_000,
+				timing,
+			);
+		}
+		expect(failing?.delivery).toBeNull();
+		expect(receipt(failing, "c3")?.status).toBe("failed");
+		const paused = switched(
+			enqueued(
+				failing as StoredAgentWebhook,
+				decided("c4"),
+				"k4",
+				NOW + 200_000,
+				timing,
+			) as StoredAgentWebhook,
+			false,
+		);
+		expect(receipt(paused, "c4")?.status).toBe("failed");
+		expect(receipt(paused, "c1")?.status).toBe("delivered");
 	});
 
 	it("keeps the agent's name from the first attempt for every retry", () => {
@@ -813,7 +927,7 @@ describe("webhook delivery", () => {
 			"- Jared (person) changed the workspace's web access: its policy.",
 			"",
 			"Call board_assignments (or loops_assignments) to retrieve your current loop steps.",
-			"Read each card above with board_read. Take a card with board_claim before you work on it.",
+			"Read each card above with board_read. Take a card with board_claim before you work on it, and give the link to this run as run when it has one: the card then shows that you took the work up, and where.",
 			"Read each thread above with board_thread_read. Reply with board_thread_post only when you have something to add.",
 			"Use organization_read_case with the case ID. Consume a work outcome once using its stable outcome ID.",
 			'Read a note above with synapse_read (space "shared" for the shared and global Synapse) before relying on what you remember of it.',

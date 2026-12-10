@@ -291,6 +291,16 @@
 	color: var(--text-secondary);
 	font-size: 12px;
 }
+.org-case-note {
+	white-space: pre-wrap;
+}
+.org-field {
+	gap: 5px;
+}
+.org-form > small {
+	color: var(--text-secondary);
+	font-size: 12px;
+}
 .org-inbox {
 	grid-template-columns: minmax(205px, 30%) minmax(0, 1fr);
 }

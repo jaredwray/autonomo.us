@@ -123,6 +123,7 @@ function CaseDetail({
 }) {
 	const [choice, setChoice] = useState<DecisionAction | null>(null);
 	const [reason, setReason] = useState("");
+	const [note, setNote] = useState("");
 	const [target, setTarget] = useState("");
 	const action = useOrgAction();
 	const resource = useOrgRead<DecisionCase>(
@@ -156,6 +157,7 @@ function CaseDetail({
 			action: kind,
 			expectedRevision: record.revision,
 			reason: kind === "approve" ? undefined : reason.trim() || undefined,
+			note: note.trim() || undefined,
 			targetPositionId: kind === "handoff" ? target : undefined,
 		};
 		try {
@@ -166,6 +168,7 @@ function CaseDetail({
 			);
 			setChoice(null);
 			setReason("");
+			setNote("");
 			setTarget("");
 		} finally {
 			refresh();
@@ -233,6 +236,25 @@ function CaseDetail({
 				</section>
 			)}
 			{action.error && <p role="alert">{action.error}</p>}
+			{(c.canAct || c.canHandoff) && (
+				<div className="org-form org-field">
+					<label>
+						Note for the case (optional)
+						<textarea
+							value={note}
+							maxLength={2000}
+							aria-describedby="org-case-note-hint"
+							onChange={(e) => setNote(e.target.value)}
+						/>
+					</label>
+					<small id="org-case-note-hint">
+						Kept in this case's history with what you do next. Only the
+						requester, whoever decides, and workspace admins read it.
+						{c.cardId &&
+							` Card ${c.cardId} shows the outcome and the reason given for it to everyone who can read the card, so reasoning that is not for everyone belongs here.`}
+					</small>
+				</div>
+			)}
 			{(c.canAct || c.canHandoff) && (
 				<div className="org-actions">
 					{c.canAct && (
@@ -312,9 +334,19 @@ function CaseDetail({
 						<textarea
 							value={reason}
 							onChange={(e) => setReason(e.target.value)}
+							aria-describedby={
+								choice === "request_changes" && c.cardId
+									? "org-case-reason-hint"
+									: undefined
+							}
 							required
 						/>
 					</label>
+					{choice === "request_changes" && c.cardId && (
+						<small id="org-case-reason-hint">
+							Everyone who can read card {c.cardId} sees this reason.
+						</small>
+					)}
 					<div className="org-actions">
 						<button
 							className="button primary"
@@ -351,6 +383,11 @@ function CaseDetail({
 							{h.by?.name ?? "System"}
 							{h.assignee ? ` · ${h.assignee.name}` : ""}
 							<p>{h.reason}</p>
+							{h.note && (
+								<p className="org-case-note">
+									<strong>Note for the case</strong> · {h.note}
+								</p>
+							)}
 							<small>{new Date(h.at).toLocaleString()}</small>
 						</li>
 					))}

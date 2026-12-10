@@ -159,6 +159,9 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		await expect(thread.getByLabel("Message", { exact: true })).toBeVisible();
 		await expect.poll(fits).toBe(true);
 	} finally {
+		// A request the dashboard still has in flight is answered after the
+		// browser context starts to close, when its response is gone.
+		await page.unrouteAll({ behavior: "ignoreErrors" });
 		gateway.server.closeAllConnections();
 		await gateway.close();
 	}

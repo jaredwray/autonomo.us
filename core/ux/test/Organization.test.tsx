@@ -77,12 +77,23 @@ it("links a reporting position to its decision route and lets the assigned human
 	fireEvent.click(await screen.findByRole("tab", { name: "Decisions" }));
 	await screen.findByRole("heading", { name: record.question });
 	expect(screen.getByText("Rejected cut")).toBeTruthy();
+	// What is not for everyone who sees the outcome stays in the case.
+	fireEvent.change(
+		screen.getByRole("textbox", { name: "Note for the case (optional)" }),
+		{ target: { value: "The client rejected this look last year." } },
+	);
 	fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
 	fireEvent.change(screen.getByRole("textbox", { name: "Reason" }), {
 		target: { value: "Match the original silhouette." },
 	});
 	fireEvent.click(screen.getByRole("button", { name: "Submit changes" }));
 	await screen.findByRole("heading", { name: "Outcome" });
+	const history = screen.getByRole("heading", { name: "Decision history" })
+		.parentElement as HTMLElement;
+	expect(
+		within(history).getByText(/The client rejected this look last year\./)
+			.textContent,
+	).toMatch(/^Note for the case/);
 	await waitFor(() =>
 		expect(window.location.hash).toContain(`/cases/${record.id}`),
 	);

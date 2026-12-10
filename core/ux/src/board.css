@@ -128,6 +128,15 @@
 .board-link-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; width: 100%; }
 .board-link-title { font-weight: 600; white-space: pre-wrap; }
 .board-link-head .board-pill { flex: none; }
+/* How a decision got back to the card's agent: three steps in a row. */
+.board-handoff { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hairline); }
+.board-handoff ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.board-handoff li { display: flex; flex-direction: row; align-items: center; gap: 5px; padding: 0; border: 0; border-radius: 0; color: var(--text-primary); }
+.board-handoff li + li::before { content: "\2192"; margin-right: 3px; color: var(--text-muted); }
+.board-handoff li.done { font-weight: 600; }
+.board-handoff li.pending { color: var(--text-secondary); font-style: italic; }
+.board-handoff li.missed { color: var(--status-warning); font-weight: 600; }
+.board-handoff time, .board-handoff-site { color: var(--text-secondary); font-weight: 400; }
 
 @media (max-width: 720px) {
 	/* The tabs scroll on a phone, as Admin's and Synapse's do. */
