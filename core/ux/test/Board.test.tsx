@@ -431,10 +431,11 @@ describe("the board in the dashboard", () => {
 		fireEvent.click(
 			within(panel).getByRole("button", { name: "Confirm delete" }),
 		);
+		// The open card hides the board, so its going is what shows the delete.
 		await waitFor(() =>
-			expect(screen.queryByRole("link", { name: "Write the plan" })).toBeNull(),
+			expect(screen.queryByRole("dialog", { name: "Card B-1" })).toBeNull(),
 		);
-		expect(screen.queryByRole("dialog", { name: "Card B-1" })).toBeNull();
+		expect(screen.queryByRole("link", { name: "Write the plan" })).toBeNull();
 		expect(window.location.hash).toBe(boardHash(workspaceId));
 		expect(await screen.findByText(/No cards yet\. Create one/)).toBeTruthy();
 	});
