@@ -34,8 +34,8 @@ function row(): Subscription {
 		id: randomUUID(),
 		workspaceId: randomUUID(),
 		agentId: randomUUID(),
-		arguments: { channel_id: "channel" },
-		name: "channel.message",
+		arguments: {},
+		name: "proposal.decided",
 		url: "https://receiver.example.com/",
 		secret: "not-a-real-credential",
 		expiresAt: Date.now() + 86400000,
@@ -56,17 +56,13 @@ for (const kind of ["memory", "mongodb"] as const) {
 				kind === "memory"
 					? new MemoryEventRepository()
 					: new MongoEventRepository(mongo);
-			it("keeps unique subscription identities, scoped channel lookup and compare-and-set", async () => {
+			it("keeps unique subscription identities, per-agent lookup and compare-and-set", async () => {
 				const value = row();
 				expect(await repository.insert(value)).toBe(true);
 				expect(await repository.insert(value)).toBe(false);
 				expect(await repository.get(value.id)).toEqual(value);
-				expect(
-					await repository.channel(value.workspaceId, "channel"),
-				).toHaveLength(1);
-				expect(
-					await repository.channel("other-workspace", "channel"),
-				).toHaveLength(0);
+				expect(await repository.agent(value.agentId)).toHaveLength(1);
+				expect(await repository.agent("other-agent")).toHaveLength(0);
 				expect(await repository.replace({ ...value, version: 1 }, 0)).toBe(
 					true,
 				);
@@ -93,6 +89,7 @@ for (const kind of ["memory", "mongodb"] as const) {
 				value.queue = [
 					{
 						attempts: 1,
+						seq: 1,
 						dueAt: 100,
 						event: {
 							eventId: "event",
@@ -100,11 +97,11 @@ for (const kind of ["memory", "mongodb"] as const) {
 							timestamp: new Date().toISOString(),
 							cursor: null,
 							data: {
-								channel_id: "channel",
-								message_id: "message",
-								seq: 1,
-								thread_id: null,
-								author: { id: "user", kind: "user", name: "Person" },
+								proposalId: "synthetic-proposal",
+								action: "create",
+								title: "Synthetic",
+								status: "approved",
+								decidedBy: "synthetic-user",
 							},
 						},
 					},

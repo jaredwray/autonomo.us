@@ -27,7 +27,7 @@ Node post-message delivery still starts promptly. Container mode disables detach
 
 The control sweep attempts at most one queued event for each of up to 50 due subscriptions. The normal Node sweep can drain more. MongoDB CAS leases coordinate these and other replicas. After a crash, the 60-second lease expires and a later sweep retries the stable event ID/body. A callback might have accepted just before the crash, so delivery is at least once and receivers must deduplicate. Existing backoff, six-attempt limit, expiry, subscription authorization and revocation checks remain intact.
 
-The existing enqueue hook is not a transactional outbox: messages whose hook fails before queue persistence cannot be recovered by this migration. MCP Events has no replay cursor. The catalog is empty, so nothing new is queued; a delivery already stored still drains. The existing queue limit and bounded deduplication window still apply. See [MCP Events](MCP-EVENTS.md).
+The existing enqueue hook is not a transactional outbox: an event whose hook fails before it is recorded cannot be recovered by this migration, unless its source reports it again. MCP Events replays from a cursor only what an agent's feed still holds (its latest 256 events, recorded while a client listens). The existing queue limit and bounded deduplication window still apply. An open `events/stream` is a request in flight for up to 15 minutes, with a heartbeat every 30 seconds by default, shorter than the 45-second inactivity timeout. Whether the platform keeps the container awake for a stream in flight has not been checked on a live deployment; a stream that is cut is reopened by its client with the last cursor. Webhook subscriptions are what reach a client while the container sleeps. See [MCP Events](MCP-EVENTS.md).
 
 The DO checks the running image digest and runtime-settings fingerprint. On a change it signals SIGTERM, waits up to 20 seconds, then forces termination if necessary. Node has a 15-second graceful-close deadline. Requests can see temporary 503s during replacement; the edge never retries application POSTs that might have committed. Secret changes replace the old process on its next invocation; raw settings are not stored or logged by the DO. Startup fails closed without MongoDB, HTTPS public origin and a control token. Readiness coalesces concurrent initialization, caches success for five seconds, and uses ten-second probes so successful database operations are not discarded by a shorter deadline. Public `/health` and `/healthz` retain their response contract.
 
@@ -159,9 +159,9 @@ Local/CI checks: `pnpm lint`, `pnpm build`, `pnpm test:ci`, legacy `pnpm test:wo
 
 After an approved deployment, collect credential-free evidence:
 
-- Connected `/mcp` initialization advertises `capabilities.events`; authenticated `events/list` returns no definitions.
+- Connected `/mcp` initialization advertises `capabilities.events`, and `server/discover` advertises `capabilities.extensions["io.modelcontextprotocol/events"]`; authenticated `events/list` returns the event types the agent's grants cover.
 - Dashboard sessions, existing API routes, OAuth discovery/authorization/token refresh and model streaming retain behavior on the same origin.
-- A subscribe of any name is rejected. A delivery already queued still uses the signed callback.
+- A poll with a cursor returns an event caused after it. An `events/stream` left open stays open past the 45-second inactivity timeout and delivers an event caused after that. A subscribe to a receiver you control is verified, and its deliveries use the signed callback.
 - Sleep/restart with queued work recovers through cron without incoming HTTP; duplicate delivery does not repeat actions.
 - OAuth or token revocation stops queued delivery. Invalid signatures and failed callbacks behave as specified.
 

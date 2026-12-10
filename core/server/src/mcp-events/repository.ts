@@ -1,26 +1,31 @@
 import type { MongoConnection } from "../mongo.js";
 import { isDuplicateKey } from "../mongo.js";
+import type { EventArguments, EventOccurrence } from "./catalog.js";
 
-export type Event = {
-	eventId: string;
-	name: string;
-	timestamp: string;
-	data: {
-		channel_id: string;
-		message_id: string;
-		seq: number;
-		thread_id: string | null;
-		author: { kind: string; id: string; name: string };
-	};
-	cursor: null;
+/** An event as a webhook POST carries it, with the position after it. */
+export type Event = EventOccurrence & { cursor: string | null };
+/** One event waiting to be POSTed, with its place in the agent's feed. */
+export type Pending = {
+	event: Event;
+	seq: number;
+	attempts: number;
+	dueAt: number;
 };
+/** Why a POST last failed, as `deliveryStatus.lastError` names it. */
+export type DeliveryError =
+	| "connection_refused"
+	| "timeout"
+	| "tls_error"
+	| "http_4xx"
+	| "http_5xx"
+	| "challenge_failed";
 export type Subscription = {
 	id: string;
 	workspaceId: string;
 	agentId: string;
 	grantId?: string;
 	name: string;
-	arguments: { channel_id: string; thread_id?: string };
+	arguments: EventArguments;
 	url: string;
 	/** Sensitive: never include in RPC responses or logs. Database access must be restricted. */
 	secret: string;
@@ -29,9 +34,16 @@ export type Subscription = {
 	expiresAt: number;
 	verifiedUntil: number;
 	active: boolean;
-	queue: Array<{ event: Event; attempts: number; dueAt: number }>;
-	/** Durable deduplication for retried channel posts. */
+	queue: Pending[];
+	/** Durable deduplication for events that are reported twice. */
 	seen: string[];
+	/** An event was left out because the queue was full; the next refresh says so. */
+	gap?: boolean;
+	/** Epoch milliseconds of the last POST the receiver accepted. */
+	lastDeliveryAt?: number;
+	lastError?: DeliveryError | null;
+	/** Epoch milliseconds of the first failure since the last accepted POST. */
+	failedSince?: number;
 	leaseId: string | null;
 	leaseUntil: number;
 	version: number;
@@ -41,7 +53,8 @@ export interface EventRepository {
 	get(id: string): Promise<Subscription | null>;
 	insert(value: Subscription): Promise<boolean>;
 	replace(value: Subscription, version: number): Promise<boolean>;
-	channel(workspaceId: string, channelId: string): Promise<Subscription[]>;
+	/** An agent's active subscriptions. */
+	agent(agentId: string): Promise<Subscription[]>;
 	due(now: number): Promise<Subscription[]>;
 }
 
@@ -61,14 +74,9 @@ export class MemoryEventRepository implements EventRepository {
 		this.rows.set(value.id, structuredClone(value));
 		return true;
 	}
-	async channel(workspaceId: string, channelId: string) {
+	async agent(agentId: string) {
 		return structuredClone(
-			[...this.rows.values()].filter(
-				(x) =>
-					x.active &&
-					x.workspaceId === workspaceId &&
-					x.arguments.channel_id === channelId,
-			),
+			[...this.rows.values()].filter((x) => x.active && x.agentId === agentId),
 		);
 	}
 	async due(now: number) {
@@ -96,10 +104,7 @@ export class MongoEventRepository implements EventRepository {
 		this.indexed ??= collection
 			.createIndexes([
 				{ key: { purgeAt: 1 }, name: "expiry_cleanup", expireAfterSeconds: 0 },
-				{
-					key: { workspaceId: 1, "arguments.channel_id": 1, active: 1 },
-					name: "channel",
-				},
+				{ key: { agentId: 1, active: 1 }, name: "agent" },
 				{ key: { active: 1, "queue.0.dueAt": 1, leaseUntil: 1 }, name: "due" },
 			])
 			.catch((error) => {
@@ -143,16 +148,12 @@ export class MongoEventRepository implements EventRepository {
 			).matchedCount > 0
 		);
 	}
-	async channel(workspaceId: string, channelId: string) {
+	async agent(agentId: string) {
 		return (
 			await (
 				await this.collection()
 			)
-				.find({
-					workspaceId: { $eq: workspaceId },
-					"arguments.channel_id": { $eq: channelId },
-					active: true,
-				})
+				.find({ agentId: { $eq: agentId }, active: true })
 				.toArray()
 		).map(subscription);
 	}

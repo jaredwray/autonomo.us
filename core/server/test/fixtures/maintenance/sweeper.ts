@@ -2,6 +2,7 @@
 
 import type { Callback } from "../../../src/mcp-events/callback.js";
 import { McpEvents } from "../../../src/mcp-events/events.js";
+import { MemoryFeedRepository } from "../../../src/mcp-events/feed.js";
 import { MongoEventRepository } from "../../../src/mcp-events/repository.js";
 import { controlPlaneConnection } from "../../../src/mongo.js";
 
@@ -10,8 +11,11 @@ let release: (() => void) | undefined;
 let now = 0;
 const events = new McpEvents({
 	repository: new MongoEventRepository(mongo),
+	// Deliveries never read the feed; only subscriptions are shared here.
+	feeds: new MemoryFeedRepository(),
 	now: () => now,
 	authorized: async () => true,
+	permissions: async () => [],
 	callback: {
 		post: async (_subscription, id, _body, _time, _challenge, beforeSend) => {
 			if (!(await beforeSend?.())) return { status: 0 };

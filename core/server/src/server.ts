@@ -55,7 +55,12 @@ import { LoopsService } from "./loops/service.js";
 import { registerMaintenanceRoutes } from "./maintenance-control.js";
 import { mcpRoutes } from "./mcp/server.js";
 import { Callback } from "./mcp-events/callback.js";
-import { McpEvents } from "./mcp-events/events.js";
+import { type EventsTiming, McpEvents } from "./mcp-events/events.js";
+import {
+	type FeedRepository,
+	MemoryFeedRepository,
+	MongoFeedRepository,
+} from "./mcp-events/feed.js";
 import {
 	type EventRepository,
 	MongoEventRepository,
@@ -165,8 +170,11 @@ export type CreateServerOptions = {
 	/** Explicit adapters for event integration tests. Production requires durable MongoDB and pinned HTTPS. */
 	mcpEvents?: {
 		repository: EventRepository;
+		/** Where each agent's recent events are kept. In memory when left out. */
+		feeds?: FeedRepository;
 		transport: WebhookTransport;
 		resolver?: Resolver;
+		timing?: Partial<EventsTiming>;
 	};
 	config?: ApiConfig;
 	registry?: ProviderRegistry;
@@ -344,6 +352,11 @@ export function createServer(options: CreateServerOptions = {}) {
 		);
 	};
 	const agentWebhooks: AgentWebhooks = new AgentWebhooks({
+		// An agent's MCP clients are offered what its webhook can report.
+		feed: {
+			publish: async (w, id, notice) => mcpEvents?.publish(w, id, notice),
+			listeners: async (w) => (await mcpEvents?.listeners(w)) ?? [],
+		},
 		// An agent that is woken about its cards hears of its loop steps as
 		// card.assigned. One whose webhook did not choose Board cards still
 		// gets loop.assigned, so a webhook set up before loop cards keeps waking.
@@ -418,10 +431,43 @@ export function createServer(options: CreateServerOptions = {}) {
 	const eventRepository =
 		options.mcpEvents?.repository ??
 		(mongo ? new MongoEventRepository(mongo) : undefined);
-	const mcpEvents =
+	const mcpEvents: McpEvents | undefined =
 		eventRepository && eventTransport.pinsAddress
 			? new McpEvents({
 					repository: eventRepository,
+					feeds:
+						options.mcpEvents?.feeds ??
+						(mongo
+							? new MongoFeedRepository(mongo)
+							: new MemoryFeedRepository()),
+					timing: options.mcpEvents?.timing,
+					permissions: async (agentId) => {
+						const agent = await agentTokens.find(agentId);
+						return agent?.status === "active" ? agent.permissions : null;
+					},
+					// What a webhook checks before it tells an agent, an MCP client is
+					// held to as well: the card is still its own, the mention unread.
+					mayDeliver: async (w, id, event) => {
+						switch (event.type) {
+							case "loop.assigned":
+								return (
+									!!(await directory.resolve(w, { kind: "agent", id }))
+										?.loopAct && assignments.mayNotify(w, id, event)
+								);
+							case "card.assigned":
+							case "card.answered":
+							case "card.decided":
+							case "card.returned":
+								return board.mayNotify(w, id, event);
+							case "thread.mentioned":
+								return threads.mayNotify(w, id, event);
+							case "decision.assigned":
+							case "decision.outcome":
+								return organization.mayNotify(w, id, event);
+							default:
+								return true;
+						}
+					},
 					callback: new Callback(
 						eventTransport,
 						options.mcpEvents?.resolver ?? systemResolver,
