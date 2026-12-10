@@ -16,6 +16,21 @@ export const shownColumn = (
 export const BOARD_VIEW_COLUMNS = BOARD_COLUMN_ORDER.filter(
 	(column) => column !== "needs_you",
 );
-/** Whether a card waits on a person before its agent can go on. */
-export const needsAttention = (card: Pick<BoardCardSummary, "column">) =>
-	card.column === "needs_you";
+/**
+ * The decisions a card waits on: those asked on it, and the one its loop run
+ * waits for.
+ */
+export const decisionsWaiting = (
+	card: Pick<BoardCardSummary, "pendingDecisions" | "loop">,
+) =>
+	(card.pendingDecisions ?? 0) +
+	(card.loop?.status === "active" && card.loop.step?.kind === "decision"
+		? 1
+		: 0);
+/**
+ * Whether a card waits on a person: its agent asked a question, or a decision
+ * asked on it has not been made. The second leaves the card in its column.
+ */
+export const needsAttention = (
+	card: Pick<BoardCardSummary, "column" | "pendingDecisions">,
+) => card.column === "needs_you" || (card.pendingDecisions ?? 0) > 0;

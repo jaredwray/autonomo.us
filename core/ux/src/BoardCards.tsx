@@ -21,6 +21,7 @@ import {
 } from "./BoardWho.js";
 import {
 	BOARD_VIEW_COLUMNS,
+	decisionsWaiting,
 	needsAttention,
 	shownColumn,
 } from "./board-columns.js";
@@ -31,6 +32,9 @@ import { Icon } from "./Icons.js";
 
 const errorText = (cause: unknown, fallback: string) =>
 	cause instanceof Error ? cause.message : fallback;
+/** A count with its noun: "1 thread", "2 threads". */
+const counted = (n: number, one: string, many: string) =>
+	`${n} ${n === 1 ? one : many}`;
 /** Open cards by number; Done by when it was reached, latest first. */
 const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 	cards
@@ -43,7 +47,7 @@ const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 
 /** Where a card stands, in the line under its assignee. */
 export function cardStatus(card: BoardCardSummary, now: number): string {
-	if (needsAttention(card))
+	if (card.column === "needs_you")
 		return card.question
 			? `Asked ${ago(card.question.at, now)}`
 			: `Waiting since ${ago(card.movedAt, now)}`;
@@ -334,7 +338,8 @@ export function BoardCards({
 						shown.length === 0 && (
 							<p className="card-note">
 								Nothing needs attention. A card shows here when its agent asks a
-								question or its loop waits for a decision.
+								question, a decision asked on it waits, or its loop waits for a
+								decision.
 							</p>
 						)
 					)}
@@ -402,8 +407,29 @@ export function BoardCards({
 														)}
 														{(card.openThreads ?? 0) > 0 && (
 															<span className="board-pill">
-																{card.openThreads}{" "}
-																{card.openThreads === 1 ? "thread" : "threads"}
+																{counted(
+																	card.openThreads ?? 0,
+																	"thread",
+																	"threads",
+																)}
+															</span>
+														)}
+														{(card.loopRuns ?? 0) > 0 && (
+															<span className="board-pill">
+																{counted(
+																	card.loopRuns ?? 0,
+																	"loop run",
+																	"loop runs",
+																)}
+															</span>
+														)}
+														{decisionsWaiting(card) > 0 && (
+															<span className="board-pill attention">
+																{counted(
+																	decisionsWaiting(card),
+																	"decision",
+																	"decisions",
+																)}
 															</span>
 														)}
 													</div>
@@ -464,6 +490,7 @@ export function BoardCards({
 						id={openId}
 						workspace={workspace.id}
 						userId={user.id}
+						loopsOn={workspace.features?.loops === true}
 						revision={openCard?.revision ?? null}
 						assignees={assignees}
 						refreshMs={refreshMs}

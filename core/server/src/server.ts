@@ -29,7 +29,7 @@ import {
 	MemoryBoardRepository,
 	MongoBoardRepository,
 } from "./board/repository.js";
-import { BoardService } from "./board/service.js";
+import { type BoardCaller, BoardService } from "./board/service.js";
 import {
 	MemoryBoardThreadRepository,
 	MongoBoardThreadRepository,
@@ -523,6 +523,18 @@ export function createServer(options: CreateServerOptions = {}) {
 		directory,
 		{
 			now: options.organizationNow,
+			// A decision asked from a board card is told to the card.
+			cardDecided: (w, cardId, outcome) =>
+				board.decided(w, cardId, {
+					caseId: outcome.caseId,
+					status: outcome.status,
+					reason: outcome.reason,
+					by: {
+						kind: outcome.by.kind,
+						id: outcome.by.id,
+						name: outcome.by.name,
+					},
+				}),
 			// Use the same durable-storage and pinned-transport capabilities as MCP push.
 			...(eventRepository && webhookTransport.pinsAddress
 				? {
@@ -600,6 +612,19 @@ export function createServer(options: CreateServerOptions = {}) {
 		},
 	);
 	board.useThreads(threads);
+	// A decision asked on a card is an organization case about the card.
+	const asker = ({ workspaceId, actor }: BoardCaller) => ({
+		workspaceId,
+		actor: { kind: actor.kind, id: actor.id },
+	});
+	board.useDecisions({
+		ask: (caller, card, input) =>
+			organization.askFromCard(asker(caller), card, input),
+		list: (caller, cardId, limit) =>
+			organization.cardDecisions(asker(caller), cardId, limit),
+		pending: (workspaceId, cardId) =>
+			organization.pendingCardDecisions(workspaceId, cardId),
+	});
 	const loopCards: LoopCards = new LoopCards(
 		loopRepo,
 		board,

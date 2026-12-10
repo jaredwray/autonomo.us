@@ -253,16 +253,21 @@ export function BoardView({
 	/** Shows a card as a change just left it, ahead of the next read. */
 	const show = useCallback((card: BoardCard) => {
 		reads.current++;
-		setBoard(
-			(current) =>
-				current && {
-					...current,
-					cards: [
-						...current.cards.filter((item) => item.id !== card.id),
-						summaryOf(card),
-					],
-				},
-		);
+		setBoard((current) => {
+			if (!current) return current;
+			// A changed card comes back without its thread count: the one the
+			// board last read stands until it reads again.
+			const openThreads = current.cards.find(
+				(item) => item.id === card.id,
+			)?.openThreads;
+			return {
+				...current,
+				cards: [
+					...current.cards.filter((item) => item.id !== card.id),
+					{ ...(openThreads ? { openThreads } : {}), ...summaryOf(card) },
+				],
+			};
+		});
 	}, []);
 	const remove = useCallback((id: string) => {
 		reads.current++;

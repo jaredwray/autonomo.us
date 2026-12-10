@@ -34,7 +34,17 @@ export const BOARD_LIMITS = {
 	activity: 200,
 	/** How long a claim lasts after the agent that holds it last acted on the card. */
 	claimMinutes: 30,
+	/** What a card asks to have decided. */
+	decisionQuestionLength: 3000,
+	/** Decisions one card may have waiting at once. */
+	pendingDecisions: 5,
+	/** Decisions a card lists, latest first. */
+	decisionsListed: 50,
+	/** Loop runs about a card that it lists, latest first. */
+	loopRunsListed: 50,
 } as const;
+/** The decision key a card's decision is routed by when it names none. */
+export const BOARD_DECISION_KEY = "card-decision";
 
 /**
  * A person or an agent, with the name it had when it acted. `system` is the
@@ -107,14 +117,25 @@ export type BoardActivity = {
 		| "moved"
 		| "note"
 		| "question"
-		| "answer";
+		| "answer"
+		/** Someone asked for a decision on the card. */
+		| "decision"
+		/** A decision asked on the card was made. */
+		| "decided";
 	/** `moved`: where from and to. */
 	from?: BoardColumn;
 	to?: BoardColumn;
 	/** `assigned`: to whom. */
 	assignee?: BoardActor;
-	/** `note`, `question`, `answer`, and a move's note: the words. */
+	/**
+	 * `note`, `question`, `answer`, and a move's note: the words. `decision`:
+	 * what was asked. `decided`: the reason given, when one was.
+	 */
 	text?: string;
+	/** `decision` and `decided`: the organization case. */
+	caseId?: string;
+	/** `decided`: how it was decided. */
+	outcome?: "approved" | "changes_requested";
 };
 
 /** A card as the board lists it: everything but its brief and activity. */
@@ -140,6 +161,17 @@ export type BoardCardSummary = {
 	loop?: BoardCardLoop;
 	/** Open threads about the card, counted when the board is read. */
 	openThreads?: number;
+	/**
+	 * Decisions asked on the card that wait for their reviewer, counted when
+	 * the card is read. The dashboard marks such a card as needing attention
+	 * in whichever column it is.
+	 */
+	pendingDecisions?: number;
+	/**
+	 * Loop runs in progress about the card: those whose work id is the card's
+	 * id. Counted when the card is read.
+	 */
+	loopRuns?: number;
 };
 export type BoardCard = BoardCardSummary & {
 	brief: string;
@@ -211,6 +243,47 @@ export type AnswerBoardCardRequest = {
 	answer: string;
 };
 export type NoteBoardCardRequest = { text: string };
+
+/**
+ * A decision asked on a card: an organization case about the card, routed to
+ * whoever decides for the person or agent that asked. Everyone who reads the
+ * card sees what was asked and how it was decided.
+ */
+export type BoardCardDecision = {
+	/** The organization case, as `organization_read_case` and the Decisions tab take it. */
+	caseId: string;
+	/** `triage`: nobody is left to decide it until a workspace admin assigns a reviewer. */
+	status: "open" | "triage" | "approved" | "changes_requested";
+	decisionKey: string;
+	question: string;
+	askedBy: BoardMember;
+	askedAt: string;
+	/** Who it waits on; null in triage and once it is decided. */
+	waitsOn: BoardMember | null;
+	/** When it passes to the next reviewer on its route; null unless open. */
+	deadline: string | null;
+	outcome: {
+		status: "approved" | "changes_requested";
+		reason: string;
+		by: BoardMember;
+		at: string;
+	} | null;
+	/** For the caller: whether it is theirs to decide now. */
+	canAct: boolean;
+	/** For the caller: whether they may open the case itself, with its route and history. */
+	canOpen: boolean;
+};
+export type BoardCardDecisions = { decisions: BoardCardDecision[] };
+export type AskBoardCardDecisionRequest = {
+	expectedRevision: number;
+	question: string;
+	/** The organization rule that routes it. Default: `BOARD_DECISION_KEY`. */
+	decisionKey?: string;
+	/** Which of the asker's positions asks, when they hold several. */
+	requesterPositionId?: string;
+};
+/** The cards of the loop runs about a card, latest first. */
+export type BoardCardLoopRuns = { runs: BoardCardSummary[] };
 
 /**
  * Threads: conversations on the board between people and agents, about a

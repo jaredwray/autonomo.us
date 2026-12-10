@@ -112,6 +112,41 @@ describe.each(backends)("the board repository on %s", (_name, make, run) => {
 		expect(await repository.insert(card(randomUUID(), 1, { loop }))).toBe(true);
 	});
 
+	test("finds the loop runs about one piece of work, latest first", async () => {
+		const repository = make();
+		const workspace = randomUUID();
+		const about = (runId: string, workId: string, status = "active") =>
+			({ runId, workId, status }) as StoredCard["loop"];
+		await Promise.all([
+			repository.insert(card(workspace, 1)),
+			repository.insert(card(workspace, 2, { loop: about("run-1", "B-1") })),
+			repository.insert(card(workspace, 3, { loop: about("run-2", "shot-9") })),
+			repository.insert(
+				card(workspace, 4, {
+					loop: about("run-3", "B-1", "completed"),
+					column: "done",
+				}),
+			),
+			repository.insert(card(workspace, 5, { loop: about("run-4", "B-1") })),
+			// Another workspace's card B-1 is another card.
+			repository.insert(card(randomUUID(), 2, { loop: about("run-9", "B-1") })),
+		]);
+		const found = await repository.aboutWork(workspace, "B-1", 10);
+		expect(found.map((item) => item.id)).toEqual(["B-5", "B-4", "B-2"]);
+		// As the board lists a card: without its brief and activity.
+		expect(found[0]).not.toHaveProperty("brief");
+		expect(found[0]).not.toHaveProperty("activity");
+		expect(found[0]).not.toHaveProperty("_id");
+		expect(
+			(await repository.aboutWork(workspace, "B-1", 2)).map((item) => item.id),
+		).toEqual(["B-5", "B-4"]);
+		expect(await repository.aboutWork(workspace, "B-2", 10)).toEqual([]);
+		// Those in progress are counted whole, however many are listed.
+		expect(await repository.countActiveAboutWork(workspace, "B-1")).toBe(2);
+		expect(await repository.countActiveAboutWork(workspace, "shot-9")).toBe(1);
+		expect(await repository.countActiveAboutWork(workspace, "B-2")).toBe(0);
+	});
+
 	test("lists open cards by number and Done by when it was reached", async () => {
 		const repository = make();
 		const workspace = randomUUID();

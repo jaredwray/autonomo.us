@@ -84,8 +84,29 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 			return Math.abs(box.x * 2 + box.width - (await width())) <= 2;
 		};
 		await expect.poll(centered).toBe(true);
+
+		// Every card has its threads, loops, and decisions. A decision asked
+		// here is listed on the card and counted on its face.
+		for (const name of ["Threads", "Loops", "Decisions"])
+			await expect(dialog.getByRole("heading", { name })).toBeVisible();
+		await dialog.getByRole("button", { name: "Ask for a decision" }).click();
+		const question = dialog.getByLabel("What needs deciding");
+		await expect(question).toBeFocused();
+		await question.fill("Move the reshoot into this quarter's budget?");
+		await dialog.getByRole("button", { name: "Ask", exact: true }).click();
+		await expect(
+			dialog
+				.getByRole("list", { name: "Decisions on B-2" })
+				.getByRole("listitem"),
+		).toContainText("Move the reshoot into this quarter's budget?");
+		await expect(dialog.getByText("Needs attention")).toBeVisible();
 		await page.keyboard.press("Escape");
 		await expect(dialog).toBeHidden();
+		await expect(
+			column("To do")
+				.locator("article", { hasText: "Review the budget" })
+				.getByText("1 decision"),
+		).toBeVisible();
 
 		// Four columns do not fit a phone: they scroll inside the board, and the
 		// page itself stays as wide as the screen, with a card open or not.

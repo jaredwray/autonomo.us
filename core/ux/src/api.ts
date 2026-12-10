@@ -18,11 +18,14 @@ import type {
 	ApiTokenSecret,
 	ApiTokenSettings,
 	ApproveOAuthSignInRequest,
+	AskBoardCardDecisionRequest,
 	AuthSession,
 	AuthStatus,
 	Board,
 	BoardAssignees,
 	BoardCard,
+	BoardCardDecisions,
+	BoardCardLoopRuns,
 	BoardThread,
 	BoardThreadSummary,
 	BoardThreads,
@@ -1277,6 +1280,30 @@ export function noteBoardCard(id: string, text: string): Promise<BoardCard> {
 		method: "POST",
 		body: { text },
 	});
+}
+/** The decisions asked on a card, latest first. */
+export function fetchBoardCardDecisions(
+	id: string,
+	signal?: AbortSignal,
+): Promise<BoardCardDecisions> {
+	return apiRequest(cardPath(id, "/decisions"), { signal });
+}
+/** Asks for a decision on a card, and returns the card. */
+export function askBoardCardDecision(
+	id: string,
+	input: AskBoardCardDecisionRequest,
+): Promise<BoardCard> {
+	return apiRequest(cardPath(id, "/decisions"), {
+		method: "POST",
+		body: input,
+	});
+}
+/** The cards of the loop runs about a card, latest first. */
+export function fetchBoardCardLoopRuns(
+	id: string,
+	signal?: AbortSignal,
+): Promise<BoardCardLoopRuns> {
+	return apiRequest(cardPath(id, "/loops"), { signal });
 }
 export function deleteBoardCard(id: string): Promise<void> {
 	return apiRequest(cardPath(id), { method: "DELETE" });

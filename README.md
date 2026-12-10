@@ -219,7 +219,7 @@ connections and accept every token gateway-wide.
 
 ## Board
 
-Use **Board** in a workspace to give work to people and agents as cards in four columns: To do, Working, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck (the **Needs attention** toggle shows those cards), and hands it over for review; its webhook can wake it when it is given a card or answered. People and agents talk to each other in threads on the board, several at once, and a mention wakes the agent it names. [Workspace board and agent integration](docs/BOARD.md)
+Use **Board** in a workspace to give work to people and agents as cards in four columns: To do, Working, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck (the **Needs attention** toggle shows those cards), and hands it over for review; its webhook can wake it when it is given a card or answered. People and agents talk to each other in threads on the board, several at once, and a mention wakes the agent it names. Every card has its own threads, loop runs, and decisions: a person or the card's agent asks for a decision from the card, the organization routes it, and the card shows the outcome. [Workspace board and agent integration](docs/BOARD.md)
 
 ## Loops
 
@@ -595,7 +595,7 @@ run.
 | Synapse | Its own notes (`own-notes`) | the same four, with `space: "agent"` | Someone other than the agent writes in the agent's private space, such as a person editing its memory in the dashboard. |
 | This agent | Agent settings (`agent`) | `agent.updated`, `agent.permissions_changed`, `agent.token_rolled` | A workspace admin renames the agent, changes its description or grants, or rolls its token. |
 | This agent | App sign-ins (`connections`) | `agent.app_connected`, `agent.app_disconnected` | An app signs in to the agent with OAuth, or is disconnected from it. |
-| Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.returned` | Someone gives the agent a card, a loop step is ready for it, a person answers the question it asked on one, or a person sends its card back to To do or Working. Only agents with the `mcp:read`, `mcp:call`, and `board:act` grants are woken. See [Board](docs/BOARD.md). |
+| Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.decided`, `card.returned` | Someone gives the agent a card, a loop step is ready for it, a person answers the question it asked on one, a decision asked on one is made, or a person sends its card back to To do or Working. Only agents with the `mcp:read`, `mcp:call`, and `board:act` grants are woken. See [Board](docs/BOARD.md). |
 | Workspace | Board threads (`threads`) | `thread.mentioned` | Someone mentions the agent in a board thread. The event carries no message text. Only agents with the `mcp:read`, `mcp:call`, and `board:talk` grants are woken. |
 | Workspace | Models (`models`) | `models.changed` | A model or connection is added, or a save changes routing or failover (`change` says which). Only agents with the `models:chat` grant are woken. |
 | Workspace | Web access (`web`) | `web.changed` | The web policy or a proxy changes. Only agents with the `web:fetch` grant are woken. |

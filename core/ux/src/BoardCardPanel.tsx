@@ -29,6 +29,7 @@ import {
 	noteBoardCard,
 	updateBoardCard,
 } from "./api.js";
+import { CardDecisions, CardLoops } from "./BoardCardLinks.js";
 import { NewThreadForm } from "./BoardThreads.js";
 import {
 	assigneeOptions,
@@ -125,6 +126,12 @@ function did(entry: BoardActivity): string {
 			return "asked";
 		case "answer":
 			return "answered";
+		case "decision":
+			return "asked for a decision";
+		case "decided":
+			return entry.outcome === "changes_requested"
+				? "asked for changes on a decision"
+				: "approved a decision";
 	}
 }
 /** `edited` keeps the fields it changed in `text`; elsewhere `text` is what was written. */
@@ -143,7 +150,8 @@ function claimText(card: BoardCard, now: number): string {
 
 /**
  * What a loop card's run is at: the loop, the step, its ceiling and evidence,
- * the decision it waits on, and the step's own controls for its person.
+ * and the step's own controls for its person. The decision it waits on is
+ * under Decisions.
  */
 function LoopStep({
 	workspace,
@@ -219,16 +227,6 @@ function LoopStep({
 						<dt>Evidence</dt>
 						<dd>
 							<code>{loop.evidence}</code>
-						</dd>
-					</>
-				)}
-				{loop.caseId && loop.step?.kind === "decision" && (
-					<>
-						<dt>Decision</dt>
-						<dd>
-							<a href={loopLink(workspace, "decisions", "cases", loop.caseId)}>
-								Open the decision
-							</a>
 						</dd>
 					</>
 				)}
@@ -361,6 +359,7 @@ export function BoardCardPanel({
 	id,
 	workspace,
 	userId,
+	loopsOn,
 	revision,
 	assignees,
 	refreshMs,
@@ -375,6 +374,8 @@ export function BoardCardPanel({
 	workspace: string;
 	/** The person looking. */
 	userId: string;
+	/** Whether the workspace has loops on. */
+	loopsOn: boolean;
 	refreshMs: number;
 	onAssignees(): void;
 	onThreadsChanged(): void;
@@ -694,7 +695,7 @@ export function BoardCardPanel({
 							</section>
 						</>
 					)}
-					{!card.question && !card.loop && needsAttention(card) && (
+					{!card.question && !card.loop && card.column === "needs_you" && (
 						<div className="board-question">
 							<p className="card-note">
 								This card waits on a person. Its agent asked no question.
@@ -766,6 +767,21 @@ export function BoardCardPanel({
 						refreshMs={refreshMs}
 						onAssignees={onAssignees}
 						onChanged={onThreadsChanged}
+					/>
+					<CardLoops
+						workspace={workspace}
+						card={card}
+						loopsOn={loopsOn}
+						refreshMs={refreshMs}
+					/>
+					<CardDecisions
+						workspace={workspace}
+						card={card}
+						refreshMs={refreshMs}
+						onAsked={(next) => {
+							setCard(next);
+							onChanged(next);
+						}}
 					/>
 					<section aria-labelledby="board-activity-heading">
 						<h3 id="board-activity-heading">Activity</h3>

@@ -42,8 +42,8 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 	board: {
 		area: "workspace",
 		label: "Board cards",
-		hint: "A card is assigned to this agent, a person answers its question, or a person sends its card back for more work. Only an agent with the Board: Work cards grant is woken.",
-		types: ["card.assigned", "card.answered", "card.returned"],
+		hint: "A card is assigned to this agent, a person answers its question, a decision asked on its card is made, or a person sends its card back for more work. Only an agent with the Board: Work cards grant is woken.",
+		types: ["card.assigned", "card.answered", "card.decided", "card.returned"],
 	},
 	threads: {
 		area: "workspace",
@@ -165,6 +165,7 @@ export function agentWakeEventGroup(
 			return "loops";
 		case "card.assigned":
 		case "card.answered":
+		case "card.decided":
 		case "card.returned":
 			return "board";
 		case "thread.mentioned":
@@ -539,10 +540,15 @@ export type AgentWakeEvent =
 			/**
 			 * `card.assigned`: the card was given to the agent.
 			 * `card.answered`: a person answered the question the agent asked.
+			 * `card.decided`: a decision asked on the agent's card was made.
 			 * `card.returned`: a person sent the agent's card back to To do or
 			 * Working, from a review or from Done.
 			 */
-			type: "card.assigned" | "card.answered" | "card.returned";
+			type:
+				| "card.assigned"
+				| "card.answered"
+				| "card.decided"
+				| "card.returned";
 			at: string;
 			/** `B-12`, as `board_read` takes it. */
 			cardId: string;

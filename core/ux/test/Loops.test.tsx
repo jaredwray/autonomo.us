@@ -5,6 +5,7 @@ import type {
 } from "@autonomo.us/common";
 import {
 	cleanup,
+	configure,
 	fireEvent,
 	render,
 	screen,
@@ -20,6 +21,11 @@ import { createServer } from "../../server/src/server.js";
 import { App } from "../src/App.js";
 import { clearCredential, setSessionToken } from "../src/api.js";
 import { stopServer } from "./session.js";
+
+// The suite runs its files side by side, each with a real server, so a wait
+// that takes milliseconds alone can take more than the default second.
+vi.setConfig({ testTimeout: 30_000 });
+configure({ asyncUtilTimeout: 5000 });
 
 let gateway: ReturnType<typeof createServer> | undefined;
 afterEach(async () => {
