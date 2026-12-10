@@ -658,7 +658,16 @@ export function CardThread({
 		if (!view || last === 0) return;
 		if (seen.current === 0) {
 			const marker = view.querySelector<HTMLElement>(".new-from");
-			if (marker) view.scrollTop = Math.max(0, marker.offsetTop - 24);
+			// Measured against the scroller itself: the marker's offset parent is
+			// the whole view, which has the thread's head above the messages.
+			if (marker)
+				view.scrollTop = Math.max(
+					0,
+					view.scrollTop +
+						marker.getBoundingClientRect().top -
+						view.getBoundingClientRect().top -
+						24,
+				);
 			else view.scrollTop = view.scrollHeight;
 		} else if (last > seen.current && following.current) {
 			if (view.scrollTo)

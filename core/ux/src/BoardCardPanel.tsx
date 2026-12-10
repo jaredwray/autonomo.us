@@ -727,10 +727,12 @@ export function BoardCardPanel({
 			open={open && started}
 			disablePointerDismissal
 			onOpenChange={(next, details) => {
-				if (next || editing) return;
-				// Escape leaves a thread for its card before it leaves the card.
+				if (next) return;
+				// Escape leaves a thread for its card before it leaves the card. An
+				// edit left open on the Overview is kept, so it does not stand in
+				// the way of that, only of closing the card over it.
 				if (threadId && details.reason === "escape-key") go("threads");
-				else onClose();
+				else if (!editing) onClose();
 			}}
 			onOpenChangeComplete={(next) => {
 				if (!next) onClosed();

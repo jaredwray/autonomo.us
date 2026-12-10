@@ -418,7 +418,8 @@ li.board-run-card > .board-row-arrow { position: absolute; top: 50%; right: 16px
 }
 @media (hover: none) {
 	.board-key { display: none; }
-	.board-message-reply { opacity: 1; }
+	/* Nothing hovers on a touch screen, so Reply is always shown. */
+	.board-messages .board-message-reply { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
 	.board-card-dialog, .board-card-dialog *, .board-card-dialog *::before, .board-messages li { animation: none !important; transition: none !important; }

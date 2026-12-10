@@ -991,6 +991,12 @@ describe("threads, loops, and decisions on every card", () => {
 			).toBe("Threads1 open thread"),
 		);
 
+		// An edit left open on the Overview does not hold the reader in a thread.
+		const overview = await cardTab(panel, "Overview");
+		fireEvent.click(within(overview).getByRole("button", { name: "Edit" }));
+		await within(overview).findByLabelText("Title");
+		await cardTab(panel, "Threads");
+
 		// A thread started on the card opens the same way.
 		fireEvent.click(
 			within(threads).getByRole("button", { name: "Start a thread" }),
@@ -1025,6 +1031,15 @@ describe("threads, loops, and decisions on every card", () => {
 		expect(
 			await within(threads).findByRole("list", { name: "Resolved threads" }),
 		).toBeTruthy();
+		// The edit is still open, and Escape does not close the card over it.
+		fireEvent.keyDown(panel, { key: "Escape" });
+		expect(window.location.hash).toBe(
+			boardCardHash(workspaceId, "B-1", "threads"),
+		);
+		await cardTab(panel, "Overview");
+		expect(within(overview).getByLabelText("Title")).toBeTruthy();
+		fireEvent.click(within(overview).getByRole("button", { name: "Cancel" }));
+		await within(overview).findByRole("button", { name: "Edit" });
 		fireEvent.keyDown(panel, { key: "Escape" });
 		await waitFor(() =>
 			expect(screen.queryByRole("dialog", { name: "Card B-1" })).toBeNull(),
