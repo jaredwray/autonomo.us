@@ -53,9 +53,10 @@
 .board-new { max-width: 640px; margin-bottom: 16px; }
 .board-new h2 { margin: 0; font-size: 15px; }
 .board-form .form-field, .board-question .form-field, .board-note .form-field { margin: 12px 0; }
-.board-view textarea { width: 100%; resize: vertical; border: 1px solid var(--hairline); padding: 10px 12px; border-radius: 6px; background: var(--page); color: var(--text-primary); font: inherit; font-weight: 400; }
-.board-view textarea:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
-.board-view .form-actions { margin-top: 12px; }
+/* The open card is portaled out of the board view, so it is named too. */
+.board-view textarea, .board-card-dialog textarea { width: 100%; resize: vertical; border: 1px solid var(--hairline); padding: 10px 12px; border-radius: 6px; background: var(--page); color: var(--text-primary); font: inherit; font-weight: 400; }
+.board-view textarea:focus-visible, .board-card-dialog textarea:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.board-view .form-actions, .board-card-dialog .form-actions { margin-top: 12px; }
 
 .board-layout > .board-panel { display: flex; flex-direction: column; gap: 18px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 /*
