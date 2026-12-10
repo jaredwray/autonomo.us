@@ -1,5 +1,4 @@
 import {
-	BOARD_COLUMN_ORDER,
 	BOARD_COLUMNS,
 	BOARD_LIMITS,
 	type BoardActivity,
@@ -34,6 +33,11 @@ import {
 	assigneeValue,
 	Who,
 } from "./BoardWho.js";
+import {
+	BOARD_VIEW_COLUMNS,
+	needsAttention,
+	shownColumn,
+} from "./board-columns.js";
 import { boardTabHash } from "./board-route.js";
 import { Dropdown } from "./Dropdown.js";
 import { ago, dateTime } from "./dashboard-format.js";
@@ -65,6 +69,11 @@ function did(entry: BoardActivity): string {
 		case "claimed":
 			return "claimed the card";
 		case "moved":
+			// Waiting on a person is a mark on a card in Working, not a column.
+			if (entry.to === "needs_you")
+				return "marked the card as needing attention";
+			if (entry.from === "needs_you" && entry.to === "working")
+				return "sent the card back to work";
 			return `moved the card to ${entry.to ? BOARD_COLUMNS[entry.to] : "another column"}`;
 		case "note":
 			return "added a note";
@@ -403,6 +412,27 @@ export function BoardCardPanel({
 			void action();
 		};
 	const now = Date.now();
+	// The board shows a waiting card in Working, so the Column field cannot
+	// send it there: this does, and wakes its agent, without an answer.
+	const sendBack = (
+		<button
+			type="button"
+			className="button"
+			disabled={busy}
+			onClick={() =>
+				void run(
+					(current) =>
+						moveBoardCard(id, {
+							expectedRevision: current.revision,
+							column: "working",
+						}),
+					"Could not send the card back.",
+				)
+			}
+		>
+			Send back without answering
+		</button>
+	);
 
 	return (
 		<aside
@@ -416,11 +446,12 @@ export function BoardCardPanel({
 				<div className="board-panel-id">
 					<span className="board-card-id">{id}</span>
 					{card && (
-						<span
-							className={`board-pill${card.column === "needs_you" ? " attention" : ""}`}
-						>
-							{BOARD_COLUMNS[card.column]}
+						<span className="board-pill">
+							{BOARD_COLUMNS[shownColumn(card)]}
 						</span>
+					)}
+					{card && needsAttention(card) && (
+						<span className="board-pill attention">Needs attention</span>
 					)}
 				</div>
 				<button
@@ -537,7 +568,7 @@ export function BoardCardPanel({
 										<label htmlFor="board-move">Column</label>
 										<Dropdown
 											id="board-move"
-											value={card.column}
+											value={shownColumn(card)}
 											disabled={busy}
 											onValueChange={(column) =>
 												void run(
@@ -550,7 +581,7 @@ export function BoardCardPanel({
 												)
 											}
 										>
-											{BOARD_COLUMN_ORDER.map((column) => (
+											{BOARD_VIEW_COLUMNS.map((column) => (
 												<option key={column} value={column}>
 													{BOARD_COLUMNS[column]}
 												</option>
@@ -620,6 +651,14 @@ export function BoardCardPanel({
 							</section>
 						</>
 					)}
+					{!card.question && !card.loop && needsAttention(card) && (
+						<div className="board-question">
+							<p className="card-note">
+								This card waits on a person. Its agent asked no question.
+							</p>
+							<div className="form-actions">{sendBack}</div>
+						</div>
+					)}
 					{card.question && !card.loop && (
 						<form
 							className="board-question"
@@ -666,6 +705,7 @@ export function BoardCardPanel({
 								</span>
 							</div>
 							<div className="form-actions">
+								{sendBack}
 								<button
 									type="submit"
 									className="button primary"

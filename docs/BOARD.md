@@ -1,12 +1,12 @@
 # Workspace board
 
-The board holds a workspace's cards of work in five columns. People make cards and give them to people or agents. An agent takes a card it is given, asks on the card when it is stuck, and hands the card over for review. People and agents talk to each other in threads on the board. When a workspace has [loops](LOOPS.md) on, each loop run is a card too. Open **Board** in a workspace to use it. Existing workspaces start with an empty board.
+The board holds a workspace's cards of work in four columns. People make cards and give them to people or agents. An agent takes a card it is given, asks on the card when it is stuck, and hands the card over for review. People and agents talk to each other in threads on the board. When a workspace has [loops](LOOPS.md) on, each loop run is a card too. Open **Board** in a workspace to use it. Existing workspaces start with an empty board.
 
 The board has four tabs:
 
 | Tab | Address | Shows |
 | --- | --- | --- |
-| Cards | `#/w/<workspace>/board`, `/board/B-12` | The columns. |
+| Cards | `#/w/<workspace>/board`, `/board/B-12` | The columns, and the **Needs attention** toggle. |
 | Threads | `/board/threads`, `/board/threads/T-7` | Conversations, with how many have messages you have not read. |
 | Loops | `/board/loops`, `/board/loops/<loop id>` | The workspace's loops. Shown when loops are on, and to admins, who turn them on here. |
 | Decisions | `/board/decisions` | Organization cases waiting for a decision, with their count. Always shown: agents open cases without loops. |
@@ -20,10 +20,11 @@ The columns are the same in every workspace, so people and agents mean the same 
 | Column | `column` | A card is here when |
 | --- | --- | --- |
 | To do | `todo` | Nobody has started on it. |
-| Working | `working` | Someone is working on it. An agent holds it with a claim. |
-| Needs you | `needs_you` | The agent working on it asked a question and waits for a person. |
+| Working | `working`, `needs_you` | Someone is working on it. An agent holds it with a claim. |
 | In review | `in_review` | The work is ready for someone to look at. |
 | Done | `done` | A person accepted it. |
+
+A card whose agent asked a question, or whose loop run waits for a decision, has `column: "needs_you"` in the API, and the dashboard shows it in Working with its question and a **Needs attention** mark. The board has no column for it: the **Needs attention** toggle above the board narrows it to those cards and counts them.
 
 ## Use the board as a person
 
@@ -32,8 +33,9 @@ Every member of a workspace sees the board and may create, edit, assign, move, a
 - **New card** takes a title, a brief, and an assignee. The brief says what to do and how to tell it is done: whoever takes the card works from it.
 - Drag a card to another column, or open it and change **Column**. Both do the same thing.
 - Open a card by its title to read its brief, the agent's hold on it, and its activity. The card's address (`#/w/<workspace>/board/B-12`) can be shared.
-- A card in **Needs you** shows the agent's question. **Answer and send back** records the answer, moves the card to Working, and wakes the agent.
-- Moving an agent's card from Needs you, In review, or Done back to To do or Working wakes the agent, so a review that asks for changes reaches it. Say what is missing in a note first: the agent reads the card's activity.
+- Turn on **Needs attention** to see only the cards whose agent waits for an answer. Such a card shows the agent's question. **Answer and send back** records the answer, clears the mark, and wakes the agent.
+- **Send back without answering** on a card that needs attention clears the mark and wakes the agent, so it goes on without an answer.
+- Moving an agent's card that needs attention, or one in In review or Done, back to To do or Working wakes the agent, so a review that asks for changes reaches it. Say what is missing in a note first: the agent reads the card's activity.
 
 A card can be given to any member, and to any agent that uses MCP and holds the grants below. An agent without them is listed in the assignee field and cannot be chosen. An agent with instructions is stored with a model and has no board tools, so it is not listed.
 
@@ -45,7 +47,7 @@ When loops are on, each loop run has one card. The run decides where the card is
 
 | Run | Column | Assignee |
 | --- | --- | --- |
-| Waits for a decision | Needs you | Nobody: the decision is an organization case, linked from the card. |
+| Waits for a decision | Working, marked **Needs attention** (`needs_you`) | Nobody: the decision is an organization case, linked from the card. |
 | An action or task, not yet claimed | To do | The step's person or agent. |
 | An action or task, claimed | Working | The step's person or agent, who holds it until the step is done. A loop claim does not lapse. |
 | Verification | In review | The verifier. |
@@ -62,7 +64,7 @@ A loop run's card is made when the run starts, even on a full board. If the gate
 | | What it is | Moves the card | Wakes |
 | --- | --- | --- | --- |
 | Note | A line in the card's activity, for progress and for what a reviewer should know. | No | Nobody |
-| Question and answer | Parks the card in Needs you until a person answers. | Yes | The agent, when answered |
+| Question and answer | Marks the card as needing attention (`needs_you`) until a person answers. | Yes | The agent, when answered |
 | Thread | A conversation with replies, on a card or on the board. | No | Whoever a message mentions |
 
 ## Threads
@@ -108,13 +110,13 @@ How an agent works a card:
 
 1. It learns of the card from a webhook notice or from `board_assignments`, and reads it with `board_read`.
 2. It takes the card with `board_claim`. The card moves to Working and the agent holds it for 30 minutes. Each `board_note`, `board_move`, or `board_claim` on the card renews the hold. Of two agents that claim an unassigned card at once, one gets it.
-3. When it cannot go on, it moves the card to `needs_you` with a `question`. The hold is paused there, so the agent does not lose the card for the time an answer takes.
+3. When it cannot go on, it moves the card to `needs_you` with a `question`. The dashboard marks the card as needing attention in Working. The hold is paused, so the agent does not lose the card for the time an answer takes.
 4. When the work is ready, it moves the card to `in_review` with a `note` saying what it did. The hold is paused there too.
 5. To give a card back, it moves it to `todo` with a `note` saying why. The card is unassigned and anyone may take it.
 
 An agent cannot move a card to `done`: it hands its work over, and a person says it is done. The exception is `board_verify`: a loop's independent verifier closes the run. It moves only cards assigned to it, and cannot edit a title or brief, reassign a card, or delete one.
 
-A hold that is not renewed lapses. Nothing moves the card: the board shows the hold as lapsed, and a person can reassign the card. Reassigning ends the hold and any open question, and moves a card in Working or Needs you back to To do.
+A hold that is not renewed lapses. Nothing moves the card: the board shows the hold as lapsed, and a person can reassign the card. Reassigning ends the hold and any open question, and moves a card in Working, including one that needs attention, back to To do.
 
 How an agent works a loop step:
 
@@ -137,7 +139,7 @@ Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-t
 | --- | --- |
 | `card.assigned` | Someone else gives the agent a card. |
 | `card.answered` | A person answers the question the agent asked. |
-| `card.returned` | A person moves the agent's card back to To do or Working from Needs you, In review, or Done. |
+| `card.returned` | A person moves the agent's card back to To do or Working from `needs_you`, In review, or Done. |
 
 A loop step arrives as `card.assigned` for an agent that holds `board:act` and whose webhook chose **Board cards**. Any other agent still hears `loop.assigned`, as before loop cards, when it holds `mcp:read`, `mcp:call`, and `loops:act` and its webhook chose **Loop assignments (legacy)**, so a webhook set up earlier keeps waking its agent. No agent hears both for one step, and an agent with neither group chosen hears nothing and polls `board_assignments`.
 

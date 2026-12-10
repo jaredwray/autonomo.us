@@ -67,7 +67,7 @@ test("a card is dragged between columns, and the board fits a phone", async ({
 		});
 		expect(moved.json().column).toBe("in_review");
 
-		// Five columns do not fit a phone: they scroll inside the board, and the
+		// Four columns do not fit a phone: they scroll inside the board, and the
 		// page itself stays as wide as the screen, with a card open or not.
 		await page.setViewportSize({ width: 390, height: 844 });
 		const fits = () =>

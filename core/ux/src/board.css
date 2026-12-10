@@ -1,9 +1,10 @@
-/* The board is as wide as the window: five columns need the room. */
+/* The board is as wide as the window: four columns need the room. */
 .board-view { max-width: none; }
 .board-controls, .board-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .board-toolbar { justify-content: space-between; margin: 14px 0; }
 .board-toolbar > .loop-muted { margin: 0; flex: 1 1 280px; }
 .board-controls .dropdown-trigger, .board-toolbar .dropdown-trigger { min-width: 170px; border: 1px solid var(--hairline); border-radius: 7px; padding: 9px 28px 9px 12px; background: var(--surface-1); color: var(--text-primary); font: inherit; font-size: 12px; }
+.board-attention.on { border-color: var(--status-warning); background: color-mix(in srgb, var(--status-warning) 12%, var(--surface-1)); }
 .board-view > .card-note { margin: 0 0 14px; color: var(--text-secondary); font-size: 12px; }
 
 .board-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -11,7 +12,7 @@
 /* Positioned, so the counts' hidden words scroll with their column and never widen the page. */
 .board-scroll { position: relative; min-width: 0; overflow-x: auto; padding-bottom: 6px; }
 .board-scroll > .card-note { margin: 0 0 12px; color: var(--text-secondary); }
-.board-columns { display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 14px; align-items: start; }
+.board-columns { display: grid; grid-template-columns: repeat(4, minmax(180px, 1fr)); gap: 14px; align-items: start; }
 .board-column { display: flex; flex-direction: column; gap: 10px; min-height: 240px; padding: 12px 10px; border: 1px solid var(--hairline); border-radius: 10px; background: color-mix(in srgb, var(--text-primary) 3%, var(--page)); }
 .board-column.over { border-color: var(--series-1); background: color-mix(in srgb, var(--series-1) 7%, var(--page)); }
 .board-column-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }

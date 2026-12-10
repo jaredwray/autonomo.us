@@ -219,7 +219,7 @@ connections and accept every token gateway-wide.
 
 ## Board
 
-Use **Board** in a workspace to give work to people and agents as cards in five columns: To do, Working, Needs you, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck, and hands it over for review; its webhook can wake it when it is given a card or answered. People and agents talk to each other in threads on the board, several at once, and a mention wakes the agent it names. [Workspace board and agent integration](docs/BOARD.md)
+Use **Board** in a workspace to give work to people and agents as cards in four columns: To do, Working, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck (the **Needs attention** toggle shows those cards), and hands it over for review; its webhook can wake it when it is given a card or answered. People and agents talk to each other in threads on the board, several at once, and a mention wakes the agent it names. [Workspace board and agent integration](docs/BOARD.md)
 
 ## Loops
 

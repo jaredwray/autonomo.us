@@ -1,5 +1,4 @@
 import {
-	BOARD_COLUMN_ORDER,
 	BOARD_COLUMNS,
 	BOARD_LIMITS,
 	type Board,
@@ -20,6 +19,11 @@ import {
 	assigneeValue,
 	Who,
 } from "./BoardWho.js";
+import {
+	BOARD_VIEW_COLUMNS,
+	needsAttention,
+	shownColumn,
+} from "./board-columns.js";
 import { boardHash } from "./board-route.js";
 import { Dropdown } from "./Dropdown.js";
 import { ago } from "./dashboard-format.js";
@@ -30,7 +34,7 @@ const errorText = (cause: unknown, fallback: string) =>
 /** Open cards by number; Done by when it was reached, latest first. */
 const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 	cards
-		.filter((card) => card.column === column)
+		.filter((card) => shownColumn(card) === column)
 		.sort((a, b) =>
 			column === "done"
 				? b.movedAt.localeCompare(a.movedAt) || b.number - a.number
@@ -39,7 +43,7 @@ const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 
 /** Where a card stands, in the line under its assignee. */
 export function cardStatus(card: BoardCardSummary, now: number): string {
-	if (card.column === "needs_you")
+	if (needsAttention(card))
 		return card.question
 			? `Asked ${ago(card.question.at, now)}`
 			: `Waiting since ${ago(card.movedAt, now)}`;
@@ -209,6 +213,7 @@ export function BoardCards({
 }) {
 	const [creating, setCreating] = useState(false);
 	const [filter, setFilter] = useState("all");
+	const [attentionOnly, setAttentionOnly] = useState(false);
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [over, setOver] = useState<BoardColumn | null>(null);
 	const open = (id: string | null) => {
@@ -240,13 +245,15 @@ export function BoardCards({
 		filter === "" || holders.has(filter) || (filter === LOOP_RUNS && hasLoops)
 			? filter
 			: "all";
-	const shown = cards.filter((card) =>
+	const assigned = cards.filter((card) =>
 		active === "all"
 			? true
 			: active === LOOP_RUNS
 				? Boolean(card.loop)
 				: assigneeValue(card.assignee) === active,
 	);
+	const waiting = assigned.filter(needsAttention).length;
+	const shown = attentionOnly ? assigned.filter(needsAttention) : assigned;
 	const now = Date.now();
 	const openCard = openId
 		? (cards.find((card) => card.id === openId) ?? null)
@@ -255,22 +262,38 @@ export function BoardCards({
 	return (
 		<>
 			<div className="board-toolbar">
-				<Dropdown
-					aria-label="Show cards of"
-					value={active}
-					onValueChange={setFilter}
-				>
-					<option value="all">All assignees</option>
-					<option value="">Unassigned</option>
-					{hasLoops && <option value={LOOP_RUNS}>Loop runs</option>}
-					{[...holders]
-						.sort((a, b) => a[1].localeCompare(b[1]))
-						.map(([value, name]) => (
-							<option key={value} value={value}>
-								{name}
-							</option>
-						))}
-				</Dropdown>
+				<div className="board-controls">
+					<Dropdown
+						aria-label="Show cards of"
+						value={active}
+						onValueChange={setFilter}
+					>
+						<option value="all">All assignees</option>
+						<option value="">Unassigned</option>
+						{hasLoops && <option value={LOOP_RUNS}>Loop runs</option>}
+						{[...holders]
+							.sort((a, b) => a[1].localeCompare(b[1]))
+							.map(([value, name]) => (
+								<option key={value} value={value}>
+									{name}
+								</option>
+							))}
+					</Dropdown>
+					<button
+						className={`button board-attention${attentionOnly ? " on" : ""}`}
+						type="button"
+						aria-pressed={attentionOnly}
+						onClick={() => setAttentionOnly((on) => !on)}
+					>
+						Needs attention
+						<span className={`board-count${waiting ? " attention" : ""}`}>
+							{waiting}
+							<span className="visually-hidden">
+								{waiting === 1 ? " card" : " cards"}
+							</span>
+						</span>
+					</button>
+				</div>
 				<button
 					className="button primary"
 					type="button"
@@ -302,13 +325,21 @@ export function BoardCards({
 			)}
 			<div className={`board-layout${openId ? " with-panel" : ""}`}>
 				<div className="board-scroll">
-					{cards.length === 0 && (
+					{cards.length === 0 ? (
 						<p className="card-note">
 							No cards yet. Create one and give it to a person or an agent.
 						</p>
+					) : (
+						attentionOnly &&
+						shown.length === 0 && (
+							<p className="card-note">
+								Nothing needs attention. A card shows here when its agent asks a
+								question or its loop waits for a decision.
+							</p>
+						)
 					)}
 					<div className="board-columns">
-						{BOARD_COLUMN_ORDER.map((column) => {
+						{BOARD_VIEW_COLUMNS.map((column) => {
 							const list = inColumn(shown, column);
 							return (
 								<section
@@ -325,16 +356,15 @@ export function BoardCards({
 										const card = cards.find((item) => item.id === dragging);
 										setDragging(null);
 										setOver(null);
-										if (card && card.column !== column) void move(card, column);
+										if (card && shownColumn(card) !== column)
+											void move(card, column);
 									}}
 								>
 									<div className="board-column-head">
 										<h2 id={`board-column-${column}`}>
 											{BOARD_COLUMNS[column]}
 										</h2>
-										<span
-											className={`board-count${column === "needs_you" && list.length ? " attention" : ""}`}
-										>
+										<span className="board-count">
 											{list.length}
 											<span className="visually-hidden">
 												{list.length === 1 ? " card" : " cards"}
