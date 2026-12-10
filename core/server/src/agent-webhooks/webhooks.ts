@@ -414,12 +414,20 @@ export class AgentWebhooks {
 		agentId: string,
 		notice: AgentNotice,
 	) {
-		const [webhook] = await this.options.repository.active(workspaceId, [
-			agentId,
+		// Each way of telling the agent is tried whatever becomes of the other;
+		// a failure of either is still the source's to retry.
+		const [queued, published] = await Promise.allSettled([
+			(async () => {
+				const [webhook] = await this.options.repository.active(workspaceId, [
+					agentId,
+				]);
+				if (webhook && wants(webhook, agentWakeEventGroup(notice.event)))
+					await this.enqueue(webhook, notice.event, notice.key);
+			})(),
+			this.options.feed?.publish(workspaceId, agentId, notice),
 		]);
-		if (webhook && wants(webhook, agentWakeEventGroup(notice.event)))
-			await this.enqueue(webhook, notice.event, notice.key);
-		await this.options.feed?.publish(workspaceId, agentId, notice);
+		if (queued.status === "rejected") throw queued.reason;
+		if (published.status === "rejected") throw published.reason;
 	}
 
 	/**

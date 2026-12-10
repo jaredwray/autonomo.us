@@ -49,6 +49,8 @@ const NAMED_METHODS = new Set([
 	"events/subscribe",
 	"events/unsubscribe",
 ]);
+/** Frames a stream holds for a client that is not reading, before it is cut off. */
+const STREAM_BACKLOG_BYTES = 1024 * 1024;
 /** How long a client may keep a list before asking again. */
 const LIST_TTL_MS = 60_000;
 
@@ -799,10 +801,17 @@ export async function mcpRoutes(
 				},
 			});
 			const write = (frame: Record<string, unknown>) => {
-				if (!closed.signal.aborted && !body.writableEnded)
-					body.write(
-						`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n\n`,
-					);
+				if (closed.signal.aborted || body.writableEnded) return;
+				// A client that reads slower than frames are written is cut off
+				// rather than buffered for: it opens another stream with its cursor.
+				if (body.writableLength + body.readableLength > STREAM_BACKLOG_BYTES) {
+					closed.abort();
+					body.destroy();
+					return;
+				}
+				body.write(
+					`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n\n`,
+				);
 			};
 			void result
 				.run({
@@ -813,7 +822,9 @@ export async function mcpRoutes(
 					(last) => write({ id, result: tag(modern ? complete(last) : last) }),
 					(error) => request.log.error(error),
 				)
-				.finally(() => body.end());
+				.finally(() => {
+					if (!body.destroyed) body.end();
+				});
 			return (
 				reply
 					.header("content-type", "text/event-stream")

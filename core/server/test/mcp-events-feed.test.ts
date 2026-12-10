@@ -237,6 +237,8 @@ describe("recording an event", () => {
 			mayDeliver: true,
 			/** Statuses the receiver answers the next POSTs with; 200 after them. */
 			answers: [] as number[],
+			/** Runs while a POST is on its way. */
+			onPost: async () => {},
 		};
 		const posted: Array<{ id: string; body: Record<string, unknown> }> = [];
 		const service = new McpEvents({
@@ -249,6 +251,7 @@ describe("recording an event", () => {
 			callback: {
 				post: async (_subscription: unknown, id: string, body: string) => {
 					posted.push({ id, body: JSON.parse(body) });
+					await state.onPost();
 					return { status: state.answers.shift() ?? 200 };
 				},
 				verify: async () => {},
@@ -431,6 +434,79 @@ describe("recording an event", () => {
 		await expect(
 			service.handle(agent, "events/poll", poll, true),
 		).resolves.toMatchObject({ events: [] });
+	});
+
+	it("queues an event recorded while the subscription was being stored", async () => {
+		const { service, posted, publish, repository } = events();
+		const insert = repository.insert.bind(repository);
+		// After the feed was read for the replay, before the subscription exists.
+		repository.insert = async (value) => {
+			await publish(1);
+			return insert(value);
+		};
+		const subscribed = (await service.handle(
+			agent,
+			"events/subscribe",
+			subscription,
+			true,
+		)) as { cursor: string };
+		await service.idle();
+		expect(posted.map((post) => post.id)).toEqual([
+			eventId("agent", "rename:1"),
+		]);
+		// The cursor the client was given is before that event, not after it.
+		expect(positionOf(subscribed.cursor)?.seq).toBe(0);
+		// Reported again, or queued by both paths, it is still sent once.
+		await publish(1);
+		await service.idle();
+		expect(posted).toHaveLength(1);
+	});
+
+	it("completes the delivery it sent when an earlier event was queued ahead of it", async () => {
+		const { service, posted, publish, repository, state } = events();
+		const { id } = (await service.handle(
+			agent,
+			"events/subscribe",
+			subscription,
+			true,
+		)) as { id: string };
+		// While event 2 is being POSTed, event 1 is queued ahead of it.
+		const send = state.onPost;
+		state.onPost = async () => {
+			state.onPost = send;
+			const row = await repository.get(id);
+			if (!row) throw new Error("no subscription");
+			await repository.replace(
+				{
+					...row,
+					version: row.version + 1,
+					queue: [
+						{
+							seq: 0,
+							attempts: 0,
+							dueAt: 0,
+							event: {
+								eventId: "evt_earlier",
+								name: "agent.updated",
+								timestamp: "2026-07-28T00:00:00.000Z",
+								cursor: null,
+								data: { changes: ["name"], previousName: "Earlier" },
+							},
+						},
+						...row.queue,
+					],
+				},
+				row.version,
+			);
+		};
+		await publish(2);
+		await service.idle();
+		await service.sweep();
+		expect(posted.map((post) => post.id)).toEqual([
+			eventId("agent", "rename:2"),
+			"evt_earlier",
+		]);
+		expect((await repository.get(id))?.queue).toEqual([]);
 	});
 
 	it("reaches a subscription with a report that failed the first time", async () => {

@@ -680,23 +680,29 @@ export class McpEvents {
 			version: 0,
 		};
 		const refreshed = { expiresAt, verifiedUntil, secret, active: true };
-		const row = (await repository.insert(fresh))
+		const stored = (await repository.insert(fresh))
 			? fresh
-			: await mutate(repository, id, (stored) =>
-					stored.active && stored.expiresAt > now
+			: await mutate(repository, id, (kept) =>
+					kept.active && kept.expiresAt > now
 						? {
-								...stored,
+								...kept,
 								...refreshed,
 								gap: false,
-								...(stored.secret && stored.secret !== secret
+								...(kept.secret && kept.secret !== secret
 									? {
-											previousSecret: stored.secret,
+											previousSecret: kept.secret,
 											rotateUntil: now + ROTATION,
 										}
 									: {}),
 							}
-						: { ...fresh, version: stored.version },
+						: { ...fresh, version: kept.version },
 				);
+		// An event recorded after the feed was read and before the subscription
+		// was stored reached neither the replay nor the subscription.
+		const row =
+			(!live && stored
+				? await this.caughtUp(owner, agent.token.permissions, wanted, feed, id)
+				: null) ?? stored;
 		if (row?.queue.length) this.catchUp();
 		const queue = row?.queue ?? [];
 		return {
@@ -724,6 +730,59 @@ export class McpEvents {
 					}
 				: {}),
 		};
+	}
+
+	/**
+	 * Queues what the feed recorded since `snapshot` was read, for a
+	 * subscription that has just been stored. An event `publish` queued in the
+	 * meantime is recognized and not queued twice. Null when nothing was added.
+	 */
+	private async caughtUp(
+		owner: Owner,
+		permissions: readonly string[],
+		wanted: Wanted,
+		snapshot: Feed,
+		id: string,
+	): Promise<Subscription | null> {
+		const latest = await this.options.feeds.get(owner.agentId);
+		if (
+			!latest ||
+			latest.epoch !== snapshot.epoch ||
+			latest.next === snapshot.next
+		)
+			return null;
+		const missed = await this.read(
+			owner,
+			permissions,
+			{ ...wanted, maxAgeMs: undefined },
+			latest,
+			head(snapshot),
+			FEED_SIZE,
+		);
+		if (!missed.events.length) return null;
+		const now = this.now();
+		return mutate(this.options.repository, id, (stored) => {
+			if (!stored.active) return null;
+			const added = missed.events.filter(
+				(entry) =>
+					!stored.seen.includes(entry.eventId) &&
+					!stored.queue.some((x) => x.event.eventId === entry.eventId),
+			);
+			if (!added.length) return null;
+			return {
+				...stored,
+				seen: [...stored.seen, ...added.map((entry) => entry.eventId)].slice(
+					-1000,
+				),
+				// In the feed's order, whichever of the two paths queued an event.
+				queue: [
+					...stored.queue,
+					...added.map((entry) =>
+						pending(latest.epoch, entry.seq, entry.eventId, entry.event, now),
+					),
+				].sort((a, b) => a.seq - b.seq),
+			};
+		});
 	}
 
 	private async unsubscribe(agent: McpAgent, params: Record<string, unknown>) {
@@ -972,14 +1031,16 @@ export class McpEvents {
 				holds &&
 				(status === 0 || status === 408 || status === 429 || status >= 500);
 			const delay = BACKOFF[first.attempts - 1];
+			// By id, not by place: an earlier event may have been queued ahead of
+			// this one while it was being sent.
+			const sent = (x: Pending) => x.event.eventId === first.event.eventId;
 			if (!retry || delay === undefined)
-				return { ...noted, queue: row.queue.slice(1) };
+				return { ...noted, queue: row.queue.filter((x) => !sent(x)) };
 			return {
 				...noted,
-				queue: [
-					{ ...row.queue[0], dueAt: this.now() + delay },
-					...row.queue.slice(1),
-				],
+				queue: row.queue.map((x) =>
+					sent(x) ? { ...x, dueAt: this.now() + delay } : x,
+				),
 			};
 		});
 	}
