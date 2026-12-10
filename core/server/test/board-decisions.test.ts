@@ -532,10 +532,27 @@ describe("decisions on a board card", () => {
 			notice: { status: "none", at: null },
 			resumed: null,
 		});
-		await g.tool(scout.secret, "board_claim", { card: first.id });
+		const taken = await g.tool<BoardCard>(scout.secret, "board_claim", {
+			card: first.id,
+		});
+		const at = taken.data.activity.at(-1)?.at;
 		expect((await g.decisions(first.id))[0].handoff).toMatchObject({
 			notice: { status: "none" },
-			resumed: { action: "claimed", run: null },
+			resumed: { at, action: "claimed", run: null },
+		});
+		// It named no run then: the run it names on renewing its hold is kept,
+		// and when it took the card up stays as it was.
+		g.clock.now += MINUTE;
+		const run = "https://runs.example.com/sessions/7";
+		const named = await g.tool<BoardCard>(scout.secret, "board_claim", {
+			card: first.id,
+			run,
+		});
+		expect(named.data.activity.at(-1)).toMatchObject({ type: "claimed", run });
+		expect((await g.decisions(first.id))[0].handoff?.resumed).toEqual({
+			at,
+			action: "claimed",
+			run,
 		});
 
 		// A receiver that refuses the POST: the notice failed.
@@ -556,6 +573,20 @@ describe("decisions on a board card", () => {
 		expect((await g.decisions(second.id))[0].handoff).toMatchObject({
 			notice: { status: "failed" },
 			resumed: { action: "note", run: null },
+		});
+		// A move that only renews its hold names the run as well.
+		const held = await g.tool<BoardCard>(scout.secret, "board_claim", {
+			card: second.id,
+		});
+		const moved = await g.tool<BoardCard>(scout.secret, "board_move", {
+			card: second.id,
+			expectedRevision: held.data.revision,
+			column: "working",
+			run,
+		});
+		expect(moved.data.activity.at(-1)).toMatchObject({ type: "claimed", run });
+		expect((await g.decisions(second.id))[0].handoff).toMatchObject({
+			resumed: { action: "note", run },
 		});
 	});
 

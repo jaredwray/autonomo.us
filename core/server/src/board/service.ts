@@ -500,14 +500,20 @@ export class BoardService {
 	}
 
 	/**
-	 * Whether a decision handed the card to `actor`, which has done nothing
-	 * on it since: what it does next takes the card up again.
+	 * Whether what `actor` does now belongs on the receipt of the decision
+	 * that handed it the card: it has done nothing on the card since, so this
+	 * takes the card up again, or it names a `run` and nothing it did since
+	 * named one.
 	 */
-	private awaited(card: StoredCard, actor: Ref): boolean {
+	private awaited(card: StoredCard, actor: Ref, run?: string): boolean {
+		let acted = false;
 		for (let index = card.activity.length - 1; index >= 0; index--) {
 			const entry = card.activity[index];
-			if (same(entry.by, actor)) return false;
-			if (entry.type === "decided" && same(entry.handedTo, actor)) return true;
+			if (entry.type === "decided" && same(entry.handedTo, actor))
+				return !acted || run !== undefined;
+			if (!same(entry.by, actor)) continue;
+			if (entry.run || run === undefined) return false;
+			acted = true;
 		}
 		return false;
 	}
@@ -935,7 +941,7 @@ export class BoardService {
 		run?: string,
 	): Wake[] {
 		const from = card.column;
-		const resumes = this.awaited(card, actor);
+		const resumes = this.awaited(card, actor, run);
 		if (!same(card.assignee, actor))
 			throw new ServiceError(
 				card.assignee
@@ -998,7 +1004,8 @@ export class BoardService {
 				...(note ? { text: note } : {}),
 				...ran(run),
 			});
-		// Renewing its hold is how it takes the card up after a decision.
+		// Renewing its hold is how it takes the card up after a decision, and
+		// how it names its run when it took the card up without one.
 		else if (resumes) this.log(card, actor, { type: "claimed", ...ran(run) });
 		if (card.question)
 			this.log(card, actor, { type: "question", text: question });
@@ -1009,8 +1016,8 @@ export class BoardService {
 	 * An agent takes a card that is assigned to it or to nobody, and holds it
 	 * for `BOARD_LIMITS.claimMinutes`. Claiming a card it already holds
 	 * renews that hold, and is recorded when a decision handed the card back
-	 * to it: that is the agent taking the card up again. `run` is the link to
-	 * the run it works the card in.
+	 * to it: that is the agent taking the card up again, or naming the run it
+	 * took the card up in. `run` is the link to the run it works the card in.
 	 */
 	async claim(
 		{ workspaceId, actor }: BoardCaller,
@@ -1046,7 +1053,7 @@ export class BoardService {
 					same(card.claim.by, actor) &&
 					boardClaimHeld(card.claim, this.now());
 				const from = card.column;
-				const resumes = this.awaited(card, actor);
+				const resumes = this.awaited(card, actor, run);
 				if (!card.assignee) {
 					card.assignee = actor;
 					this.log(card, actor, { type: "assigned", assignee: actor });
