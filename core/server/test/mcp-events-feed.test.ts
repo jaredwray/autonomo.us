@@ -409,6 +409,30 @@ describe("recording an event", () => {
 		expect(posted).toHaveLength(1);
 	});
 
+	it("reads nothing for a connection that has ended", async () => {
+		const { service, state } = events();
+		const poll = { name: "agent.updated" };
+		await service.handle(agent, "events/poll", poll, true);
+		state.authorized = false;
+		for (const method of ["events/poll", "events/stream"]) {
+			await expect(
+				service.handle(agent, method, poll, true),
+			).rejects.toMatchObject({
+				code: -32024,
+				data: { reason: "Access revoked" },
+			});
+			// A client that opened with initialize reads the code it knows.
+			await expect(
+				service.handle(agent, method, poll, false),
+			).rejects.toMatchObject({ code: -32001 });
+		}
+		// The refused stream did not count against the agent's streams.
+		state.authorized = true;
+		await expect(
+			service.handle(agent, "events/poll", poll, true),
+		).resolves.toMatchObject({ events: [] });
+	});
+
 	it("reaches a subscription with a report that failed the first time", async () => {
 		const { service, posted, publish, repository } = events();
 		await service.handle(agent, "events/subscribe", subscription, true);

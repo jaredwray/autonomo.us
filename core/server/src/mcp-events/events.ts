@@ -313,6 +313,16 @@ export class McpEvents {
 		throw new Error("MCP event storage contention");
 	}
 
+	/**
+	 * Refuses a read when the connection behind the request has ended. The
+	 * request's own credential was accepted, but an OAuth access token can
+	 * outlive the connection it was issued for; a subscription and an open
+	 * stream are held to the same check.
+	 */
+	private async stillAuthorized(owner: Owner) {
+		if (!(await this.options.authorized(owner))) throw revoked();
+	}
+
 	/** Whether the agent may still be told of this event. */
 	private async holds(
 		owner: Owner,
@@ -365,6 +375,7 @@ export class McpEvents {
 			FEED_SIZE,
 		);
 		const owner = ownerOf(agent);
+		await this.stillAuthorized(owner);
 		const feed = await this.listen(owner, this.now() + LISTEN - HOUR);
 		const found = await this.read(
 			owner,
@@ -404,6 +415,7 @@ export class McpEvents {
 		// Counted from here, so an event recorded during the first read wakes it.
 		this.open.set(agentId, (this.open.get(agentId) ?? 0) + 1);
 		try {
+			await this.stillAuthorized(owner);
 			const pulse = this.pulses.get(agentId) ?? 0;
 			// The first read happens before the stream opens, so a request that
 			// cannot be served is answered with an error and no stream.
