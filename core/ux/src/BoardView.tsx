@@ -365,6 +365,8 @@ export function BoardView({
 							workspace={workspace}
 							board={board}
 							openId={place.card}
+							openTab={place.cardTab}
+							openThread={place.cardThread}
 							assignees={assignees}
 							refreshMs={refreshMs}
 							onAssignees={loadAssignees}

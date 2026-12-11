@@ -6,7 +6,7 @@ The board has four tabs:
 
 | Tab | Address | Shows |
 | --- | --- | --- |
-| Cards | `#/w/<workspace>/board`, `/board/B-12` | The columns, and the **Needs attention** toggle. An open card shows its own threads, loop runs, and decisions. |
+| Cards | `#/w/<workspace>/board`, `/board/B-12` | The columns, and the **Needs attention** toggle. An open card takes the whole screen, with its own threads, loop runs, and decisions on tabs. |
 | Threads | `/board/threads`, `/board/threads/T-7` | Conversations, with how many have messages you have not read. |
 | Loops | `/board/loops`, `/board/loops/<loop id>` | The workspace's loops. Shown when loops are on, and to admins, who turn them on here. |
 | Decisions | `/board/decisions` | Organization cases waiting for a decision, with their count. Always shown: agents open cases without loops. |
@@ -61,9 +61,13 @@ A loop run's card is made when the run starts, even on a full board. If the gate
 
 ## Threads, loops, and decisions on a card
 
-An open card has three sections, on every card in every column. The card on the board shows a count of each: open threads, loop runs in progress, and decisions waiting. The board's Threads, Loops, and Decisions tabs list the same things across all cards.
+A card opens over the whole screen, with four tabs, on every card in every column. **Overview** has the card itself: its question or loop step, its brief, its column and assignee, and its activity. The other three are below. Each tab has its own address, such as `/board/B-12/decisions`, and shows a count when something is unread or waiting. **Esc**, or **Board** in the top corner, closes the card.
 
-| Section | Lists | Add one |
+A thread opens inside its card, over the whole screen too, at `/board/B-12/threads/T-7`: its subject on top, its messages, and the composer at the bottom. The link in the top corner, or **Esc**, goes back to the card's Threads tab.
+
+The card on the board shows a count of each: open threads, loop runs in progress, and decisions waiting. The board's Threads, Loops, and Decisions tabs list the same things across all cards.
+
+| Tab | Lists | Add one |
 | --- | --- | --- |
 | **Threads** | The threads about the card, open and resolved, with your unread count. | **Start a thread**. See [Threads](#threads). |
 | **Loops** | The loop runs about the card, latest first, each with its step or how it ended, and a link to the run's own card. | A loop starts a run when it is sent an observation whose `workId` is the card's id, such as `B-12`. |

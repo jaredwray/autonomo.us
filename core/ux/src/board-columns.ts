@@ -2,7 +2,9 @@ import {
 	BOARD_COLUMN_ORDER,
 	type BoardCardSummary,
 	type BoardColumn,
+	boardClaimHeld,
 } from "@autonomo.us/common";
+import { ago } from "./dashboard-format.js";
 
 /**
  * A card waiting on a person stays with the work in progress: the board has no
@@ -34,3 +36,26 @@ export const decisionsWaiting = (
 export const needsAttention = (
 	card: Pick<BoardCardSummary, "column" | "pendingDecisions">,
 ) => card.column === "needs_you" || (card.pendingDecisions ?? 0) > 0;
+
+/** Where a card stands, in the line under its assignee. */
+export function cardStatus(card: BoardCardSummary, now: number): string {
+	if (card.column === "needs_you")
+		return card.question
+			? `Asked ${ago(card.question.at, now)}`
+			: `Waiting since ${ago(card.movedAt, now)}`;
+	if (card.column === "in_review")
+		return `In review since ${ago(card.movedAt, now)}`;
+	if (card.column === "done")
+		return card.loop?.status === "failed"
+			? `Failed verification ${ago(card.movedAt, now)}`
+			: `Done ${ago(card.movedAt, now)}`;
+	if (card.column === "working") {
+		if (!card.claim) return `Working since ${ago(card.movedAt, now)}`;
+		return boardClaimHeld(card.claim, now) || !card.claim.expiresAt
+			? `Claimed ${ago(card.claim.at, now)}`
+			: `Hold lapsed ${ago(card.claim.expiresAt, now)}`;
+	}
+	return card.assignee?.kind === "agent"
+		? "Assigned, not claimed yet"
+		: `Added ${ago(card.createdAt, now)}`;
+}

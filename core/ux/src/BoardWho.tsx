@@ -26,6 +26,46 @@ export function Who({ actor }: { actor: BoardActor | null }) {
 	);
 }
 
+/** A person's or an agent's mark alone, where the name is beside it or too many to name. */
+export function Avatar({ actor, size }: { actor: BoardActor; size?: "large" }) {
+	return (
+		<span
+			className={`board-avatar ${actor.kind}${size ? ` ${size}` : ""}`}
+			aria-hidden="true"
+		>
+			{actor.name.slice(0, 1).toUpperCase()}
+		</span>
+	);
+}
+
+/**
+ * The first few of a group as overlapping marks, with a count of the rest.
+ * The names are read out, and shown on hover.
+ */
+export function AvatarStack({
+	actors,
+	max = 4,
+}: {
+	actors: BoardActor[];
+	max?: number;
+}) {
+	if (actors.length === 0) return null;
+	const names = actors.map((actor) => actor.name).join(", ");
+	return (
+		<span className="board-avatar-stack" title={names}>
+			{actors.slice(0, max).map((actor) => (
+				<Avatar key={`${actor.kind}:${actor.id}`} actor={actor} />
+			))}
+			{actors.length > max && (
+				<span className="board-avatar more" aria-hidden="true">
+					+{actors.length - max}
+				</span>
+			)}
+			<span className="visually-hidden">{names}</span>
+		</span>
+	);
+}
+
 /** An assignee as a dropdown value: `user:<id>`, `agent:<id>`, or "" for nobody. */
 export const assigneeValue = (actor: BoardAssigneeRef | null) =>
 	actor ? `${actor.kind}:${actor.id}` : "";

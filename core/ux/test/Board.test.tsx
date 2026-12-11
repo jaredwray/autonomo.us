@@ -19,7 +19,12 @@ import {
 	needsAttention,
 	shownColumn,
 } from "../src/board-columns.js";
-import { boardHash, boardRouteCard } from "../src/board-route.js";
+import {
+	boardCardHash,
+	boardHash,
+	boardRoute,
+	boardRouteCard,
+} from "../src/board-route.js";
 import { changeControl, dropdownOptions } from "./controls.js";
 import { defaultWorkspaceId, setUpOwner, stopServer } from "./session.js";
 
@@ -147,6 +152,13 @@ const tile = async (name: string, title: string) =>
 			hidden: true,
 		})
 	).closest("article") as HTMLElement;
+/** Opens one of the open card's tabs, and gives back what it shows. */
+const cardTab = async (panel: HTMLElement, name: string) => {
+	const tab = await within(panel).findByRole("tab", { name });
+	fireEvent.click(tab);
+	await waitFor(() => expect(tab.getAttribute("aria-selected")).toBe("true"));
+	return within(panel).getByRole("tabpanel", { name });
+};
 /** A count on a card's face. The board shows it when it next reads. */
 const faceCount = async (name: string, title: string, text: string) =>
 	within(await tile(name, title)).findByText(text);
@@ -282,7 +294,7 @@ describe("the board in the dashboard", () => {
 				within(panel).queryByRole("form", { name: "Scout asks" }),
 			).toBeNull(),
 		);
-		const activity = within(panel).getByRole("list");
+		const activity = within(panel).getByRole("list", { name: "Activity" });
 		expect(within(activity).getAllByRole("listitem")[0].textContent).toContain(
 			"Founder answeredYes, in place.",
 		);
@@ -678,9 +690,6 @@ describe("threads and loop cards on the board", () => {
 		expect(
 			within(panel).getByRole("link", { name: "Render quality" }),
 		).toBeTruthy();
-		expect(
-			within(panel).getByRole("link", { name: "Open the decision" }),
-		).toBeTruthy();
 		expect(within(panel).queryByText("Column")).toBeNull();
 		// A loop card moves with its run: there is no way to send it back.
 		expect(
@@ -689,13 +698,30 @@ describe("threads and loop cards on the board", () => {
 			}),
 		).toBeNull();
 		expect(within(panel).queryByRole("button", { name: "Edit" })).toBeNull();
-		await within(panel).findByRole("heading", { name: "Threads" });
+		// The decision its run waits for is on the Decisions tab, counted there.
+		const decisionsTab = within(panel).getByRole("tab", { name: "Decisions" });
+		await waitFor(() =>
+			expect(decisionsTab.textContent).toBe("Decisions1 decision waiting"),
+		);
+		const decisions = await cardTab(panel, "Decisions");
+		expect(
+			within(decisions).getByRole("link", { name: "Open the decision" }),
+		).toBeTruthy();
+		// Its own run is on the Loops tab, with where its step is.
+		const loops = await cardTab(panel, "Loops");
+		expect(
+			within(loops).getByText(/This card follows a run of Render quality\./),
+		).toBeTruthy();
+		expect(
+			within(loops).getByText("Step 1 of 3: Review the proposed change"),
+		).toBeTruthy();
 	});
 });
 
 describe("threads, loops, and decisions on every card", () => {
 	it("shows a decision asked on a card, asks for another, and shows the outcome", async () => {
-		const { api, base, agent, card, tool, call, show } = await boot();
+		const { api, base, agent, card, tool, call, show, workspaceId } =
+			await boot();
 		const me = await api<{ user: { id: string } }>("GET", "/v1/auth/session");
 		const director = await api<{ id: string }>(
 			"POST",
@@ -735,8 +761,11 @@ describe("threads, loops, and decisions on every card", () => {
 
 		fireEvent.click(within(face).getByRole("link", { name: "Pick a vendor" }));
 		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
-		for (const name of ["Threads", "Loops", "Decisions"])
-			await within(panel).findByRole("heading", { name });
+		expect(
+			(await within(panel).findAllByRole("tab")).map(
+				(tab) => tab.getAttribute("aria-label") ?? tab.textContent,
+			),
+		).toEqual(["Overview", "Threads", "Decisions", "Loops"]);
 		expect(within(panel).getByText("Needs attention")).toBeTruthy();
 		// A decision is not a question to answer on the card.
 		expect(
@@ -744,19 +773,36 @@ describe("threads, loops, and decisions on every card", () => {
 				name: "Send back without answering",
 			}),
 		).toBeNull();
-		await within(panel).findByText(/No loop run is about this card\./);
+		// Each tab keeps its place in the address, so a link lands on it.
+		const loops = await cardTab(panel, "Loops");
+		expect(window.location.hash).toBe(
+			boardCardHash(workspaceId, "B-1", "loops"),
+		);
+		await within(loops).findByText(/No loop run is about this card\./);
 		expect(
-			within(panel).getByText(/Loops are off for this workspace\./),
+			within(loops).getByText(/Loops are off for this workspace\./),
 		).toBeTruthy();
 
-		const list = await within(panel).findByRole("list", {
+		// The tab says how many wait before it is opened.
+		expect(
+			within(panel).getByRole("tab", { name: "Decisions" }).textContent,
+		).toBe("Decisions1 decision waiting");
+		const decisions = await cardTab(panel, "Decisions");
+		expect(window.location.hash).toBe(
+			boardCardHash(workspaceId, "B-1", "decisions"),
+		);
+		const list = await within(decisions).findByRole("list", {
 			name: "Decisions on B-1",
 		});
 		expect(within(list).getByText("Approve the $400 plan?")).toBeTruthy();
 		expect(within(list).getByText("Waiting")).toBeTruthy();
-		expect(within(list).getByText(/Asked by Scout/).textContent).toMatch(
-			/Waits on .+\./,
-		);
+		// Who asked, and who it waits on.
+		const facts = within(list).getAllByRole("definition");
+		expect(facts[0].textContent).toContain("Scout");
+		expect(
+			(within(list).getByText("Waits on").nextSibling as HTMLElement)
+				.textContent,
+		).toBe("FFounder");
 		// Whoever it waits on decides it on the Decisions tab.
 		expect(
 			within(list)
@@ -809,11 +855,19 @@ describe("threads, loops, and decisions on every card", () => {
 			action: "approve",
 			reason: "Within budget.",
 		});
-		await within(list).findByText("Approved");
+		// Its pill says how it went, and under it who decided and why.
+		await within(list).findByText("Approved", { selector: ".board-state" });
 		expect(within(list).getAllByText("Within budget.")).toHaveLength(1);
-		expect(within(list).getByText(/Asked by Scout/).textContent).toMatch(
-			/Approved by /,
-		);
+		expect(
+			within(list).getByText("Approved", { selector: "strong" }).parentElement
+				?.textContent,
+		).toMatch(/^Approved by Founder /);
+		// What still waits stays above what was decided.
+		expect(
+			[...list.children].map(
+				(item) => item.querySelector(".board-state")?.textContent,
+			),
+		).toEqual(["Waiting", "Approved"]);
 		await within(panel).findByText("approved a decision", { exact: false });
 		await faceCount("Working", "Pick a vendor", "1 decision");
 		// The note went to the case, and the card shows none of it.
@@ -855,6 +909,154 @@ describe("threads, loops, and decisions on every card", () => {
 		).toBeNull();
 	});
 
+	it("opens a card's thread over the card, with its subject on top and the way back", async () => {
+		const { api, agent, card, call, show, workspaceId } = await boot();
+		const me = await api<{ user: { id: string } }>("GET", "/v1/auth/session");
+		const scout = await agent("Scout", TALKER);
+		await card("Fix the invite bug");
+		await card("Another card");
+		await call(scout.secret, "board_thread_open", {
+			card: "B-1",
+			subject: "Which invite flow?",
+			text: "Is this the email flow or the link flow?",
+			mention: [`user:${me.user.id}`],
+		});
+		show("B-1");
+		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
+		// The tab says what is unread before it is opened.
+		const tab = await within(panel).findByRole("tab", { name: "Threads" });
+		await waitFor(() =>
+			expect(tab.textContent).toBe("Threads1 unread message"),
+		);
+		const threads = await cardTab(panel, "Threads");
+		const open = within(threads).getByRole("list", { name: "Open threads" });
+		expect(within(open).getByText("1 message")).toBeTruthy();
+		const row = within(open).getByRole("link", { name: "Which invite flow?" });
+		fireEvent.click(row);
+
+		// The thread takes the card's place: its subject on top, the card behind.
+		const thread = await within(panel).findByRole("region", {
+			name: "Thread T-1",
+		});
+		expect(window.location.hash).toBe(
+			boardCardHash(workspaceId, "B-1", "threads", "T-1"),
+		);
+		const subject = await within(thread).findByRole("heading", {
+			name: "Which invite flow?",
+		});
+		await waitFor(() => expect(document.activeElement).toBe(subject));
+		expect(within(panel).queryByRole("tab", { name: "Overview" })).toBeNull();
+		const messages = within(thread).getByRole("list", { name: "Messages" });
+		expect(
+			within(messages).getByText("Is this the email flow or the link flow?"),
+		).toBeTruthy();
+		fireEvent.click(
+			within(messages).getByRole("button", {
+				name: "Reply to Scout, message 1",
+			}),
+		);
+		const message = within(thread).getByLabelText("Message");
+		await waitFor(() => expect(document.activeElement).toBe(message));
+		fireEvent.change(message, { target: { value: "The link flow." } });
+		fireEvent.click(within(thread).getByRole("button", { name: "Send" }));
+		const sent = (await within(messages).findByText("The link flow.")).closest(
+			"li",
+		) as HTMLElement;
+		expect(within(sent).getByText(/^Replying to Scout/)).toBeTruthy();
+
+		// The way back names the card, and returns to the row that was opened.
+		const back = within(thread).getByRole("link", {
+			name: "Back to card B-1",
+		});
+		expect(back.textContent).toContain("Fix the invite bug");
+		fireEvent.click(back);
+		await waitFor(() =>
+			expect(
+				within(panel).queryByRole("region", { name: "Thread T-1" }),
+			).toBeNull(),
+		);
+		expect(window.location.hash).toBe(
+			boardCardHash(workspaceId, "B-1", "threads"),
+		);
+		expect(
+			within(panel)
+				.getByRole("tab", { name: "Threads" })
+				.getAttribute("aria-selected"),
+		).toBe("true");
+		await waitFor(() => expect(document.activeElement).toBe(row));
+		// Shown is read: the tab counts the open thread, not what is unread.
+		await waitFor(() =>
+			expect(
+				within(panel).getByRole("tab", { name: "Threads" }).textContent,
+			).toBe("Threads1 open thread"),
+		);
+
+		// An edit left open on the Overview does not hold the reader in a thread.
+		const overview = await cardTab(panel, "Overview");
+		fireEvent.click(within(overview).getByRole("button", { name: "Edit" }));
+		await within(overview).findByLabelText("Title");
+		await cardTab(panel, "Threads");
+
+		// A thread started on the card opens the same way.
+		fireEvent.click(
+			within(threads).getByRole("button", { name: "Start a thread" }),
+		);
+		const form = await within(threads).findByRole("form", {
+			name: "New thread on B-1",
+		});
+		fireEvent.change(within(form).getByLabelText("Subject"), {
+			target: { value: "Error copy" },
+		});
+		fireEvent.change(within(form).getByLabelText("Message"), {
+			target: { value: "Using the copy from the design doc." },
+		});
+		fireEvent.click(within(form).getByRole("button", { name: "Start thread" }));
+		const second = await within(panel).findByRole("region", {
+			name: "Thread T-2",
+		});
+		await within(second).findByRole("heading", { name: "Error copy" });
+		// Resolving it is said where the composer was, with the way to reopen.
+		fireEvent.click(within(second).getByRole("button", { name: "Resolve" }));
+		await within(second).findByRole("button", { name: "Reopen" });
+		expect(within(second).getByText(/^Resolved by Founder/)).toBeTruthy();
+		expect(within(second).queryByLabelText("Message")).toBeNull();
+
+		// Escape leaves the thread for its card, then the card for the board.
+		fireEvent.keyDown(second, { key: "Escape" });
+		await waitFor(() =>
+			expect(window.location.hash).toBe(
+				boardCardHash(workspaceId, "B-1", "threads"),
+			),
+		);
+		expect(
+			await within(threads).findByRole("list", { name: "Resolved threads" }),
+		).toBeTruthy();
+		// The edit is still open, and Escape does not close the card over it.
+		fireEvent.keyDown(panel, { key: "Escape" });
+		expect(window.location.hash).toBe(
+			boardCardHash(workspaceId, "B-1", "threads"),
+		);
+		await cardTab(panel, "Overview");
+		expect(within(overview).getByLabelText("Title")).toBeTruthy();
+		fireEvent.click(within(overview).getByRole("button", { name: "Cancel" }));
+		await within(overview).findByRole("button", { name: "Edit" });
+		fireEvent.keyDown(panel, { key: "Escape" });
+		await waitFor(() =>
+			expect(screen.queryByRole("dialog", { name: "Card B-1" })).toBeNull(),
+		);
+		expect(window.location.hash).toBe(boardHash(workspaceId));
+
+		// A thread opened in a card it is not about moves to the card it is about.
+		window.location.hash = boardCardHash(workspaceId, "B-2", "threads", "T-1");
+		await waitFor(() =>
+			expect(window.location.hash).toBe(
+				boardCardHash(workspaceId, "B-1", "threads", "T-1"),
+			),
+		);
+		const moved = await screen.findByRole("dialog", { name: "Card B-1" });
+		await within(moved).findByRole("heading", { name: "Which invite flow?" });
+	});
+
 	it("lists the loop runs about a card, and leads from a run to its card", async () => {
 		const { api, base, agent, card, show, workspaceId } = await boot();
 		await api("PUT", `/v1/workspaces/${workspaceId}/features`, {
@@ -887,10 +1089,11 @@ describe("threads, loops, and decisions on every card", () => {
 		show("B-1");
 		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
 		// With loops on, the card says how a run about it starts.
-		await within(panel).findByText(
+		const loops = await cardTab(panel, "Loops");
+		await within(loops).findByText(
 			/A loop starts one when it is sent an observation with work id B-1\./,
 		);
-		await within(panel).findByText("No decision has been asked on this card.");
+		await within(panel).findByText(/No decision has been asked on this card\./);
 
 		await api("POST", `${base}/loops/${loop.id}/observations`, {
 			eventId: "e1",
@@ -901,9 +1104,12 @@ describe("threads, loops, and decisions on every card", () => {
 			denominator: 1,
 			trigger: true,
 		});
-		const runs = await within(panel).findByRole("list", {
+		const runs = await within(loops).findByRole("list", {
 			name: "Loop runs about B-1",
 		});
+		expect(within(panel).getByRole("tab", { name: "Loops" }).textContent).toBe(
+			"Loops1 loop run",
+		);
 		const run = within(runs).getByRole("link", {
 			name: "Render quality: B-1 r1",
 		});
@@ -915,15 +1121,19 @@ describe("threads, loops, and decisions on every card", () => {
 		// The run's own card leads back, and shows the decision it waits for.
 		fireEvent.click(run);
 		const runPanel = await screen.findByRole("dialog", { name: "Card B-2" });
-		await within(runPanel).findByText(
+		const runLoops = await cardTab(runPanel, "Loops");
+		await within(runLoops).findByText(
 			/This card follows a run of Render quality\./,
 		);
 		expect(
-			within(runPanel).getByRole("link", { name: "B-1" }).getAttribute("href"),
+			within(runLoops).getByRole("link", { name: "B-1" }).getAttribute("href"),
 		).toBe(boardHash(workspaceId, "B-1"));
-		const waits = await within(runPanel).findByRole("list", {
-			name: "Decisions on B-2",
-		});
+		const waits = await within(await cardTab(runPanel, "Decisions")).findByRole(
+			"list",
+			{
+				name: "Decisions on B-2",
+			},
+		);
 		expect(
 			within(waits).getByRole("link", { name: "Open the decision" }),
 		).toBeTruthy();
@@ -1016,5 +1226,50 @@ describe("board helpers", () => {
 		expect(boardRouteCard("/%E0%A4%A")).toBeNull();
 		expect(boardHash("w 1", "B-3")).toBe("#/w/w%201/board/B-3");
 		expect(boardHash("w1")).toBe("#/w/w1/board");
+	});
+
+	it("reads the open card's tab, and the thread opened in it, from the address", () => {
+		expect(boardRoute("/B-12")).toMatchObject({
+			tab: "cards",
+			card: "B-12",
+			cardTab: "overview",
+			cardThread: null,
+		});
+		expect(boardRoute("/B-12/decisions")).toMatchObject({
+			card: "B-12",
+			cardTab: "decisions",
+		});
+		expect(boardRoute("/B-12/threads/t-7")).toMatchObject({
+			card: "B-12",
+			cardTab: "threads",
+			cardThread: "T-7",
+			thread: null,
+		});
+		// A thread is opened from the Threads tab only, and an unknown tab is the overview.
+		expect(boardRoute("/B-12/loops/T-7")).toMatchObject({
+			cardTab: "loops",
+			cardThread: null,
+		});
+		expect(boardRoute("/B-12/extra")).toMatchObject({
+			card: "B-12",
+			cardTab: "overview",
+		});
+		// The board's own Threads tab is not a card's.
+		expect(boardRoute("/threads/T-7")).toMatchObject({
+			tab: "threads",
+			card: null,
+			thread: "T-7",
+			cardThread: null,
+		});
+		expect(boardRoute("/decisions/cases/c1")).toMatchObject({
+			tab: "decisions",
+			card: null,
+			tail: "/cases/c1",
+		});
+		expect(boardCardHash("w1", "B-3")).toBe("#/w/w1/board/B-3");
+		expect(boardCardHash("w1", "B-3", "loops")).toBe("#/w/w1/board/B-3/loops");
+		expect(boardCardHash("w 1", "B-3", "threads", "T-2")).toBe(
+			"#/w/w%201/board/B-3/threads/T-2",
+		);
 	});
 });
