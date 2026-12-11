@@ -19,6 +19,7 @@ import {
 	LOOP_OBSERVATIONS_COLLECTION,
 	LOOP_RUNS_COLLECTION,
 } from "./loops/repository.js";
+import { FEEDS_COLLECTION } from "./mcp-events/feed.js";
 import { EVENTS_COLLECTION } from "./mcp-events/repository.js";
 import {
 	MONGO_SELECTION_TIMEOUT_MS,
@@ -64,6 +65,7 @@ export const GATEWAY_COLLECTIONS = [
 	// An agent's webhook holds the receiver's credentials: it goes with the agent.
 	AGENT_WEBHOOKS_COLLECTION,
 	EVENTS_COLLECTION,
+	FEEDS_COLLECTION,
 	"gateway_providers",
 	"gateway_proxies",
 	"gateway_bot_web_requests",

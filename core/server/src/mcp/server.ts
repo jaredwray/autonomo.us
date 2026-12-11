@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import {
 	AGENT_TOKEN_PERMISSIONS,
 	type AgentTokenPermission,
@@ -12,14 +13,51 @@ import { resourceMetadataUrl } from "../routes/oauth.js";
 import { ServiceError } from "../service-error.js";
 import type { WorkspaceStore } from "../workspaces/store.js";
 
-export const MCP_PROTOCOL_VERSIONS = [
+/**
+ * Versions whose every request says its own version and capabilities in
+ * `_meta`: there is no handshake and no session.
+ */
+export const MCP_MODERN_VERSIONS = ["2026-07-28"] as const;
+/** Versions that open with `initialize`. */
+export const MCP_LEGACY_VERSIONS = [
 	"2025-11-25",
 	"2025-06-18",
 	"2025-03-26",
 ] as const;
-const LATEST_PROTOCOL = MCP_PROTOCOL_VERSIONS[0];
+export const MCP_PROTOCOL_VERSIONS = [
+	...MCP_MODERN_VERSIONS,
+	...MCP_LEGACY_VERSIONS,
+] as const;
+const LATEST_LEGACY = MCP_LEGACY_VERSIONS[0];
+const isModern = (version: unknown) =>
+	(MCP_MODERN_VERSIONS as readonly unknown[]).includes(version);
 
-/** JSON-RPC 2.0 error codes, plus MCP's -32001 for missing grants. */
+/** The `_meta` keys the protocol reserves. */
+export const MCP_META = {
+	protocolVersion: "io.modelcontextprotocol/protocolVersion",
+	clientCapabilities: "io.modelcontextprotocol/clientCapabilities",
+	serverInfo: "io.modelcontextprotocol/serverInfo",
+	subscriptionId: "io.modelcontextprotocol/subscriptionId",
+} as const;
+/** The Events extension, as capabilities name it. */
+export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
+/** Requests whose `params.name` is mirrored in the `Mcp-Name` header. */
+const NAMED_METHODS = new Set([
+	"tools/call",
+	"events/poll",
+	"events/stream",
+	"events/subscribe",
+	"events/unsubscribe",
+]);
+/** Frames a stream holds for a client that is not reading, before it is cut off. */
+const STREAM_BACKLOG_BYTES = 1024 * 1024;
+/** How long a client may keep a list before asking again. */
+const LIST_TTL_MS = 60_000;
+
+/**
+ * JSON-RPC 2.0 error codes; -32001 for a missing grant, which earlier
+ * versions used; and the codes 2026-07-28 and its Events extension define.
+ */
 export const RPC = {
 	parse: -32700,
 	invalidRequest: -32600,
@@ -27,6 +65,13 @@ export const RPC = {
 	invalidParams: -32602,
 	internal: -32603,
 	forbidden: -32001,
+	headerMismatch: -32020,
+	unsupportedVersion: -32022,
+	notFound: -32023,
+	denied: -32024,
+	exhausted: -32025,
+	unsupported: -32026,
+	callback: -32027,
 } as const;
 
 export type JsonSchema = {
@@ -206,10 +251,27 @@ export class RpcError extends Error {
 	constructor(
 		readonly code: number,
 		message: string,
-		readonly data?: { reason: string },
+		readonly data?: Record<string, unknown>,
 	) {
 		super(message);
 	}
+}
+
+/** What a reply that stays open writes to. */
+export type McpStreamOut = {
+	/** Sends one notification on the stream. */
+	notify(method: string, params: Record<string, unknown>): void;
+	/** Aborts when the client hangs up. */
+	signal: AbortSignal;
+};
+/**
+ * A reply that stays open: `run` sends notifications, and what it resolves
+ * with is the result that ends the stream.
+ */
+export class McpStream {
+	constructor(
+		readonly run: (out: McpStreamOut) => Promise<Record<string, unknown>>,
+	) {}
 }
 
 /** Refuses a tool call when the agent's token lacks `permission`. */
@@ -227,7 +289,13 @@ export function requireGrant(
 export type McpRouteOptions = {
 	toolSets: McpToolSet[];
 	events?: {
-		handle(agent: McpAgent, method: string, params: unknown): Promise<unknown>;
+		/** `modern`: the request carried its own version, 2026-07-28 or later. */
+		handle(
+			agent: McpAgent,
+			method: string,
+			params: unknown,
+			modern: boolean,
+		): Promise<unknown>;
 	};
 	agentTokens: AgentTokenStore;
 	/** Access tokens of apps that signed in to an agent with OAuth. */
@@ -242,9 +310,11 @@ export type McpRouteOptions = {
 };
 
 /**
- * Streamable HTTP MCP in stateless mode on POST /mcp: one JSON-RPC message
- * per request, one JSON response. See docs/SYNAPSE.md §9. Each part of the
- * gateway that agents can use contributes a tool set.
+ * Streamable HTTP MCP on POST /mcp: one JSON-RPC message per request, and one
+ * JSON response or one stream. It serves 2026-07-28, where every request
+ * carries its version in `_meta`, and the versions that open with
+ * `initialize`; neither keeps a session. See docs/SYNAPSE.md §9. Each part of
+ * the gateway that agents can use contributes a tool set.
  */
 export async function mcpRoutes(
 	server: FastifyInstance,
@@ -324,33 +394,89 @@ export async function mcpRoutes(
 		}
 	};
 
+	const serverInfo = { name: "autonomo.us", version: options.version };
+	const instructions = async (agent: McpAgent) =>
+		(await offered(agent)).map((set) => set.instructions).join("\n");
+	/** A result as 2026-07-28 shapes it: its type, and who answered. */
+	const complete = (result: Record<string, unknown>) => ({
+		resultType: "complete",
+		...result,
+		_meta: {
+			...(result._meta as Record<string, unknown> | undefined),
+			[MCP_META.serverInfo]: serverInfo,
+		},
+	});
+
+	/**
+	 * `subscriptions/listen` opens a stream of list-change notifications. The
+	 * tools and event types here change only with a deployment, so none is
+	 * honored: the stream says so in its acknowledgement and ends.
+	 */
+	const listen = (params: unknown) => {
+		const filter = (params as { notifications?: unknown } | undefined)
+			?.notifications;
+		if (
+			filter !== undefined &&
+			(filter === null || typeof filter !== "object" || Array.isArray(filter))
+		)
+			throw new RpcError(RPC.invalidParams, "notifications must be an object.");
+		return new McpStream(async (out) => {
+			out.notify("notifications/subscriptions/acknowledged", {
+				notifications: {},
+			});
+			return {};
+		});
+	};
+
 	const dispatch = async (
 		agent: McpAgent,
 		method: string,
 		params: unknown,
 		context: McpCallContext,
-	) => {
+		modern: boolean,
+	): Promise<unknown> => {
 		switch (method) {
 			case "initialize": {
 				const requested = (params as { protocolVersion?: unknown } | undefined)
 					?.protocolVersion;
 				return {
-					protocolVersion: (
-						MCP_PROTOCOL_VERSIONS as readonly unknown[]
-					).includes(requested)
+					protocolVersion: (MCP_LEGACY_VERSIONS as readonly unknown[]).includes(
+						requested,
+					)
 						? requested
-						: LATEST_PROTOCOL,
+						: LATEST_LEGACY,
 					capabilities: {
 						tools: { listChanged: false },
 						...(options.events ? { events: {} } : {}),
 					},
-					serverInfo: { name: "autonomo.us", version: options.version },
-					instructions: (await offered(agent))
-						.map((set) => set.instructions)
-						.join("\n"),
+					serverInfo,
+					instructions: await instructions(agent),
 				};
 			}
+			case "server/discover":
+				return {
+					supportedVersions: [...MCP_PROTOCOL_VERSIONS],
+					capabilities: {
+						tools: {},
+						...(options.events
+							? {
+									extensions: { [EVENTS_EXTENSION]: {} },
+									// The key the extension's design sketch used, which
+									// deployed clients still read.
+									events: {},
+								}
+							: {}),
+					},
+					instructions: await instructions(agent),
+					// The tool sets offered depend on the agent.
+					ttlMs: LIST_TTL_MS,
+					cacheScope: "private",
+				};
+			case "subscriptions/listen":
+				return listen(params);
 			case "events/list":
+			case "events/poll":
+			case "events/stream":
 			case "events/subscribe":
 			case "events/unsubscribe":
 				if (!options.events)
@@ -358,20 +484,74 @@ export async function mcpRoutes(
 						RPC.methodNotFound,
 						"Events are unavailable on this deployment.",
 					);
-				return options.events.handle(agent, method, params);
+				return options.events.handle(agent, method, params, modern);
 			case "ping":
+				// 2026-07-28 has no ping: every request stands alone.
+				if (modern) break;
 				return {};
 			case "tools/list":
 				requireGrant(agent, "mcp:read");
 				return {
 					tools: (await offered(agent)).flatMap((set) => set.tools),
+					...(modern ? { ttlMs: LIST_TTL_MS, cacheScope: "private" } : {}),
 				};
 			case "tools/call":
 				requireGrant(agent, "mcp:call");
 				return callTool(agent, params, context);
-			default:
-				throw new RpcError(RPC.methodNotFound, `Method not found: ${method}`);
 		}
+		throw new RpcError(RPC.methodNotFound, `Method not found: ${method}`);
+	};
+
+	/**
+	 * Why a 2026-07-28 request is malformed, or null. Its version and
+	 * capabilities are in `_meta`, and the headers that mirror the body for
+	 * intermediaries must say the same as the body.
+	 */
+	const modernProblem = (
+		request: FastifyRequest,
+		message: Record<string, unknown>,
+	): { code: number; message: string } | null => {
+		const { id, method } = message;
+		const params = (message.params ?? {}) as Record<string, unknown>;
+		const meta = (
+			params && typeof params === "object" ? params._meta : undefined
+		) as Record<string, unknown> | undefined;
+		const invalid = (text: string) => ({
+			code: RPC.invalidParams,
+			message: text,
+		});
+		const mismatch = (text: string) => ({
+			code: RPC.headerMismatch,
+			message: `Header mismatch: ${text}`,
+		});
+		if (id === null)
+			return { code: RPC.invalidRequest, message: "Invalid Request: bad id." };
+		const version = meta?.[MCP_META.protocolVersion];
+		if (typeof version !== "string")
+			return invalid(`_meta["${MCP_META.protocolVersion}"] is required.`);
+		const capabilities = meta?.[MCP_META.clientCapabilities];
+		if (
+			!capabilities ||
+			typeof capabilities !== "object" ||
+			Array.isArray(capabilities)
+		)
+			return invalid(`_meta["${MCP_META.clientCapabilities}"] is required.`);
+		if (request.headers["mcp-protocol-version"] !== version)
+			return mismatch(
+				"the MCP-Protocol-Version header must match the version in _meta.",
+			);
+		if (request.headers["mcp-method"] !== method)
+			return mismatch("the Mcp-Method header must match the method.");
+		if (NAMED_METHODS.has(method as string)) {
+			const header = request.headers["mcp-name"];
+			const name = typeof header === "string" ? headerValue(header) : undefined;
+			if (
+				name === undefined ||
+				(typeof params.name === "string" && params.name !== name)
+			)
+				return mismatch("the Mcp-Name header must match params.name.");
+		}
+		return null;
 	};
 
 	/**
@@ -471,7 +651,7 @@ export async function mcpRoutes(
 		id: unknown,
 		code: number,
 		message: string,
-		data?: { reason: string },
+		data?: Record<string, unknown>,
 	) =>
 		reply.code(status).send({
 			jsonrpc: "2.0",
@@ -551,24 +731,139 @@ export async function mcpRoutes(
 				RPC.invalidRequest,
 				"Invalid Request: bad id.",
 			);
+		// The version a request asks for is in its `_meta`; a client that opened
+		// with `initialize` names it in a header, or not at all. `initialize`
+		// itself negotiates in its params.
+		const meta =
+			params && typeof params === "object"
+				? (params as { _meta?: unknown })._meta
+				: undefined;
+		const asked =
+			(meta && typeof meta === "object"
+				? (meta as Record<string, unknown>)[MCP_META.protocolVersion]
+				: undefined) ?? request.headers["mcp-protocol-version"];
+		const modern =
+			method !== "initialize" &&
+			(isModern(asked) ||
+				method === "server/discover" ||
+				method === "subscriptions/listen");
+		if (
+			method !== "initialize" &&
+			typeof asked === "string" &&
+			!(MCP_PROTOCOL_VERSIONS as readonly string[]).includes(asked)
+		)
+			return rpcError(
+				reply,
+				400,
+				id,
+				RPC.unsupportedVersion,
+				"Unsupported protocol version",
+				{
+					supported: [...MCP_PROTOCOL_VERSIONS],
+					requested: asked.slice(0, 64),
+				},
+			);
+		if (modern) {
+			const problem = modernProblem(
+				request,
+				message as Record<string, unknown>,
+			);
+			if (problem)
+				return rpcError(reply, 400, id, problem.code, problem.message);
+		}
 		// A client that hangs up stops a tool that is still waiting on the network.
 		const closed = new AbortController();
 		reply.raw.once("close", () => {
 			if (!reply.raw.writableFinished) closed.abort();
 		});
 		try {
-			const result = await dispatch(agent, method, params, {
-				signal: closed.signal,
-				origin: options.origin(request),
+			const result = await dispatch(
+				agent,
+				method,
+				params,
+				{ signal: closed.signal, origin: options.origin(request) },
+				modern,
+			);
+			if (!(result instanceof McpStream))
+				return reply.send({
+					jsonrpc: "2.0",
+					id,
+					result: modern ? complete(result as Record<string, unknown>) : result,
+				});
+			// A stream: each notification names the request that opened it, and
+			// the result that ends it is the request's response.
+			const body = new PassThrough();
+			const tag = (value: Record<string, unknown>) => ({
+				...value,
+				_meta: {
+					...(value._meta as Record<string, unknown> | undefined),
+					[MCP_META.subscriptionId]: id,
+				},
 			});
-			return reply.send({ jsonrpc: "2.0", id, result });
+			const write = (frame: Record<string, unknown>) => {
+				if (closed.signal.aborted || body.writableEnded) return;
+				// A client that reads slower than frames are written is cut off
+				// rather than buffered for: it opens another stream with its cursor.
+				if (body.writableLength + body.readableLength > STREAM_BACKLOG_BYTES) {
+					closed.abort();
+					body.destroy();
+					return;
+				}
+				body.write(
+					`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n\n`,
+				);
+			};
+			void result
+				.run({
+					signal: closed.signal,
+					notify: (name, value) => write({ method: name, params: tag(value) }),
+				})
+				.then(
+					(last) => write({ id, result: tag(modern ? complete(last) : last) }),
+					(error) => request.log.error(error),
+				)
+				.finally(() => {
+					if (!body.destroyed) body.end();
+				});
+			return (
+				reply
+					.header("content-type", "text/event-stream")
+					// Keeps a proxy from holding events back in a buffer.
+					.header("x-accel-buffering", "no")
+					// A stream's connection is not kept for another request: one that
+					// ends while the gateway shuts down would hold the shutdown up.
+					.header("connection", "close")
+					.send(body)
+			);
 		} catch (error) {
+			// 2026-07-28 answers an unknown method with 404, so a client can tell
+			// this endpoint from one that speaks an earlier version.
+			const status =
+				modern && error instanceof RpcError && error.code === RPC.methodNotFound
+					? 404
+					: 200;
 			if (error instanceof RpcError)
-				return rpcError(reply, 200, id, error.code, error.message, error.data);
+				return rpcError(
+					reply,
+					status,
+					id,
+					error.code,
+					error.message,
+					error.data,
+				);
 			if (error instanceof ServiceError)
 				return rpcError(reply, 200, id, RPC.internal, error.message);
 			request.log.error(error);
 			return rpcError(reply, 200, id, RPC.internal, "Internal error.");
 		}
 	});
+}
+
+/**
+ * A mirrored header's value: as it is, or decoded when it was sent as
+ * `=?base64?…?=` because it does not fit a header.
+ */
+function headerValue(raw: string): string {
+	const match = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/.exec(raw);
+	return match ? Buffer.from(match[1], "base64").toString("utf8") : raw;
 }

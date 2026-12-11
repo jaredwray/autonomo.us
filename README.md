@@ -734,6 +734,29 @@ omitted it is `standard`. A webhook made before a group
 existed keeps the groups it chose. Webhooks live in `gateway_agent_webhooks`;
 without MongoDB they last until restart.
 
+#### Events an agent subscribes to over MCP
+
+An agent's own MCP client can ask for the same events without anyone setting
+up a webhook: `POST /mcp` implements the MCP
+[Events extension](https://modelcontextprotocol.io/extensions/events/overview).
+`events/list` names the event types the agent's grants cover, and the client
+takes them one of three ways: `events/poll` (ask again with the cursor it was
+given), `events/stream` (an open stream that pushes each event), or
+`events/subscribe` (signed POSTs to a callback URL the client names, for up to
+24 hours per refresh). An agent can have a webhook and MCP subscriptions at
+once; both are told of the same occurrence.
+
+```bash
+curl -X POST http://localhost:3000/mcp \
+  -H "authorization: Bearer agt_…" -H "content-type: application/json" \
+  -H "mcp-protocol-version: 2026-07-28" -H "mcp-method: events/poll" -H "mcp-name: card.assigned" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"events/poll","params":{"name":"card.assigned","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Events need MongoDB and the Node server. The gateway records an agent's events
+only while one of its clients listens, so the first call starts from now. See
+[MCP Events](docs/MCP-EVENTS.md) for the catalog, cursors, delivery, and limits.
+
 ### Synapse
 
 Synapse is the gateway's long-term memory for agents and the team: a
@@ -764,9 +787,13 @@ members read and write their workspaces' spaces, and read `global`, from the
 in their workspace, read `global`, and never change it or decide proposals.
 
 Agents use Synapse over MCP. `POST /mcp` speaks Streamable HTTP in stateless
-mode (one JSON-RPC message per request, JSON responses, no sessions) and
+mode (one JSON-RPC message per request, no sessions) and
 accepts agents only: an agent token, or the access token of an app that
-[signed in with OAuth](#agents-that-sign-in-with-oauth). `initialize` returns short instructions (search
+[signed in with OAuth](#agents-that-sign-in-with-oauth). It serves MCP
+2026-07-28, where each request carries its version in `params._meta` and
+`server/discover` describes the server, and the earlier versions that open
+with `initialize` (2025-11-25, 2025-06-18, 2025-03-26). `initialize` and
+`server/discover` return short instructions (search
 before you write, one note per thing, link first mentions, dates as
 `YYYY-MM-DD`, log what you did); the tools are `synapse_search`, `synapse_read`,
 `synapse_create`, `synapse_update`, `synapse_append`, `synapse_delete`, `synapse_log`,

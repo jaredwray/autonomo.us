@@ -6,7 +6,10 @@ import type {
 	WebhookTransport,
 } from "../src/agent-webhooks/delivery.js";
 import { MemoryAgentWebhookRepository } from "../src/agent-webhooks/repository.js";
-import { AgentWebhooks } from "../src/agent-webhooks/webhooks.js";
+import {
+	type AgentEventFeed,
+	AgentWebhooks,
+} from "../src/agent-webhooks/webhooks.js";
 
 const WORKSPACE = randomUUID();
 
@@ -34,6 +37,7 @@ function setUp(options: {
 	transport?: WebhookTransport;
 	resolver?: () => Promise<Array<{ address: string; family: 4 | 6 }>>;
 	log?: (message: string, details: Record<string, unknown>) => void;
+	feed?: AgentEventFeed;
 }) {
 	const sent: WebhookRequest[] = [];
 	const transport =
@@ -73,11 +77,58 @@ function setUp(options: {
 		timing: { gapMs: 10, retryDelaysMs: [10] },
 		timeoutMs: 200,
 		log: options.log,
+		feed: options.feed,
 	});
 	return { webhooks, repository, sent };
 }
 
 describe("agent webhook delivery in process", () => {
+	it("offers an event to MCP clients even when webhook storage fails, and to a webhook when the feed fails", async () => {
+		const published: string[] = [];
+		let feedFails = false;
+		const repository = new MemoryAgentWebhookRepository();
+		const { webhooks, sent } = setUp({
+			repository,
+			feed: {
+				publish: async (_workspaceId, _agentId, notice) => {
+					if (feedFails) throw new Error("feed storage is away");
+					published.push(notice.key);
+				},
+				listeners: async () => [],
+			},
+		});
+		try {
+			const agentId = randomUUID();
+			await webhooks.create(
+				WORKSPACE,
+				agentId,
+				{ url: "https://hooks.example.com/x", events: ["proposals"] },
+				"Producer",
+			);
+			const active = repository.active.bind(repository);
+			repository.active = async () => {
+				throw new Error("webhook storage is away");
+			};
+			const first = decided(agentId);
+			// The failure is still the source's to retry.
+			await expect(
+				webhooks.onProposalDecided(WORKSPACE, first),
+			).rejects.toThrow("webhook storage is away");
+			expect(published).toEqual([`proposal:${first.id}`]);
+
+			repository.active = active;
+			feedFails = true;
+			const second = decided(agentId);
+			await expect(
+				webhooks.onProposalDecided(WORKSPACE, second),
+			).rejects.toThrow("feed storage is away");
+			await vi.waitFor(() => expect(sent).toHaveLength(1));
+			expect(sent[0].body).toContain(second.id);
+		} finally {
+			await webhooks.close();
+		}
+	});
+
 	it("sends metadata-only organization wakeups and rechecks the assignment before delivery", async () => {
 		let authorized = true;
 		const { webhooks, sent } = setUp({

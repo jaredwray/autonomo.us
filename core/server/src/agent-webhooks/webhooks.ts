@@ -72,7 +72,24 @@ export type AgentNoticeFor = (
 	agentId: string,
 ) => AgentNotice | null | Promise<AgentNotice | null>;
 
+/**
+ * Where else an agent's events go: its MCP clients, which listen whether or
+ * not the agent has a webhook. Every event a webhook could report is offered
+ * here too.
+ */
+export type AgentEventFeed = {
+	publish(
+		workspaceId: string,
+		agentId: string,
+		notice: AgentNotice,
+	): Promise<void>;
+	/** Agents with a client that listens: of one workspace, or of every workspace. */
+	listeners(workspaceId: string | null): Promise<string[]>;
+};
+
 export type AgentWebhooksOptions = {
+	/** MCP Events, where the deployment offers them. */
+	feed?: AgentEventFeed;
 	mayDeliverLoopAssignment?(
 		workspaceId: string,
 		agentId: string,
@@ -398,11 +415,61 @@ export class AgentWebhooks {
 		agentId: string,
 		notice: AgentNotice,
 	) {
-		const [webhook] = await this.options.repository.active(workspaceId, [
-			agentId,
+		// Each way of telling the agent is tried whatever becomes of the other;
+		// a failure of either is still the source's to retry.
+		const [queued, published] = await Promise.allSettled([
+			(async () => {
+				const [webhook] = await this.options.repository.active(workspaceId, [
+					agentId,
+				]);
+				if (webhook && wants(webhook, agentWakeEventGroup(notice.event)))
+					await this.enqueue(webhook, notice.event, notice.key);
+			})(),
+			this.options.feed?.publish(workspaceId, agentId, notice),
 		]);
-		if (webhook && wants(webhook, agentWakeEventGroup(notice.event)))
-			await this.enqueue(webhook, notice.event, notice.key);
+		if (queued.status === "rejected") throw queued.reason;
+		if (published.status === "rejected") throw published.reason;
+	}
+
+	/**
+	 * Offers an event to the MCP clients of these agents, or of every agent
+	 * when none are named, where a client listens. One agent's trouble never
+	 * keeps the event from the others, or from a webhook.
+	 */
+	private async feedFor(
+		workspaceId: string | null,
+		agentIds: readonly string[] | null,
+		notice: AgentNoticeFor,
+	): Promise<void> {
+		const { feed } = this.options;
+		if (!feed) return;
+		let listening: string[];
+		try {
+			listening = await feed.listeners(workspaceId);
+		} catch (error) {
+			this.options.log?.("Agent events could not be recorded.", { error });
+			return;
+		}
+		await Promise.all(
+			listening
+				.filter((agentId) => !agentIds || agentIds.includes(agentId))
+				.map(async (agentId) => {
+					try {
+						const made = await notice(agentId);
+						if (!made) return;
+						const own =
+							workspaceId ??
+							(await this.options.agents.find(agentId))?.workspaceId ??
+							(await this.options.workspaces.defaultWorkspaceId());
+						await feed.publish(own, agentId, made);
+					} catch (error) {
+						this.options.log?.("An agent event could not be recorded.", {
+							error,
+							agentId,
+						});
+					}
+				}),
+		);
 	}
 
 	onOrganizationNotice(
@@ -451,13 +518,8 @@ export class AgentWebhooks {
 	): Promise<void> {
 		if (proposal.author.kind !== "agent" || proposal.status === "pending")
 			return;
-		const [webhook] = await this.options.repository.active(workspaceId, [
-			proposal.author.id,
-		]);
-		if (!webhook || !wants(webhook, "proposals")) return;
-		await this.enqueue(
-			webhook,
-			{
+		await this.targetedNotice(workspaceId, proposal.author.id, {
+			event: {
 				type: "proposal.decided",
 				at: proposal.decidedAt ?? this.at(),
 				proposalId: proposal.id,
@@ -466,8 +528,8 @@ export class AgentWebhooks {
 				status: proposal.status,
 				decidedBy: proposal.decidedBy?.name ?? "A workspace admin",
 			},
-			`proposal:${proposal.id}`,
-		);
+			key: `proposal:${proposal.id}`,
+		});
 	}
 
 	/**
@@ -482,10 +544,12 @@ export class AgentWebhooks {
 	): Promise<void> {
 		const ids = [...new Set(agentIds)];
 		if (!ids.length) return;
-		await this.queueFor(
-			await this.options.repository.active(workspaceId, ids),
-			notice,
-		);
+		await Promise.all([
+			this.options.repository
+				.active(workspaceId, ids)
+				.then((webhooks) => this.queueFor(webhooks, notice)),
+			this.feedFor(workspaceId, ids, notice),
+		]);
 	}
 
 	/**
@@ -497,10 +561,12 @@ export class AgentWebhooks {
 		group: AgentWebhookEventGroup,
 		notice: AgentNoticeFor,
 	): Promise<void> {
-		await this.queueFor(
-			await this.options.repository.subscribed(workspaceId, group),
-			notice,
-		);
+		await Promise.all([
+			this.options.repository
+				.subscribed(workspaceId, group)
+				.then((webhooks) => this.queueFor(webhooks, notice)),
+			this.feedFor(workspaceId, null, notice),
+		]);
 	}
 
 	/** One agent's trouble never keeps the event from the others. */
