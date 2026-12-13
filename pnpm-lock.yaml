@@ -6,7 +6,7 @@ settings:
 
 overrides:
   undici: '>=7.30.5 <8'
-  miniflare>ws: '>=8.23.0 <9'
+  miniflare>ws: 8.23.1
 
 importers:
 
@@ -2335,8 +2335,8 @@ packages:
       '@cloudflare/workers-types':
         optional: true
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3740,7 +3740,7 @@ snapshots:
       sharp: 0.35.5(@types/node@25.6.0)
       undici: 7.30.5
       workerd: 1.20261019.1
-      ws: 8.23.0
+      ws: 8.23.1
       youch: 4.1.0-beta.10
     transitivePeerDependencies:
       - '@types/node'
@@ -4202,7 +4202,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  ws@8.23.0: {}
+  ws@8.23.1: {}
 
   xml-name-validator@5.0.0: {}
 
