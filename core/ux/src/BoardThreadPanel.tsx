@@ -11,7 +11,7 @@ import {
 	markBoardThreadRead,
 	postBoardThreadMessage,
 } from "./api.js";
-import { Avatar, AvatarStack, assigneeValue, Who } from "./BoardWho.js";
+import { Avatar, AvatarStack, assigneeValue } from "./BoardWho.js";
 import { boardCardHash, boardHash } from "./board-route.js";
 import { ago, dateTime, plural } from "./dashboard-format.js";
 import { Icon } from "./Icons.js";

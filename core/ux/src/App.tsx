@@ -742,11 +742,7 @@ export function App() {
 						{shown === "organization" ? (
 							<OrganizationView workspace={selected} route={route.rest} />
 						) : shown === "board" ? (
-							<BoardView
-								user={user}
-								workspace={selected}
-								route={route.rest}
-							/>
+							<BoardView user={user} workspace={selected} route={route.rest} />
 						) : shown === "models" ? (
 							<ModelsView workspace={selected} />
 						) : shown === "proxies" ? (
