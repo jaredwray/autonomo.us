@@ -5,10 +5,8 @@ import {
 	type BoardCard,
 	type BoardCardDecision,
 	type BoardCardLoop,
-	type BoardCardSummary,
 	type BoardThread,
 	type BoardThreadSummary,
-	boardCardNumber,
 } from "@autonomo.us/common";
 import {
 	type ReactNode,
@@ -20,8 +18,7 @@ import {
 import { askBoardCardDecision } from "./api.js";
 import { NewThreadForm } from "./BoardThreadForm.js";
 import { AvatarStack, Who } from "./BoardWho.js";
-import { cardStatus } from "./board-columns.js";
-import { boardCardHash, boardHash } from "./board-route.js";
+import { boardCardHash } from "./board-route.js";
 import { ago, dateTime, plural } from "./dashboard-format.js";
 import { Icon } from "./Icons.js";
 import { loopLink } from "./loops-state.js";
@@ -98,7 +95,7 @@ export function PaneEmpty({
 	icon,
 	children,
 }: {
-	icon: "thread" | "decision" | "loop" | "code";
+	icon: "thread" | "decision" | "code";
 	children: ReactNode;
 }) {
 	return (
@@ -285,18 +282,6 @@ export function CardThreads({
 	);
 }
 
-/** Where a loop run stands, in a few words. */
-export function loopRunStatus(run: BoardCardSummary): string {
-	const loop = run.loop;
-	if (!loop) return "";
-	if (loop.status === "completed") return "Passed";
-	if (loop.status === "failed") return "Failed verification";
-	if (loop.status === "changes_requested") return "Changes requested";
-	return loop.step
-		? `Step ${loop.step.index} of ${loop.step.of}: ${loop.step.name}`
-		: "In progress";
-}
-
 /** A run's steps as a track: those behind it, the one it is at, those ahead. */
 export function StepTrack({ loop }: { loop: BoardCardLoop }) {
 	const step = loop.step;
@@ -317,119 +302,6 @@ export function StepTrack({ loop }: { loop: BoardCardLoop }) {
 				/>
 			))}
 		</span>
-	);
-}
-
-/** How a run's status reads on a pill. */
-const runTone = (loop: BoardCardLoop | undefined) =>
-	loop?.status === "completed"
-		? "good"
-		: loop?.status === "failed" || loop?.status === "changes_requested"
-			? "attention"
-			: "open";
-
-/**
- * The loops a card is in: the run it follows, when it is a run's card, and
- * the runs about it, which are those whose work id is the card's id.
- */
-export function CardLoops({
-	workspace,
-	card,
-	runs,
-	loopsOn,
-}: {
-	workspace: string;
-	card: BoardCard;
-	/** The cards of the runs about this card, or null until they are read. */
-	runs: BoardCardSummary[] | null;
-	/** Whether the workspace has loops on. */
-	loopsOn: boolean;
-}) {
-	const id = card.id;
-	const loop = card.loop;
-	const now = Date.now();
-	// A run about another card says so, and leads to it.
-	const about =
-		loop && boardCardNumber(loop.workId) !== null
-			? `B-${boardCardNumber(loop.workId)}`
-			: null;
-	return (
-		<section aria-labelledby="board-loops-heading" className="board-pane">
-			<PaneHead id="board-loops-heading" title="Loops">
-				A loop watches a metric and, when it calls for work, starts a run: a
-				decision, the work, and its verification.
-			</PaneHead>
-			{loop && (
-				<div className="board-run-card following">
-					<div className="board-link-head">
-						<p className="board-link-title">
-							<a href={loopLink(workspace, loop.loopId)}>{loop.loopName}</a>
-						</p>
-						<span className={`board-state ${runTone(loop)}`}>
-							{loop.status === "active"
-								? "In progress"
-								: loopRunStatus({ ...card, loop })}
-						</span>
-					</div>
-					<StepTrack loop={loop} />
-					{loop.step && loop.status === "active" && (
-						<p className="board-run-step">
-							Step {loop.step.index} of {loop.step.of}: {loop.step.name}
-						</p>
-					)}
-					<p className="card-note">
-						This card follows a run of {loop.loopName}. Its step is on the
-						Overview tab.
-						{about && about !== id && (
-							<>
-								{" "}
-								The run is about card{" "}
-								<a href={boardHash(workspace, about)}>{about}</a>.
-							</>
-						)}
-					</p>
-				</div>
-			)}
-			{runs && runs.length > 0 && (
-				<>
-					<h4 className="board-group">
-						Runs about this card{" "}
-						<span className="board-count">{runs.length}</span>
-					</h4>
-					<ul className="board-card-links" aria-label={`Loop runs about ${id}`}>
-						{runs.map((run) => (
-							<li key={run.id} className="board-run-card">
-								<div className="board-link-head">
-									<p className="board-link-title">
-										<a href={boardHash(workspace, run.id)}>{run.title}</a>
-									</p>
-									<span className={`board-state ${runTone(run.loop)}`}>
-										{loopRunStatus(run)}
-									</span>
-								</div>
-								{run.loop && <StepTrack loop={run.loop} />}
-								<p className="board-thread-facts">
-									<span className="board-card-id">{run.id}</span>
-									{run.assignee && <Who actor={run.assignee} />}
-									<span>{cardStatus(run, now)}</span>
-								</p>
-								<span className="board-row-arrow">
-									<Icon name="forward" />
-								</span>
-							</li>
-						))}
-					</ul>
-				</>
-			)}
-			{runs && runs.length === 0 && !loop && (
-				<PaneEmpty icon="loop">
-					No loop run is about this card.{" "}
-					{loopsOn
-						? `A loop starts one when it is sent an observation with work id ${id}.`
-						: "Loops are off for this workspace."}
-				</PaneEmpty>
-			)}
-		</section>
 	);
 }
 

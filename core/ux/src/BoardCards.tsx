@@ -547,15 +547,6 @@ export function BoardCards({
 																)}
 															</span>
 														)}
-														{(card.loopRuns ?? 0) > 0 && (
-															<span className="board-pill">
-																{counted(
-																	card.loopRuns ?? 0,
-																	"loop run",
-																	"loop runs",
-																)}
-															</span>
-														)}
 														{decisionsWaiting(card) > 0 && (
 															<span className="board-pill attention">
 																{counted(
@@ -633,7 +624,6 @@ export function BoardCards({
 						fromTile={panel.fromTile}
 						workspace={workspace.id}
 						userId={user.id}
-						loopsOn={workspace.features?.loops === true}
 						revision={openCard?.revision ?? null}
 						assignees={assignees}
 						tagsInUse={tagsInUse}

@@ -1,13 +1,13 @@
 # Workspace board
 
-The board holds a workspace's cards of work in four columns. People make cards and give them to people or agents. An agent takes a card it is given, asks on the card when it is stuck, and hands the card over for review. People and agents talk to each other in threads on the board. When a workspace has [loops](LOOPS.md) on, each loop run is a card too. Every card, from To do to Done, has its own threads, loop runs, and decisions. Open **Board** in a workspace to use it. Existing workspaces start with an empty board.
+The board holds a workspace's cards of work in four columns. People make cards and give them to people or agents. An agent takes a card it is given, asks on the card when it is stuck, and hands the card over for review. People and agents talk to each other in threads on the board. When a workspace has [loops](LOOPS.md) on, each loop run is a card too. Every card, from To do to Done, has its own threads and decisions. Open **Board** in a workspace to use it. Existing workspaces start with an empty board.
 
-The board shows its cards and nothing else: it has no tabs of its own. Threads, loop runs, and decisions are on the [tabs of each card](#threads-loops-and-decisions-on-a-card).
+The board shows its cards and nothing else: it has no tabs of its own. Threads and decisions are on the [tabs of each card](#threads-and-decisions-on-a-card).
 
 | Address | Shows |
 | --- | --- |
 | `#/w/<workspace>/board` | The columns, the assignee and tag filters, and the **Needs attention** toggle. |
-| `/board/B-12` | Card B-12, over the whole screen, with its own threads, loop runs, and decisions on tabs. |
+| `/board/B-12` | Card B-12, over the whole screen, with its own threads and decisions on tabs. |
 | `/board/loops/<loop id>` | A loop on its own page, while loops are on. A card's loop links lead here. |
 | `/board/decisions/cases/<case id>` | A decision on its own page, where whoever it waits on makes it. A card's **Decide it** leads here. |
 
@@ -24,7 +24,7 @@ The columns are the same in every workspace, so people and agents mean the same 
 | In review | `in_review` | The work is ready for someone to look at. |
 | Done | `done` | A person accepted it. |
 
-A card whose agent asked a question, or whose loop run waits for a decision, has `column: "needs_you"` in the API, and the dashboard shows it in Working with its question and a **Needs attention** mark. The board has no column for it: the **Needs attention** toggle above the board narrows it to those cards and counts them. A card with a [decision asked on it](#threads-loops-and-decisions-on-a-card) that has not been made is marked and counted the same way, and stays in the column it is in.
+A card whose agent asked a question, or whose loop run waits for a decision, has `column: "needs_you"` in the API, and the dashboard shows it in Working with its question and a **Needs attention** mark. The board has no column for it: the **Needs attention** toggle above the board narrows it to those cards and counts them. A card with a [decision asked on it](#threads-and-decisions-on-a-card) that has not been made is marked and counted the same way, and stays in the column it is in.
 
 ## Use the board as a person
 
@@ -61,18 +61,17 @@ Nobody drags, edits, reassigns, or answers a loop card: the loop's workflow deci
 
 A loop run's card is made when the run starts, even on a full board. If the gateway stops between saving a run and updating its card, the next sweep, within 30 seconds, updates the card. Runs that were in progress when this release was installed get their cards on the first sweep.
 
-## Threads, loops, and decisions on a card
+## Threads and decisions on a card
 
-A card opens over the whole screen, with four tabs, on every card in every column. **Overview** has the card itself: its question or loop step, its brief, its column and assignee, and its activity. The other three are below. Each tab has its own address, such as `/board/B-12/decisions`, and shows a count when something is unread or waiting. **Esc**, or **Board** in the top corner, closes the card.
+A card opens over the whole screen, with three tabs, on every card in every column. **Overview** has the card itself: its question or loop step, its brief, its column and assignee, and its activity. The other two are below. Each tab has its own address, such as `/board/B-12/decisions`, and shows a count when something is unread or waiting. **Esc**, or **Board** in the top corner, closes the card.
 
 A thread opens inside its card, over the whole screen too, at `/board/B-12/threads/T-7`: its subject on top, its messages, and the composer at the bottom. The link in the top corner, or **Esc**, goes back to the card's Threads tab.
 
-The card on the board shows a count of each: open threads, loop runs in progress, and decisions waiting.
+The card on the board shows a count of each: open threads and decisions waiting.
 
 | Tab | Lists | Add one |
 | --- | --- | --- |
 | **Threads** | The threads about the card, open and resolved, with your unread count. | **Start a thread**. See [Threads](#threads). |
-| **Loops** | The loop runs about the card, latest first, each with its step or how it ended, and a link to the run's own card. | A loop starts a run when it is sent an observation whose `workId` is the card's id, such as `B-12`. |
 | **Decisions** | The decisions asked on the card, latest first: the question, who asked, who it waits on, and the outcome with its reason. When an agent has the card, a decided one also shows its [handoff receipt](#the-handoff-receipt). | **Ask for a decision**. |
 
 A decision asked on a card is an [organization case](ORGANIZATION.md) about the card. Any member, and the agent the card is assigned to, may ask.
