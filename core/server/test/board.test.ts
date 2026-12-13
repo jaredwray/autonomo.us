@@ -426,6 +426,10 @@ describe("tags on cards", () => {
 			{ tag: "refactor", column: "todo" },
 		);
 		expect(refactors.data.cards.map((card) => card.id)).toEqual(["B-2"]);
+		// A blank tag is refused, not read as no filter.
+		expect(
+			await tool(captain.secret, "board_list", { tag: "  " }),
+		).toMatchObject({ isError: true });
 	});
 });
 

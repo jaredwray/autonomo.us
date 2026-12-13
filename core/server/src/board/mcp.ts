@@ -8,6 +8,7 @@ import {
 	type BoardCardSummary,
 	type BoardColumn,
 	boardTag,
+	boardTagProblem,
 } from "@autonomo.us/common";
 import {
 	type McpAgent,
@@ -407,6 +408,9 @@ export function boardToolSet(
 				const board = await service.board(caller(agent));
 				const column = args.column as BoardColumn | undefined;
 				const tag = typeof args.tag === "string" ? boardTag(args.tag) : "";
+				// A blank tag names no tag: it is refused, not read as no filter.
+				const problem = typeof args.tag === "string" && boardTagProblem(tag);
+				if (problem) throw new ServiceError(problem);
 				const keep = (item: BoardCardSummary) =>
 					(!column || item.column === column) &&
 					(!tag || (item.tags ?? []).includes(tag)) &&
