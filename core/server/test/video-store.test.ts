@@ -424,39 +424,46 @@ describe.each(stores())("VideoStore (%s)", (_name, make) => {
 	it.each([
 		["the month's spend", 2],
 		["the connection's spend", 3],
-	])("gives back what it took when %s cannot be written", async (_, failing) => {
-		const store = await make();
-		const internal = store as unknown as {
-			increment: (...args: unknown[]) => Promise<boolean>;
-		};
-		const increment = internal.increment.bind(store);
-		let calls = 0;
-		internal.increment = async (...args: unknown[]) => {
-			calls += 1;
-			// The limit's count is written first, then the month's, then the connection's.
-			if (calls === failing)
-				throw new ServiceError("Video settings are unavailable.", 503);
-			return increment(...args);
-		};
-		const limit = { key: `${OTHER.id}:limit:x:agent:1`, cap: 1 };
-		expect(
-			await refusal(
-				store.hold(OTHER, { connection: "a", limits: [limit], costUsd: 2 }),
-			),
-		).toMatchObject({ status: 503 });
-		internal.increment = increment;
-		expect((await store.spend(OTHER)).spentUsd).toBe(0);
-		// The limit's one video a day was given back, so a hold can take it.
-		const held = await store.hold(OTHER, {
-			connection: "a",
-			limits: [limit],
-			costUsd: 0,
-		});
-		expect(held).toMatchObject({ keys: { limits: [limit.key] } });
-		expect(
-			await store.hold(OTHER, { connection: "a", limits: [limit], costUsd: 0 }),
-		).toEqual({ refused: "caller", key: limit.key });
-	});
+	])(
+		"gives back what it took when %s cannot be written",
+		async (_, failing) => {
+			const store = await make();
+			const internal = store as unknown as {
+				increment: (...args: unknown[]) => Promise<boolean>;
+			};
+			const increment = internal.increment.bind(store);
+			let calls = 0;
+			internal.increment = async (...args: unknown[]) => {
+				calls += 1;
+				// The limit's count is written first, then the month's, then the connection's.
+				if (calls === failing)
+					throw new ServiceError("Video settings are unavailable.", 503);
+				return increment(...args);
+			};
+			const limit = { key: `${OTHER.id}:limit:x:agent:1`, cap: 1 };
+			expect(
+				await refusal(
+					store.hold(OTHER, { connection: "a", limits: [limit], costUsd: 2 }),
+				),
+			).toMatchObject({ status: 503 });
+			internal.increment = increment;
+			expect((await store.spend(OTHER)).spentUsd).toBe(0);
+			// The limit's one video a day was given back, so a hold can take it.
+			const held = await store.hold(OTHER, {
+				connection: "a",
+				limits: [limit],
+				costUsd: 0,
+			});
+			expect(held).toMatchObject({ keys: { limits: [limit.key] } });
+			expect(
+				await store.hold(OTHER, {
+					connection: "a",
+					limits: [limit],
+					costUsd: 0,
+				}),
+			).toEqual({ refused: "caller", key: limit.key });
+		},
+	);
 });
 
 describe("validateVideoPolicy", () => {

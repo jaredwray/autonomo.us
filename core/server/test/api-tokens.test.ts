@@ -26,28 +26,31 @@ afterEach(async () => {
 });
 
 describe.each([ApiTokenStore, AgentTokenStore])("%s lifecycle", (Store) => {
-	it.each(
-		API_TOKEN_TTLS,
-	)("enforces TTL %s at the exact expiry boundary", async (ttlDays) => {
-		let now = Date.parse("2026-10-31T12:00:00Z");
-		const store = new Store(undefined, () => now);
-		const issued = await store.create(WS, { ...input, ttlDays }, actor);
-		expect(await store.authenticate(issued.secret)).toMatchObject({
-			name: input.name,
-			status: "active",
-		});
-		if (ttlDays === "never") {
-			now += 1000 * 86_400_000;
-			expect(issued.token.expiresAt).toBeNull();
-			expect(await store.authenticate(issued.secret)).not.toBeNull();
-		} else {
-			now += ttlDays * 86_400_000 - 1;
-			expect(await store.authenticate(issued.secret)).not.toBeNull();
-			now++;
-			expect(await store.authenticate(issued.secret)).toBeNull();
-			expect((await store.settings(WS, true)).tokens[0].status).toBe("expired");
-		}
-	});
+	it.each(API_TOKEN_TTLS)(
+		"enforces TTL %s at the exact expiry boundary",
+		async (ttlDays) => {
+			let now = Date.parse("2026-10-31T12:00:00Z");
+			const store = new Store(undefined, () => now);
+			const issued = await store.create(WS, { ...input, ttlDays }, actor);
+			expect(await store.authenticate(issued.secret)).toMatchObject({
+				name: input.name,
+				status: "active",
+			});
+			if (ttlDays === "never") {
+				now += 1000 * 86_400_000;
+				expect(issued.token.expiresAt).toBeNull();
+				expect(await store.authenticate(issued.secret)).not.toBeNull();
+			} else {
+				now += ttlDays * 86_400_000 - 1;
+				expect(await store.authenticate(issued.secret)).not.toBeNull();
+				now++;
+				expect(await store.authenticate(issued.secret)).toBeNull();
+				expect((await store.settings(WS, true)).tokens[0].status).toBe(
+					"expired",
+				);
+			}
+		},
+	);
 	it("preserves earlier roll deadlines and caps overlap at original expiry", async () => {
 		let now = Date.parse("2026-10-31T12:00:00Z");
 		const store = new Store(undefined, () => now);

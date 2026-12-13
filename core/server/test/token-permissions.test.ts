@@ -52,222 +52,233 @@ async function start() {
 }
 
 // Each permission is tested against every current resource, including legacy endpoints.
-it.each(
-	Object.keys(API_TOKEN_PERMISSIONS) as ApiTokenPermission[],
-)("enforces %s without granting access to unrelated actions", async (permission) => {
-	const { server, calls } = await start();
-	const created = await server.inject({
-		method: "POST",
-		url: "/v1/api-tokens",
-		headers: ownerHeaders,
-		payload: { ...input, permissions: [permission] },
-	});
-	expect(created.statusCode).toBe(201);
-	const issued = created.json<ApiTokenSecret>();
-	const headers = { authorization: `Bearer ${issued.secret}` };
-	const routing = (
-		await server.inject({ url: "/v1/routing", headers: ownerHeaders })
-	).json().config;
-	const cases = [
-		{
-			method: "GET",
-			url: "/v1/telemetry/analytics?from=2026-11-01T00:00:00Z&to=2026-11-02T00:00:00Z",
-			required: "telemetry:read",
-			status: 200,
-		},
-		{ method: "GET", url: "/v1/models", required: "models:read", status: 200 },
-		{ method: "HEAD", url: "/v1/models", required: "models:read", status: 200 },
-		{
-			method: "GET",
-			url: "/v1/models/catalog",
-			required: "models:read",
-			status: 200,
-		},
-		{
-			method: "GET",
-			url: "/v1/providers",
-			required: "models:read",
-			status: 200,
-		},
-		{
+it.each(Object.keys(API_TOKEN_PERMISSIONS) as ApiTokenPermission[])(
+	"enforces %s without granting access to unrelated actions",
+	async (permission) => {
+		const { server, calls } = await start();
+		const created = await server.inject({
 			method: "POST",
-			url: "/v1/models",
-			required: "models:edit",
-			status: 200,
-			payload: {
-				provider: "openai",
-				model: "test-model",
-				apiKey: "test-provider-secret",
-			},
-		},
-		{
-			method: "GET",
-			url: "/v1/routing",
-			required: "routing:read",
-			status: 200,
-		},
-		{
-			method: "GET",
-			url: "/v1/failover",
-			required: "routing:read",
-			status: 200,
-		},
-		{
-			method: "PUT",
-			url: "/v1/routing",
-			required: "routing:edit",
-			status: 200,
-			payload: routing,
-		},
-		{
-			method: "PUT",
-			url: "/v1/failover",
-			required: "routing:edit",
-			status: 200,
-			payload: { enabled: false, targets: [], timeoutMs: 30000 },
-		},
-		{
-			method: "GET",
-			url: "/v1/telemetry/summary?source=memory",
-			required: "telemetry:read",
-			status: 200,
-		},
-		{
-			method: "GET",
-			url: "/v1/telemetry/events",
-			required: "telemetry:read",
-			status: 200,
-		},
-		{
-			method: "POST",
-			url: "/v1/chat",
-			required: "inference:run",
-			status: 200,
-			payload: {
-				model: "stub/chat-model",
-				messages: [{ role: "user", content: "Hello" }],
-			},
-		},
-		// A valid Run grant reaches decisions schema validation; other grants stop before it.
-		{
-			method: "POST",
-			url: "/v1/decisions",
-			required: "inference:run",
-			status: 400,
-			payload: {},
-		},
-		{
-			method: "GET",
-			url: "/v1/synapse/spaces",
-			required: "synapse:read",
-			status: 200,
-		},
-		{
-			method: "GET",
-			url: "/v1/synapse/templates",
-			required: "synapse:read",
-			status: 200,
-		},
-		{
-			method: "GET",
-			url: "/v1/synapse/spaces/shared/notes?text=x",
-			required: "synapse:read",
-			status: 200,
-		},
-		{
-			method: "POST",
-			url: "/v1/synapse/spaces/shared/notes",
-			required: "synapse:edit",
-			status: 201,
-			payload: { title: "Permission note" },
-		},
-		// Read grants reach the note lookup; the 404 proves the gate let them through.
-		{
-			method: "GET",
-			url: "/v1/synapse/spaces/shared/notes/Missing%20note",
-			required: "synapse:read",
-			status: 404,
-		},
-		{
-			method: "GET",
-			url: "/v1/synapse/spaces/shared/graph",
-			required: "synapse:read",
-			status: 200,
-		},
-		{
-			method: "GET",
-			url: "/v1/synapse/spaces/shared/daily/2026-11-08",
-			required: "synapse:read",
-			status: 200,
-		},
-		// Export hands out a whole space, so it needs the edit grant.
-		{
-			method: "GET",
-			url: "/v1/synapse/spaces/shared/export",
-			required: "synapse:edit",
-			status: 200,
-		},
-		{
-			method: "POST",
-			url: "/v1/synapse/spaces/shared/import",
-			required: "synapse:edit",
-			status: 200,
-			payload: { files: [] },
-		},
-		{
-			method: "GET",
-			url: "/v1/synapse/proposals",
-			required: "synapse:read",
-			status: 200,
-		},
-	] as const;
-	for (const test of cases) {
-		const allowed =
-			permission === test.required ||
-			(test.required.endsWith(":read") &&
-				permission === test.required.replace(":read", ":edit"));
-		const response = await server.inject({
-			method: test.method,
-			url: test.url,
-			payload: "payload" in test ? test.payload : undefined,
-			headers,
+			url: "/v1/api-tokens",
+			headers: ownerHeaders,
+			payload: { ...input, permissions: [permission] },
 		});
-		expect(
-			response.statusCode,
-			`${permission}: ${test.method} ${test.url}`,
-		).toBe(allowed ? test.status : 403);
-		expect(response.body).not.toContain("test-provider-secret");
-	}
-	// Unauthorized inference never reaches a provider, even with Models/Routing Edit.
-	expect(calls()).toBe(permission === "inference:run" ? 1 : 0);
-	for (const [method, url, payload] of [
-		["GET", "/v1/api-tokens", undefined],
-		["GET", "/v1/team", undefined],
-		["GET", "/v1/auth/session", undefined],
-		["POST", "/v1/api-tokens", { ...input, permissions: ["models:edit"] }],
-		[
-			"PATCH",
-			`/v1/api-tokens/${issued.token.id}`,
-			{ name: "Escalation", description: "", permissions: ["models:edit"] },
-		],
-		[
-			"POST",
-			`/v1/api-tokens/${issued.token.id}/roll`,
-			{ ttlDays: 7, previousTokenTtlSeconds: 0 },
-		],
-		["DELETE", `/v1/api-tokens/${issued.token.id}`, undefined],
-		// Approvals need a person, whatever the token's grants.
-		[
-			"POST",
-			"/v1/synapse/proposals/00000000-0000-0000-0000-000000000000/decide",
-			{ decision: "approve" },
-		],
-	] as const) {
-		expect(
-			(await server.inject({ method, url, payload, headers })).statusCode,
-		).toBe(403);
-	}
-});
+		expect(created.statusCode).toBe(201);
+		const issued = created.json<ApiTokenSecret>();
+		const headers = { authorization: `Bearer ${issued.secret}` };
+		const routing = (
+			await server.inject({ url: "/v1/routing", headers: ownerHeaders })
+		).json().config;
+		const cases = [
+			{
+				method: "GET",
+				url: "/v1/telemetry/analytics?from=2026-11-01T00:00:00Z&to=2026-11-02T00:00:00Z",
+				required: "telemetry:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/models",
+				required: "models:read",
+				status: 200,
+			},
+			{
+				method: "HEAD",
+				url: "/v1/models",
+				required: "models:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/models/catalog",
+				required: "models:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/providers",
+				required: "models:read",
+				status: 200,
+			},
+			{
+				method: "POST",
+				url: "/v1/models",
+				required: "models:edit",
+				status: 200,
+				payload: {
+					provider: "openai",
+					model: "test-model",
+					apiKey: "test-provider-secret",
+				},
+			},
+			{
+				method: "GET",
+				url: "/v1/routing",
+				required: "routing:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/failover",
+				required: "routing:read",
+				status: 200,
+			},
+			{
+				method: "PUT",
+				url: "/v1/routing",
+				required: "routing:edit",
+				status: 200,
+				payload: routing,
+			},
+			{
+				method: "PUT",
+				url: "/v1/failover",
+				required: "routing:edit",
+				status: 200,
+				payload: { enabled: false, targets: [], timeoutMs: 30000 },
+			},
+			{
+				method: "GET",
+				url: "/v1/telemetry/summary?source=memory",
+				required: "telemetry:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/telemetry/events",
+				required: "telemetry:read",
+				status: 200,
+			},
+			{
+				method: "POST",
+				url: "/v1/chat",
+				required: "inference:run",
+				status: 200,
+				payload: {
+					model: "stub/chat-model",
+					messages: [{ role: "user", content: "Hello" }],
+				},
+			},
+			// A valid Run grant reaches decisions schema validation; other grants stop before it.
+			{
+				method: "POST",
+				url: "/v1/decisions",
+				required: "inference:run",
+				status: 400,
+				payload: {},
+			},
+			{
+				method: "GET",
+				url: "/v1/synapse/spaces",
+				required: "synapse:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/synapse/templates",
+				required: "synapse:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/synapse/spaces/shared/notes?text=x",
+				required: "synapse:read",
+				status: 200,
+			},
+			{
+				method: "POST",
+				url: "/v1/synapse/spaces/shared/notes",
+				required: "synapse:edit",
+				status: 201,
+				payload: { title: "Permission note" },
+			},
+			// Read grants reach the note lookup; the 404 proves the gate let them through.
+			{
+				method: "GET",
+				url: "/v1/synapse/spaces/shared/notes/Missing%20note",
+				required: "synapse:read",
+				status: 404,
+			},
+			{
+				method: "GET",
+				url: "/v1/synapse/spaces/shared/graph",
+				required: "synapse:read",
+				status: 200,
+			},
+			{
+				method: "GET",
+				url: "/v1/synapse/spaces/shared/daily/2026-11-08",
+				required: "synapse:read",
+				status: 200,
+			},
+			// Export hands out a whole space, so it needs the edit grant.
+			{
+				method: "GET",
+				url: "/v1/synapse/spaces/shared/export",
+				required: "synapse:edit",
+				status: 200,
+			},
+			{
+				method: "POST",
+				url: "/v1/synapse/spaces/shared/import",
+				required: "synapse:edit",
+				status: 200,
+				payload: { files: [] },
+			},
+			{
+				method: "GET",
+				url: "/v1/synapse/proposals",
+				required: "synapse:read",
+				status: 200,
+			},
+		] as const;
+		for (const test of cases) {
+			const allowed =
+				permission === test.required ||
+				(test.required.endsWith(":read") &&
+					permission === test.required.replace(":read", ":edit"));
+			const response = await server.inject({
+				method: test.method,
+				url: test.url,
+				payload: "payload" in test ? test.payload : undefined,
+				headers,
+			});
+			expect(
+				response.statusCode,
+				`${permission}: ${test.method} ${test.url}`,
+			).toBe(allowed ? test.status : 403);
+			expect(response.body).not.toContain("test-provider-secret");
+		}
+		// Unauthorized inference never reaches a provider, even with Models/Routing Edit.
+		expect(calls()).toBe(permission === "inference:run" ? 1 : 0);
+		for (const [method, url, payload] of [
+			["GET", "/v1/api-tokens", undefined],
+			["GET", "/v1/team", undefined],
+			["GET", "/v1/auth/session", undefined],
+			["POST", "/v1/api-tokens", { ...input, permissions: ["models:edit"] }],
+			[
+				"PATCH",
+				`/v1/api-tokens/${issued.token.id}`,
+				{ name: "Escalation", description: "", permissions: ["models:edit"] },
+			],
+			[
+				"POST",
+				`/v1/api-tokens/${issued.token.id}/roll`,
+				{ ttlDays: 7, previousTokenTtlSeconds: 0 },
+			],
+			["DELETE", `/v1/api-tokens/${issued.token.id}`, undefined],
+			// Approvals need a person, whatever the token's grants.
+			[
+				"POST",
+				"/v1/synapse/proposals/00000000-0000-0000-0000-000000000000/decide",
+				{ decision: "approve" },
+			],
+		] as const) {
+			expect(
+				(await server.inject({ method, url, payload, headers })).statusCode,
+			).toBe(403);
+		}
+	},
+);
 
 it("applies permission reductions to every rolled value and preserves an explicit empty selection", async () => {
 	const { server } = await start();

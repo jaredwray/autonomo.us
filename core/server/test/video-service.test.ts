@@ -384,28 +384,38 @@ describe("starting a video", () => {
 		["refused", "moderated", false],
 		["invalid", "invalid_input", false],
 		["timeout", "timeout", true],
-	] as const)("stops at %s and records the job as failed", async (outcome, code, keepsHold) => {
-		const runway = scripted("runway", {
-			create: () => ({ outcome, detail: `runway: ${outcome}`, billed: false }),
-		});
-		const luma = scripted("luma");
-		const { service, store, events } = await setup(
-			{ runway: runway.adapter, luma: luma.adapter },
-			[
-				{ name: "runway", kind: "runway" },
-				{ name: "luma", kind: "luma" },
-			],
-		);
-		const job = await service.generate(WS, AGENT, { prompt: "x" }, CONTEXT);
-		expect(job).toMatchObject({
-			status: "failed",
-			error: { code, message: `runway: ${outcome}` },
-		});
-		expect(luma.seen.creates).toHaveLength(0);
-		expect((await store.spend(WS)).spentUsd).toBe(keepsHold ? 1 : 0);
-		expect(job.costUsd).toBe(keepsHold ? 1 : 0);
-		expect(events.at(-1)).toMatchObject({ phase: "finished", errorCode: code });
-	});
+	] as const)(
+		"stops at %s and records the job as failed",
+		async (outcome, code, keepsHold) => {
+			const runway = scripted("runway", {
+				create: () => ({
+					outcome,
+					detail: `runway: ${outcome}`,
+					billed: false,
+				}),
+			});
+			const luma = scripted("luma");
+			const { service, store, events } = await setup(
+				{ runway: runway.adapter, luma: luma.adapter },
+				[
+					{ name: "runway", kind: "runway" },
+					{ name: "luma", kind: "luma" },
+				],
+			);
+			const job = await service.generate(WS, AGENT, { prompt: "x" }, CONTEXT);
+			expect(job).toMatchObject({
+				status: "failed",
+				error: { code, message: `runway: ${outcome}` },
+			});
+			expect(luma.seen.creates).toHaveLength(0);
+			expect((await store.spend(WS)).spentUsd).toBe(keepsHold ? 1 : 0);
+			expect(job.costUsd).toBe(keepsHold ? 1 : 0);
+			expect(events.at(-1)).toMatchObject({
+				phase: "finished",
+				errorCode: code,
+			});
+		},
+	);
 
 	it("keeps the hold when a create throws, since the provider may have taken it", async () => {
 		const runway = scripted("runway");
