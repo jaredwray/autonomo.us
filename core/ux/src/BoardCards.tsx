@@ -4,13 +4,16 @@ import {
 	type Board,
 	type BoardAssignee,
 	type BoardCard,
+	type BoardCardKind,
 	type BoardCardSummary,
 	type BoardColumn,
+	boardPullRequestProblem,
 	type TeamMember,
 	type WorkspaceAccess,
 } from "@autonomo.us/common";
 import { useEffect, useRef, useState } from "react";
 import { createBoardCard, moveBoardCard } from "./api.js";
+import { isCoding, TileCode } from "./BoardCardCode.js";
 import { BoardCardPanel } from "./BoardCardPanel.js";
 import {
 	assigneeOptions,
@@ -55,8 +58,10 @@ function NewCardForm({
 	onClose(): void;
 	onCreated(card: BoardCard): void;
 }) {
+	const [kind, setKind] = useState<BoardCardKind>("task");
 	const [title, setTitle] = useState("");
 	const [brief, setBrief] = useState("");
+	const [pr, setPr] = useState("");
 	const [assignee, setAssignee] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
@@ -83,6 +88,12 @@ function NewCardForm({
 				onSubmit={async (event) => {
 					event.preventDefault();
 					if (busy) return;
+					const link = kind === "code" ? pr.trim() : "";
+					const problem = link ? boardPullRequestProblem(link) : null;
+					if (problem) {
+						setError(problem);
+						return;
+					}
 					setBusy(true);
 					setError("");
 					try {
@@ -91,6 +102,8 @@ function NewCardForm({
 								title,
 								brief,
 								assignee: assigneeRef(assignee),
+								...(kind === "code" ? { kind } : {}),
+								...(link ? { pr: link } : {}),
 							}),
 						);
 					} catch (cause) {
@@ -99,6 +112,40 @@ function NewCardForm({
 					}
 				}}
 			>
+				<fieldset className="board-kind">
+					<legend>Kind</legend>
+					<label>
+						<input
+							type="radio"
+							name="board-new-kind"
+							value="task"
+							checked={kind === "task"}
+							onChange={() => setKind("task")}
+						/>
+						<span>
+							<strong>Task</strong>
+							<span className="field-hint">Any piece of work.</span>
+						</span>
+					</label>
+					<label>
+						<input
+							type="radio"
+							name="board-new-kind"
+							value="code"
+							checked={kind === "code"}
+							onChange={() => setKind("code")}
+						/>
+						<span>
+							<strong>
+								<Icon name="code" />
+								Coding task
+							</strong>
+							<span className="field-hint">
+								Ends in a pull request; the card shows its diff.
+							</span>
+						</span>
+					</label>
+				</fieldset>
 				<div className="form-field">
 					<label htmlFor="board-new-title">Title</label>
 					<input
@@ -125,6 +172,27 @@ function NewCardForm({
 						from this.
 					</span>
 				</div>
+				{kind === "code" && (
+					<div className="form-field">
+						<label htmlFor="board-new-pr">Pull request link (optional)</label>
+						<input
+							id="board-new-pr"
+							type="url"
+							maxLength={BOARD_LIMITS.prLength}
+							placeholder="https://github.com/owner/repo/pull/123"
+							value={pr}
+							aria-invalid={Boolean(
+								pr.trim() && boardPullRequestProblem(pr.trim()),
+							)}
+							aria-describedby="board-new-pr-hint"
+							onChange={(event) => setPr(event.target.value)}
+						/>
+						<span id="board-new-pr-hint" className="field-hint">
+							{(pr.trim() && boardPullRequestProblem(pr.trim())) ||
+								"Link it now, or let whoever works the card link it."}
+						</span>
+					</div>
+				)}
 				<div className="form-field">
 					<label htmlFor="board-new-assignee">Assignee</label>
 					<Dropdown
@@ -405,6 +473,12 @@ export function BoardCards({
 														{card.loop && (
 															<span className="board-tag">Loop</span>
 														)}
+														{isCoding(card) && (
+															<span className="board-tag code">
+																<Icon name="code" />
+																Code
+															</span>
+														)}
 														{card.question && (
 															<span className="board-pill attention">
 																Question
@@ -468,6 +542,7 @@ export function BoardCards({
 															{card.question.text}
 														</p>
 													)}
+													<TileCode card={card} />
 													<Who actor={card.assignee} />
 													<span className="board-card-status">
 														{cardStatus(card, now)}

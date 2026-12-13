@@ -71,7 +71,7 @@ export function useCardList<T>(
 }
 
 /** A tab's heading: what it holds, in a line, and what can be started from it. */
-function PaneHead({
+export function PaneHead({
 	id,
 	title,
 	children,
@@ -94,11 +94,11 @@ function PaneHead({
 }
 
 /** A tab with nothing in it yet: what would be here, and how it gets here. */
-function PaneEmpty({
+export function PaneEmpty({
 	icon,
 	children,
 }: {
-	icon: "thread" | "decision" | "loop";
+	icon: "thread" | "decision" | "loop" | "code";
 	children: ReactNode;
 }) {
 	return (

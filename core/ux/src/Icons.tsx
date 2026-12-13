@@ -32,7 +32,9 @@ export function Icon({
 		| "reply"
 		| "clock"
 		| "edit"
-		| "trash";
+		| "trash"
+		| "code"
+		| "pull";
 }) {
 	const paths = {
 		check: "m5 12 4 4 10-10",
@@ -47,6 +49,8 @@ export function Icon({
 		clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2",
 		edit: "M4 20h4L19 9l-4-4L4 16z M13 7l4 4",
 		trash: "M5 7h14 M10 7V4h4v3 M7 7l1 13h8l1-13",
+		code: "m8 7-5 5 5 5 M16 7l5 5-5 5",
+		pull: "M6 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M18 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M6 9v6 M18 15V9a3 3 0 0 0-3-3h-3",
 		dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
 		models: "m12 3 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5",
 		proxies:

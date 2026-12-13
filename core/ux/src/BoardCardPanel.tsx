@@ -6,6 +6,8 @@ import {
 	type BoardCard,
 	type BoardColumn,
 	boardClaimHeld,
+	boardPullRequest,
+	boardPullRequestName,
 	type LoopRun,
 } from "@autonomo.us/common";
 import { Dialog } from "@base-ui/react/dialog";
@@ -29,8 +31,10 @@ import {
 	loopsRequest,
 	moveBoardCard,
 	noteBoardCard,
+	setBoardCardCode,
 	updateBoardCard,
 } from "./api.js";
+import { CardCode, DiffStat, isCoding } from "./BoardCardCode.js";
 import {
 	CardDecisions,
 	CardLoops,
@@ -119,11 +123,32 @@ function did(entry: BoardActivity): string {
 			return entry.outcome === "changes_requested"
 				? "asked for changes on a decision"
 				: "approved a decision";
+		case "linked":
+			return entry.text
+				? `linked pull request ${prName(entry.text)}`
+				: "unlinked the pull request";
+		case "diff":
+			return entry.text
+				? `attached a diff (${entry.text})`
+				: "removed the diff";
 	}
 }
-/** `edited` keeps the fields it changed in `text`; elsewhere `text` is what was written. */
+/** A pull request link as the activity names it. */
+function prName(url: string): string {
+	try {
+		return boardPullRequestName(boardPullRequest(url));
+	} catch {
+		return url;
+	}
+}
+/**
+ * `edited` keeps the fields it changed in `text`, and `linked` and `diff`
+ * say theirs in the line itself; elsewhere `text` is what was written.
+ */
 const written = (entry: BoardActivity) =>
-	entry.type === "edited" ? undefined : entry.text;
+	entry.type === "edited" || entry.type === "linked" || entry.type === "diff"
+		? undefined
+		: entry.text;
 
 function claimText(card: BoardCard, now: number): string {
 	const claim = card.claim;
@@ -240,7 +265,7 @@ function LoopStep({
 type TabInfo = {
 	id: CardTab;
 	label: string;
-	icon: "overview" | "thread" | "decision" | "loop";
+	icon: "overview" | "code" | "thread" | "decision" | "loop";
 	/** How many it holds, when it holds any. */
 	count?: number;
 	/** What the count is of, for a screen reader. */
@@ -392,7 +417,7 @@ function Glance({
 	children,
 }: {
 	href: string;
-	icon: "thread" | "decision" | "loop";
+	icon: "code" | "thread" | "decision" | "loop";
 	label: string;
 	tone?: "unread" | "attention";
 	children: ReactNode;
@@ -422,7 +447,7 @@ function Glance({
 export function BoardCardPanel({
 	id,
 	open,
-	tab,
+	tab: requestedTab,
 	threadId,
 	fromTile,
 	workspace,
@@ -467,6 +492,11 @@ export function BoardCardPanel({
 	onClosed(): void;
 }) {
 	const [card, setCard] = useState<BoardCard | null>(null);
+	// Only a coding card has a Code tab: on any other it is the overview.
+	const tab: CardTab =
+		requestedTab === "code" && (!card || !isCoding(card))
+			? "overview"
+			: requestedTab;
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [editing, setEditing] = useState(false);
@@ -670,8 +700,20 @@ export function BoardCardPanel({
 			: (card?.pendingDecisions ?? 0)) + (loopDecision ? 1 : 0);
 	const decided = (decisions?.length ?? 0) + (loopDecision ? 1 : 0) - waiting;
 	const runCount = (runs?.length ?? card?.loopRuns ?? 0) + (card?.loop ? 1 : 0);
+	const diffFiles = card?.code?.diff?.files ?? 0;
 	const tabs: TabInfo[] = [
 		{ id: "overview", label: "Overview", icon: "overview" },
+		...(card && isCoding(card)
+			? [
+					{
+						id: "code",
+						label: "Code",
+						icon: "code",
+						count: diffFiles,
+						counts: diffFiles === 1 ? "file changed" : "files changed",
+					} satisfies TabInfo,
+				]
+			: []),
 		{
 			id: "threads",
 			label: "Threads",
@@ -811,6 +853,9 @@ export function BoardCardPanel({
 												</span>
 											)}
 											{card.loop && <span className="board-tag">Loop</span>}
+											{isCoding(card) && (
+												<span className="board-state code">Coding task</span>
+											)}
 										</div>
 										<h2
 											ref={heading}
@@ -1111,11 +1156,52 @@ export function BoardCardPanel({
 																</time>
 															</dd>
 														</dl>
+														{!isCoding(card) && (
+															<button
+																type="button"
+																className="button board-quiet board-make-code"
+																disabled={busy}
+																onClick={async () => {
+																	if (
+																		await run(
+																			(current) =>
+																				setBoardCardCode(id, {
+																					expectedRevision: current.revision,
+																					kind: "code",
+																				}),
+																			"Could not make it a coding task.",
+																		)
+																	)
+																		go("code");
+																}}
+															>
+																<Icon name="code" />
+																Make this a coding task
+															</button>
+														)}
 													</section>
 													<nav
 														className="board-glance"
 														aria-label="On this card"
 													>
+														{isCoding(card) && (
+															<Glance
+																href={boardCardHash(workspace, id, "code")}
+																icon="code"
+																label="Code"
+															>
+																{card.code?.pr
+																	? `Pull request ${boardPullRequestName(card.code.pr)}`
+																	: "No pull request yet"}
+																{card.code?.diff && (
+																	<>
+																		{" · "}
+																		{plural(card.code.diff.files, "file")}{" "}
+																		<DiffStat stats={card.code.diff} />
+																	</>
+																)}
+															</Glance>
+														)}
 														<Glance
 															href={boardCardHash(workspace, id, "threads")}
 															icon="thread"
@@ -1311,6 +1397,16 @@ export function BoardCardPanel({
 												</section>
 											</div>
 										</TabPanel>
+										{isCoding(card) && (
+											<TabPanel tab="code" selected={tab}>
+												<CardCode
+													card={card}
+													active={tab === "code"}
+													busy={busy}
+													run={run}
+												/>
+											</TabPanel>
+										)}
 										<TabPanel tab="threads" selected={tab}>
 											<CardThreads
 												workspace={workspace}

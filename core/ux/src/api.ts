@@ -25,6 +25,7 @@ import type {
 	BoardAssignees,
 	BoardCard,
 	BoardCardDecisions,
+	BoardCardDiff,
 	BoardCardLoopRuns,
 	BoardThread,
 	BoardThreadSummary,
@@ -72,6 +73,7 @@ import type {
 	RoutingConfig,
 	RoutingSettings,
 	SaveSynapseAnswerRequest,
+	SetBoardCardCodeRequest,
 	SetSynapseDecisionStatusRequest,
 	SetupCheck,
 	SetupRequest,
@@ -1292,6 +1294,23 @@ export function fetchBoardCardLoopRuns(
 	signal?: AbortSignal,
 ): Promise<BoardCardLoopRuns> {
 	return apiRequest(cardPath(id, "/loops"), { signal });
+}
+/**
+ * Makes a card a coding card or a card of any work, links its pull request,
+ * and attaches its diff. Returns the card, without the diff.
+ */
+export function setBoardCardCode(
+	id: string,
+	input: SetBoardCardCodeRequest,
+): Promise<BoardCard> {
+	return apiRequest(cardPath(id, "/code"), { method: "PUT", body: input });
+}
+/** A coding card's diff. */
+export function fetchBoardCardDiff(
+	id: string,
+	signal?: AbortSignal,
+): Promise<BoardCardDiff> {
+	return apiRequest(cardPath(id, "/diff"), { signal });
 }
 export function deleteBoardCard(id: string): Promise<void> {
 	return apiRequest(cardPath(id), { method: "DELETE" });
