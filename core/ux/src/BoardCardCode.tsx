@@ -88,6 +88,20 @@ export function TileCode({ card }: { card: BoardCardSummary }) {
 	);
 }
 
+/**
+ * Items keyed by what they are, a repeat counted, so a list that changes
+ * never hands one item's row to another.
+ */
+function keyed<T>(items: readonly T[], name: (item: T) => string) {
+	const seen = new Map<string, number>();
+	return items.map((item) => {
+		const base = name(item);
+		const repeat = seen.get(base) ?? 0;
+		seen.set(base, repeat + 1);
+		return { key: repeat ? `${base}#${repeat}` : base, item };
+	});
+}
+
 /** One line of the diff table. */
 function DiffRow({
 	line,
@@ -182,26 +196,29 @@ function DiffFileView({
 							: "No lines changed."}
 					</p>
 				) : (
-					// biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by keyboard
-					<div
+					<section
 						className="board-diff-scroll"
-						tabIndex={0}
-						role="region"
 						aria-label={`Diff of ${file.path}`}
 					>
 						<table className="board-diff-table" role="presentation">
 							<tbody>
-								{file.hunks.map((hunk, at) => [
-									<tr key={`h${at}`} className="hunk">
-										<td colSpan={4}>{hunk.header}</td>
-									</tr>,
-									...hunk.lines.map((line, index) => (
-										<DiffRow key={`${at}:${index}`} line={line} />
-									)),
-								])}
+								{keyed(file.hunks, (hunk) => hunk.header).flatMap(
+									({ key, item: hunk }) => [
+										<tr key={key} className="hunk">
+											<td colSpan={4}>{hunk.header}</td>
+										</tr>,
+										...keyed(
+											hunk.lines,
+											(line) =>
+												`${line.kind}:${line.old ?? ""}:${line.new ?? ""}`,
+										).map((row) => (
+											<DiffRow key={`${key}/${row.key}`} line={row.item} />
+										)),
+									],
+								)}
 							</tbody>
 						</table>
-					</div>
+					</section>
 				))}
 			{!open && rows > BOARD_LIMITS.diffFileLines && !file.binary && (
 				<p className="card-note board-diff-note">
@@ -218,7 +235,8 @@ function DiffFileView({
  * not hold the card up.
  */
 function DiffFiles({ files }: { files: BoardDiffFile[] }) {
-	const [opened, setOpened] = useState<Map<number, boolean>>(new Map());
+	// Whether each file is open, by its key, where someone chose.
+	const [opened, setOpened] = useState<Map<string, boolean>>(new Map());
 	const [all, setAll] = useState(false);
 	// The files that fit in the first lines shown; at least one.
 	let budget: number = BOARD_LIMITS.diffShownLines;
@@ -229,12 +247,13 @@ function DiffFiles({ files }: { files: BoardDiffFile[] }) {
 		budget -= rows;
 		fits++;
 	}
-	const shown = all ? files : files.slice(0, fits);
+	const listed = keyed(files, (file) => `${file.oldPath ?? ""}>${file.path}`);
+	const shown = all ? listed : listed.slice(0, fits);
 	const rest = files.slice(fits).reduce((sum, file) => sum + rowsOf(file), 0);
-	const isOpen = (file: BoardDiffFile, at: number) =>
-		opened.get(at) ?? !startsClosed(file);
+	const isOpen = (file: BoardDiffFile, key: string) =>
+		opened.get(key) ?? !startsClosed(file);
 	const every = (open: boolean) =>
-		setOpened(new Map(files.map((_, at) => [at, open])));
+		setOpened(new Map(listed.map(({ key }) => [key, open])));
 	return (
 		<>
 			<div className="board-diff-tools">
@@ -254,13 +273,13 @@ function DiffFiles({ files }: { files: BoardDiffFile[] }) {
 				</button>
 			</div>
 			<ul className="board-diff-files" aria-label="Files changed">
-				{shown.map((file, at) => (
-					<li key={`${at}:${file.path}`}>
+				{shown.map(({ key, item: file }) => (
+					<li key={key}>
 						<DiffFileView
 							file={file}
-							open={isOpen(file, at)}
+							open={isOpen(file, key)}
 							onToggle={(open) =>
-								setOpened((current) => new Map(current).set(at, open))
+								setOpened((current) => new Map(current).set(key, open))
 							}
 						/>
 					</li>

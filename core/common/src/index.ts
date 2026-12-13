@@ -97,17 +97,6 @@ export {
 	type UpdateApiTokenRequest,
 } from "./api-tokens.js";
 export {
-	type BoardDiffFile,
-	type BoardDiffHunk,
-	type BoardDiffLine,
-	boardDiffStats,
-	boardDiffSummary,
-	boardPullRequest,
-	boardPullRequestName,
-	boardPullRequestProblem,
-	parseBoardDiff,
-} from "./board-code.js";
-export {
 	type AnswerBoardCardRequest,
 	type AskBoardCardDecisionRequest,
 	BOARD_CARD_KINDS,
@@ -162,6 +151,17 @@ export {
 	type UpdateBoardCardRequest,
 	type VerifyBoardCardRequest,
 } from "./board.js";
+export {
+	type BoardDiffFile,
+	type BoardDiffHunk,
+	type BoardDiffLine,
+	boardDiffStats,
+	boardDiffSummary,
+	boardPullRequest,
+	boardPullRequestName,
+	boardPullRequestProblem,
+	parseBoardDiff,
+} from "./board-code.js";
 export {
 	BOT_LIMITS,
 	BOT_WEB_FOLLOW_UPS,
