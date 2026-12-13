@@ -20,7 +20,6 @@ trustPolicy: no-downgrade
 # release. Each range stays on the current major; minimumReleaseAge above
 # keeps a too-new patch from being selected.
 overrides:
-  "find-my-way": ">=9.7.0 <10"
   # ajv 8.x still requests fast-uri ^3, and no ajv release raises that
   # floor. fast-uri 4 requests stay on 4.2.2 via fast-json-stringify 7.
   "fast-uri@<3.1.8": ">=3.1.8 <4"
