@@ -184,15 +184,16 @@ export async function boardRoutes(
 					{
 						expectedRevision: revision,
 						kind,
-						pr: { anyOf: [text(BOARD_LIMITS.prLength * 2), { type: "null" }] },
-						prState: {
-							anyOf: [
-								{ enum: ["open", "draft", "merged", "closed"] },
-								{ type: "null" },
-							],
+						// Each names null among its own types: a null offered to a
+						// string alone would be coerced to "" and refused as a link.
+						pr: {
+							type: ["string", "null"],
+							maxLength: BOARD_LIMITS.prLength * 2,
 						},
+						prState: { enum: ["open", "draft", "merged", "closed", null] },
 						diff: {
-							anyOf: [text(BOARD_LIMITS.diffLength), { type: "null" }],
+							type: ["string", "null"],
+							maxLength: BOARD_LIMITS.diffLength,
 						},
 					},
 					[],

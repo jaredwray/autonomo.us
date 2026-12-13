@@ -292,12 +292,15 @@ export function CardCode({
 	active,
 	busy,
 	run,
+	onTask,
 }: {
 	card: BoardCard;
 	/** Whether the tab is showing: the diff is not read before it is. */
 	active: boolean;
 	busy: boolean;
 	run: Run;
+	/** The card was made a task again: this tab goes with its code. */
+	onTask(): void;
 }) {
 	const code = card.code ?? { pr: null, diff: null };
 	const pr = code.pr;
@@ -328,6 +331,8 @@ export function CardCode({
 		fetchBoardCardDiff(card.id, controller.signal)
 			.then((next) => {
 				setDiff(next);
+				// "Copied" was said of the diff before this one.
+				setCopied(false);
 				setReadKey(`${wanted}#${attempt}`);
 			})
 			.catch((cause) => {
@@ -641,8 +646,9 @@ export function CardCode({
 							className="button danger"
 							disabled={busy}
 							onClick={async () => {
-								await change({ kind: "task" });
+								const made = await change({ kind: "task" });
 								setConfirming(false);
+								if (made) onTask();
 							}}
 						>
 							Make it a task
@@ -663,7 +669,10 @@ export function CardCode({
 						disabled={busy}
 						onClick={() => {
 							if (pr || stats) setConfirming(true);
-							else void change({ kind: "task" });
+							else
+								void change({ kind: "task" }).then((made) => {
+									if (made) onTask();
+								});
 						}}
 					>
 						Make this a generic task

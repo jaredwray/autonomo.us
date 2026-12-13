@@ -1404,6 +1404,12 @@ export function BoardCardPanel({
 													active={tab === "code"}
 													busy={busy}
 													run={run}
+													onTask={() => {
+														go("overview");
+														document
+															.getElementById("board-card-tab-overview")
+															?.focus();
+													}}
 												/>
 											</TabPanel>
 										)}

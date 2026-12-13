@@ -1221,7 +1221,8 @@ describe("coding cards on the board", () => {
 			}),
 		);
 		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
-		expect(within(panel).getByText("Coding task")).toBeTruthy();
+		// The dialog is there before its card is read.
+		expect(await within(panel).findByText("Coding task")).toBeTruthy();
 		const code = await cardTab(panel, "Code");
 		const pr = within(code).getByRole("link", { name: /acme\/api#7/ });
 		expect(pr.getAttribute("href")).toBe("https://github.com/acme/api/pull/7");
