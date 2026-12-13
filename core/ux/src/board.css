@@ -417,7 +417,7 @@ li.board-run-card > .board-row-arrow { position: absolute; top: 50%; right: 16px
 .board-diffstat { font: 600 11.5px/1 var(--diff-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .board-diffstat .add { color: var(--success-text); }
 .board-diffstat .del { color: color-mix(in srgb, var(--diff-del) 85%, var(--text-primary)); }
-.board-pr { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; }
+.board-pr { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; padding: 14px 16px; }
 .board-pr-main { flex: 1; min-width: 0; }
 .board-pr-main .card-note { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .board-pr-none { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 14px; border: 1px dashed var(--hairline); border-radius: 12px; }
