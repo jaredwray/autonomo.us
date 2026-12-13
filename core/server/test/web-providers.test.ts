@@ -104,19 +104,24 @@ describe("zenrows", () => {
 		["render", { js_render: "true" }],
 		["premium", { premium_proxy: "true" }],
 		["render-premium", { js_render: "true", premium_proxy: "true" }],
-	] as const)("sends the %s level's parameters and nothing else", async (level, params) => {
-		const { fetchImpl, seen } = fake(ok());
-		await zenrowsAdapter.fetch(zenrows, call(level), fetchImpl);
-		const url = new URL(seen[0].url);
-		expect(`${url.origin}${url.pathname}`).toBe("https://api.zenrows.com/v1/");
-		expect(Object.fromEntries(url.searchParams)).toEqual({
-			apikey: KEY,
-			url: TARGET,
-			response_type: "markdown",
-			...params,
-		});
-		expect(seen[0].init.method).toBe("GET");
-	});
+	] as const)(
+		"sends the %s level's parameters and nothing else",
+		async (level, params) => {
+			const { fetchImpl, seen } = fake(ok());
+			await zenrowsAdapter.fetch(zenrows, call(level), fetchImpl);
+			const url = new URL(seen[0].url);
+			expect(`${url.origin}${url.pathname}`).toBe(
+				"https://api.zenrows.com/v1/",
+			);
+			expect(Object.fromEntries(url.searchParams)).toEqual({
+				apikey: KEY,
+				url: TARGET,
+				response_type: "markdown",
+				...params,
+			});
+			expect(seen[0].init.method).toBe("GET");
+		},
+	);
 
 	it("never sends js_render or premium_proxy with mode=auto", async () => {
 		const { fetchImpl, seen } = fake(ok());
@@ -436,26 +441,27 @@ describe("cloudflare browser run", () => {
 		expect(result).toMatchObject({ outcome, status, billed: true });
 	});
 
-	it.each([
-		401, 403,
-	])("flags a refused token on the provider's own %i", async (status) => {
-		const result = await cloudflareAdapter.fetch(
-			cloudflare,
-			call("render"),
-			fake(
-				answer(
-					{ success: false, errors: [{ message: "Authentication error" }] },
-					{ status, headers: { "x-browser-ms-used": "0" } },
-				),
-			).fetchImpl,
-		);
-		expect(result).toMatchObject({
-			outcome: "provider-error",
-			problem: "key",
-			billed: false,
-			costUsd: 0,
-		});
-	});
+	it.each([401, 403])(
+		"flags a refused token on the provider's own %i",
+		async (status) => {
+			const result = await cloudflareAdapter.fetch(
+				cloudflare,
+				call("render"),
+				fake(
+					answer(
+						{ success: false, errors: [{ message: "Authentication error" }] },
+						{ status, headers: { "x-browser-ms-used": "0" } },
+					),
+				).fetchImpl,
+			);
+			expect(result).toMatchObject({
+				outcome: "provider-error",
+				problem: "key",
+				billed: false,
+				costUsd: 0,
+			});
+		},
+	);
 
 	it("backs off on a rate limit", async () => {
 		const result = await cloudflareAdapter.fetch(
@@ -655,15 +661,18 @@ describe("bright data", () => {
 		[429, "blocked", false],
 		[503, "blocked", false],
 		[500, "target-error", false],
-	] as const)("maps the site's own %i to %s", async (status, outcome, billed) => {
-		const result = await brightdataAdapter.fetch(
-			brightdata,
-			call("unlock"),
-			fake(site("page", { "x-brd-status-code": String(status) })).fetchImpl,
-		);
-		expect(result).toMatchObject({ outcome, status, billed });
-		expect(result.costUsd).toBeCloseTo(billed ? 0.0015 : 0);
-	});
+	] as const)(
+		"maps the site's own %i to %s",
+		async (status, outcome, billed) => {
+			const result = await brightdataAdapter.fetch(
+				brightdata,
+				call("unlock"),
+				fake(site("page", { "x-brd-status-code": String(status) })).fetchImpl,
+			);
+			expect(result).toMatchObject({ outcome, status, billed });
+			expect(result.costUsd).toBeCloseTo(billed ? 0.0015 : 0);
+		},
+	);
 
 	it.each([
 		[401, { problem: "key" }],
@@ -731,34 +740,36 @@ describe("every adapter", () => {
 		[brightdataAdapter, brightdata, "unlock"],
 	] as const;
 
-	it.each(
-		cases,
-	)("reports an abort as a timeout ($kind)", async (adapter, config, level) => {
-		const controller = new AbortController();
-		const fetchImpl: FetchLike = async (_input, init) => {
-			controller.abort();
-			throw init?.signal?.reason ?? new Error("aborted");
-		};
-		const result = await adapter.fetch(
-			config,
-			call(level, "markdown", controller.signal),
-			fetchImpl,
-		);
-		expect(result).toMatchObject({ outcome: "timeout", billed: false });
-	});
+	it.each(cases)(
+		"reports an abort as a timeout ($kind)",
+		async (adapter, config, level) => {
+			const controller = new AbortController();
+			const fetchImpl: FetchLike = async (_input, init) => {
+				controller.abort();
+				throw init?.signal?.reason ?? new Error("aborted");
+			};
+			const result = await adapter.fetch(
+				config,
+				call(level, "markdown", controller.signal),
+				fetchImpl,
+			);
+			expect(result).toMatchObject({ outcome: "timeout", billed: false });
+		},
+	);
 
-	it.each(
-		cases,
-	)("passes the call's signal ($kind)", async (adapter, config, level) => {
-		const controller = new AbortController();
-		const { fetchImpl, seen } = fake(new Response("{}"));
-		await adapter.fetch(
-			config,
-			call(level, "markdown", controller.signal),
-			fetchImpl,
-		);
-		expect(seen[0].init.signal).toBe(controller.signal);
-	});
+	it.each(cases)(
+		"passes the call's signal ($kind)",
+		async (adapter, config, level) => {
+			const controller = new AbortController();
+			const { fetchImpl, seen } = fake(new Response("{}"));
+			await adapter.fetch(
+				config,
+				call(level, "markdown", controller.signal),
+				fetchImpl,
+			);
+			expect(seen[0].init.signal).toBe(controller.signal);
+		},
+	);
 
 	it("never puts the key in a result, whatever goes wrong", async () => {
 		const results: StepResult[] = [];

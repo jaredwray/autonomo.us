@@ -60,11 +60,8 @@ describe("MCP 2026-07-28 on POST /mcp", () => {
 			cacheScope: "private",
 			_meta: { [SERVER_INFO]: { name: "autonomo.us" } },
 		});
-		expect(
-			(listed.body.result?.tools as Array<{ name: string }>).map(
-				(tool) => tool.name,
-			),
-		).toContain("synapse_search");
+		const tools = (listed.body.result?.tools ?? []) as Array<{ name: string }>;
+		expect(tools.map((tool) => tool.name)).toContain("synapse_search");
 		const called = await modern(scout.secret, "tools/call", {
 			name: "synapse_search",
 			arguments: { query: "anything" },

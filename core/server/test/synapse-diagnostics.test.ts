@@ -56,34 +56,37 @@ it.each([
 	["connect", "ping", "ETIMEDOUT"],
 	["indexes.notes", "notesIndexes", 85],
 	["indexes.proposals", "proposalsIndexes", 13],
-] as const)("identifies %s failures and permits initialization retry", async (stage, point, code) => {
-	const { repo, logs } = fixture();
-	mock[point].mockRejectedValueOnce(failure(code));
-	await expect(
-		repo.getNote("shared", "private-note-title"),
-	).rejects.toMatchObject({
-		statusCode: 503,
-		message: "Synapse is unavailable. Check MongoDB and retry.",
-	});
-	expect(mock.read).not.toHaveBeenCalled();
-	expect(
-		logs.filter((entry) => entry.event === "synapse.storage_failed"),
-	).toEqual([
-		expect.objectContaining({
-			operation: "initialize",
-			stage,
-			durationMs: expect.any(Number),
-			errors: [{ errorType: "MongoServerError", code }],
-		}),
-	]);
-	await expect(
-		repo.getNote("shared", "private-note-title"),
-	).resolves.toBeNull();
-	expect(JSON.stringify(logs)).not.toMatch(
-		/credential|private\.example|private-note-title|note body|secret-database/,
-	);
-	await repo.close();
-});
+] as const)(
+	"identifies %s failures and permits initialization retry",
+	async (stage, point, code) => {
+		const { repo, logs } = fixture();
+		mock[point].mockRejectedValueOnce(failure(code));
+		await expect(
+			repo.getNote("shared", "private-note-title"),
+		).rejects.toMatchObject({
+			statusCode: 503,
+			message: "Synapse is unavailable. Check MongoDB and retry.",
+		});
+		expect(mock.read).not.toHaveBeenCalled();
+		expect(
+			logs.filter((entry) => entry.event === "synapse.storage_failed"),
+		).toEqual([
+			expect.objectContaining({
+				operation: "initialize",
+				stage,
+				durationMs: expect.any(Number),
+				errors: [{ errorType: "MongoServerError", code }],
+			}),
+		]);
+		await expect(
+			repo.getNote("shared", "private-note-title"),
+		).resolves.toBeNull();
+		expect(JSON.stringify(logs)).not.toMatch(
+			/credential|private\.example|private-note-title|note body|secret-database/,
+		);
+		await repo.close();
+	},
+);
 it("logs query failures from repository callers including MCP without logging arguments", async () => {
 	const { repo, logs } = fixture();
 	await repo.getNote("shared", "private-note-title");
@@ -151,26 +154,25 @@ it("a broken logger cannot fail successful storage operations", async () => {
 	await repo.close();
 });
 
-it.each([
-	"notes",
-	"spaces",
-	"proposals",
-] as const)("identifies the failing %s health read and settles the other reads", async (name) => {
-	const { repo, logs } = fixture();
-	mock.read.mockImplementation(async (collection: string) => {
-		if (collection === `synapse_${name}`) throw failure(13);
-		return null;
-	});
-	await expect(repo.check()).rejects.toMatchObject({ statusCode: 503 });
-	expect(mock.read).toHaveBeenCalledTimes(3);
-	expect(
-		logs.filter((entry) => entry.event === "synapse.storage_failed"),
-	).toEqual([
-		expect.objectContaining({
-			operation: "check",
-			stage: `read.${name}`,
-			errors: [{ errorType: "MongoServerError", code: 13 }],
-		}),
-	]);
-	await repo.close();
-});
+it.each(["notes", "spaces", "proposals"] as const)(
+	"identifies the failing %s health read and settles the other reads",
+	async (name) => {
+		const { repo, logs } = fixture();
+		mock.read.mockImplementation(async (collection: string) => {
+			if (collection === `synapse_${name}`) throw failure(13);
+			return null;
+		});
+		await expect(repo.check()).rejects.toMatchObject({ statusCode: 503 });
+		expect(mock.read).toHaveBeenCalledTimes(3);
+		expect(
+			logs.filter((entry) => entry.event === "synapse.storage_failed"),
+		).toEqual([
+			expect.objectContaining({
+				operation: "check",
+				stage: `read.${name}`,
+				errors: [{ errorType: "MongoServerError", code: 13 }],
+			}),
+		]);
+		await repo.close();
+	},
+);

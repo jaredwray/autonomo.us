@@ -228,7 +228,7 @@ describe("MCP endpoint", () => {
 				instructions: expect.stringContaining("synapse_log"),
 			},
 		});
-		const instructions = (initialized.body?.result as { instructions: string })
+		const instructions = (initialized.body.result as { instructions: string })
 			.instructions;
 		for (const rule of [
 			"[[Title]]",
@@ -313,7 +313,7 @@ describe("MCP endpoint", () => {
 		const none = await agentToken("None", []);
 		const listed = await rpc(reader.secret, "tools/list");
 		expect(listed.status).toBe(200);
-		const tools = (listed.body?.result as { tools: typeof MCP_TOOLS }).tools;
+		const tools = (listed.body.result as { tools: typeof MCP_TOOLS }).tools;
 		// Channels add their own tools after Synapse's (channels-mcp.test.ts).
 		expect(
 			tools

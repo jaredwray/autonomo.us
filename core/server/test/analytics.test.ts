@@ -271,63 +271,73 @@ describe("usage analytics", () => {
 		{ name: "streaming chat", operation: "chat" as const, stream: true },
 		{ name: "decisions", operation: "decisions" as const, stream: false },
 		{ name: "routing selectors", operation: "routing" as const, stream: false },
-	])("keeps failed $name calls unpriced when usage is missing or partial", async ({
-		operation,
-		stream,
-	}) => {
-		const telemetry = new TelemetryService({ now: () => new Date(from) });
-		telemetry.setPricingResolver((model) =>
-			model === "work/free" ? { input: 0, output: 0 } : { input: 2, output: 6 },
-		);
-		const emptyUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
-		for (const recordedUsage of [emptyUsage, usage]) {
-			const failed = telemetry.recordChat({
+	])(
+		"keeps failed $name calls unpriced when usage is missing or partial",
+		async ({ operation, stream }) => {
+			const telemetry = new TelemetryService({ now: () => new Date(from) });
+			telemetry.setPricingResolver((model) =>
+				model === "work/free"
+					? { input: 0, output: 0 }
+					: { input: 2, output: 6 },
+			);
+			const emptyUsage = {
+				promptTokens: 0,
+				completionTokens: 0,
+				totalTokens: 0,
+			};
+			for (const recordedUsage of [emptyUsage, usage]) {
+				const failed = telemetry.recordChat({
+					operation,
+					stream,
+					model: "work/paid",
+					provider: "work",
+					usage: recordedUsage,
+					latencyMs: 10,
+					error: "Provider failed before completing usage reporting",
+				});
+				expect(failed.data).not.toHaveProperty("estimatedCostUsd");
+				expect(failed.data).not.toHaveProperty("pricing");
+			}
+			telemetry.recordChat({
 				operation,
 				stream,
 				model: "work/paid",
 				provider: "work",
-				usage: recordedUsage,
-				latencyMs: 10,
-				error: "Provider failed before completing usage reporting",
+				usage,
+				latencyMs: 100,
 			});
-			expect(failed.data).not.toHaveProperty("estimatedCostUsd");
-			expect(failed.data).not.toHaveProperty("pricing");
-		}
-		telemetry.recordChat({
-			operation,
-			stream,
-			model: "work/paid",
-			provider: "work",
-			usage,
-			latencyMs: 100,
-		});
-		const free = telemetry.recordChat({
-			operation,
-			stream,
-			model: "work/free",
-			provider: "work",
-			usage,
-			latencyMs: 100,
-		});
-		expect(free.data.estimatedCostUsd).toBe(0);
-		const result = await telemetry.analytics(query);
-		expect(result.totals).toMatchObject({
-			requests: 4,
-			errors: 2,
-			pricedRequests: 2,
-			estimatedCostUsd: 5,
-		});
-		expect(result.byModel.find((row) => row.id === "work/paid")).toMatchObject({
-			requests: 3,
-			errors: 2,
-			pricedRequests: 1,
-			estimatedCostUsd: 5,
-		});
-		expect(result.byModel.find((row) => row.id === "work/free")).toMatchObject({
-			pricedRequests: 1,
-			estimatedCostUsd: 0,
-		});
-	});
+			const free = telemetry.recordChat({
+				operation,
+				stream,
+				model: "work/free",
+				provider: "work",
+				usage,
+				latencyMs: 100,
+			});
+			expect(free.data.estimatedCostUsd).toBe(0);
+			const result = await telemetry.analytics(query);
+			expect(result.totals).toMatchObject({
+				requests: 4,
+				errors: 2,
+				pricedRequests: 2,
+				estimatedCostUsd: 5,
+			});
+			expect(
+				result.byModel.find((row) => row.id === "work/paid"),
+			).toMatchObject({
+				requests: 3,
+				errors: 2,
+				pricedRequests: 1,
+				estimatedCostUsd: 5,
+			});
+			expect(
+				result.byModel.find((row) => row.id === "work/free"),
+			).toMatchObject({
+				pricedRequests: 1,
+				estimatedCostUsd: 0,
+			});
+		},
+	);
 
 	it("reconciles money, caller identity, filters, successful latency, and empty time buckets", async () => {
 		let time = from;
