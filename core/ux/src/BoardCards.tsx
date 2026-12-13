@@ -277,7 +277,10 @@ export function BoardCards({
 			? filter
 			: "all";
 	const tagsInUse = boardTagsInUse(cards);
-	// A tag no card has any more shows every card.
+	// A tag no card has any more shows every card, and stays cleared: a card
+	// tagged with it later does not narrow the board again on its own.
+	if (tagFilter !== ALL_TAGS && !tagsInUse.includes(tagFilter))
+		setTagFilter(ALL_TAGS);
 	const tagged = tagsInUse.includes(tagFilter) ? tagFilter : ALL_TAGS;
 	const pickTag = (tag: string) =>
 		setTagFilter((current) => (current === tag ? ALL_TAGS : tag));

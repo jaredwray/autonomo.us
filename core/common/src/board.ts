@@ -506,7 +506,7 @@ export function boardRunProblem(value: unknown): string | null {
 export function boardTag(value: string): string {
 	return value.trim().toLowerCase().replace(/\s+/g, "-");
 }
-const TAG = /^[\p{L}\p{N}][\p{L}\p{N}._\/-]*$/u;
+const TAG = /^[\p{L}\p{N}][\p{L}\p{N}._/-]*$/u;
 /** What is wrong with one tag, as `boardTag` writes it, or null. */
 export function boardTagProblem(tag: string): string | null {
 	if (!tag) return "A tag cannot be empty.";

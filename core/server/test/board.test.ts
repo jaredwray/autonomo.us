@@ -390,11 +390,9 @@ describe("tags on cards", () => {
 					body: { title: "Tagged", tags },
 				}),
 			).toEqual({ status: 400, message: expect.stringContaining(message) });
-		expect(
-			await refused("POST", `${base}/cards`, {
-				body: { title: "Tagged", tags: "bug" },
-			}),
-		).toMatchObject({ status: 400 });
+		// The route's schema takes one tag given alone as a list of one.
+		const single = await create({ title: "One tag", tags: "Bug" });
+		expect(single.tags).toEqual(["bug"]);
 	});
 
 	it("lets an agent tag the cards it makes, and list the board by tag", async () => {

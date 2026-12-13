@@ -104,6 +104,9 @@ export function TagInput({
 								className="board-label-remove"
 								aria-label={`Remove tag ${tag}`}
 								disabled={disabled}
+								// The field keeps its focus, so what is typed there is not
+								// added and saved first, which would leave this click unheard.
+								onMouseDown={(event) => event.preventDefault()}
 								onClick={() => onChange(tags.filter((item) => item !== tag))}
 							>
 								<Icon name="close" />
