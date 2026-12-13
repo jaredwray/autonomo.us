@@ -5,7 +5,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  fast-uri@<3.1.8: '>=3.1.8 <4'
   undici: '>=7.30.5 <8'
   zod: '>=4.6.6 <5'
   set-cookie-parser@<2.7.3: 2.7.3
