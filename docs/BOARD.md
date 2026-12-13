@@ -233,7 +233,7 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 
 - A card has at most 10 tags. A tag is at most 32 characters, starts with a letter or digit, and has only letters, digits, and `.`, `_`, `/`, and `-`.
 - A title is at most 200 characters, a brief 8,000, a note, question, or answer 4,000, what a decision asks 3,000, and a note for its case 2,000. A run link is an https URL of at most 500 characters, without a user name or password.
-- A card has at most 5 decisions waiting. A card lists its latest 50 decisions and its latest 50 loop runs.
+- A card has at most 5 decisions waiting. A card lists its latest 50 decisions. The API lists the latest 50 loop runs about a card.
 - A board holds 500 cards outside Done: a new card, or one moved out of Done, is refused on a full board. A loop run's card is made even then, so the count can pass 500. The board lists the 50 cards that reached Done last and counts the rest in `doneOmitted`.
 - A card keeps its latest 200 activity entries and counts the earlier ones in `activityOmitted`.
 - Card numbers count up per workspace and are never given twice, including after a card is deleted. Thread numbers do the same, separately.
