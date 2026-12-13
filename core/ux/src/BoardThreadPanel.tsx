@@ -12,7 +12,7 @@ import {
 	postBoardThreadMessage,
 } from "./api.js";
 import { Avatar, AvatarStack, assigneeValue, Who } from "./BoardWho.js";
-import { boardCardHash, boardTabHash } from "./board-route.js";
+import { boardCardHash, boardHash } from "./board-route.js";
 import { ago, dateTime, plural } from "./dashboard-format.js";
 import { Icon } from "./Icons.js";
 import { LoadingBanner } from "./LoadingBanner.js";
@@ -22,9 +22,8 @@ const errorText = (cause: unknown, fallback: string) =>
 
 /**
  * Who a message is for. A chosen agent is woken; a chosen person sees the
- * message as a mention on the Threads tab. An
- * agent without the grant to talk is listed and cannot be chosen, so it is
- * clear why it is missing.
+ * message as a mention on the card's Threads tab. An agent without the grant
+ * to talk is listed and cannot be chosen, so it is clear why it is missing.
  */
 export function NotifyPicker({
 	id,
@@ -52,8 +51,8 @@ export function NotifyPicker({
 			<fieldset aria-labelledby={`${id}-summary`} disabled={disabled}>
 				<p className="field-hint">
 					Up to {BOARD_THREAD_LIMITS.mentions}. An agent you choose is woken,
-					and a person you choose sees a mention on the Threads tab. Everyone
-					else in the thread sees it as unread.
+					and a person you choose sees a mention on the card's Threads tab.
+					Everyone else in the thread sees it as unread.
 				</p>
 				<div className="board-notify-options">
 					{assignees.map((option) => {
@@ -463,133 +462,6 @@ function ThreadComposer({
 }
 
 /**
- * One thread, opened beside the list: its messages oldest first, a composer
- * that says whom to notify, and resolving, reopening, and letting agents
- * continue. It marks the thread read as it is shown.
- */
-export function BoardThreadPanel({
-	workspace,
-	id,
-	revision,
-	assignees,
-	refreshMs,
-	onChanged,
-	onClose,
-}: {
-	workspace: string;
-	id: string;
-	/** The thread's revision as the list last showed it, or null. */
-	revision: number | null;
-	assignees: BoardAssignee[];
-	refreshMs: number;
-	onChanged(): void;
-	onClose(): void;
-}) {
-	const { thread, error, busy, run, newFrom } = useBoardThread(
-		id,
-		revision,
-		refreshMs,
-		onChanged,
-	);
-	const [replyTo, setReplyTo] = useState<number | null>(null);
-	const heading = useRef<HTMLHeadingElement>(null);
-	const shown = Boolean(thread);
-	useEffect(() => {
-		if (shown) heading.current?.focus();
-	}, [shown]);
-	const now = Date.now();
-
-	return (
-		<aside
-			className="card board-panel board-thread-panel"
-			aria-label={`Thread ${id}`}
-			onKeyDown={(event) => {
-				if (event.key === "Escape") onClose();
-			}}
-		>
-			<div className="board-panel-top">
-				<div className="board-panel-id">
-					<span className="board-card-id">{id}</span>
-					{thread && (
-						<span className="board-pill">
-							{thread.status === "open" ? "Open" : "Resolved"}
-						</span>
-					)}
-				</div>
-				<button
-					type="button"
-					className="icon-button"
-					aria-label="Close thread"
-					onClick={onClose}
-				>
-					<Icon name="close" />
-				</button>
-			</div>
-			{error && (
-				<div className="banner-error" role="alert">
-					{error}
-				</div>
-			)}
-			{!thread ? (
-				!error && <LoadingBanner compact>Loading the thread…</LoadingBanner>
-			) : (
-				<>
-					<h2 ref={heading} tabIndex={-1} className="board-panel-title">
-						{thread.subject}
-					</h2>
-					<dl className="board-meta">
-						<dt>About</dt>
-						<dd>
-							{thread.cardId ? (
-								<a
-									href={boardCardHash(workspace, thread.cardId, "threads", id)}
-								>
-									{thread.cardId}
-								</a>
-							) : (
-								"The board"
-							)}
-						</dd>
-						<dt>In it</dt>
-						<dd className="board-thread-people">
-							{thread.participants.map((p) => (
-								<Who key={assigneeValue(p)} actor={p} />
-							))}
-						</dd>
-						{thread.resolved && (
-							<>
-								<dt>Resolved</dt>
-								<dd>
-									{thread.resolved.by.name} {ago(thread.resolved.at, now)}
-									{thread.resolved.note ? `: ${thread.resolved.note}` : ""}
-								</dd>
-							</>
-						)}
-					</dl>
-					{thread.paused && <ThreadPaused id={id} busy={busy} run={run} />}
-					<ThreadMessages
-						id={id}
-						thread={thread}
-						newFrom={newFrom}
-						arrivedAfter={Number.POSITIVE_INFINITY}
-						onReply={setReplyTo}
-					/>
-					<ThreadComposer
-						id={id}
-						thread={thread}
-						assignees={assignees}
-						busy={busy}
-						run={run}
-						replyTo={replyTo}
-						onReplyTo={setReplyTo}
-					/>
-				</>
-			)}
-		</aside>
-	);
-}
-
-/**
  * One of a card's threads, opened over the card and as large as it: the
  * subject at the top with the way back to the card, the conversation under
  * it, and the composer kept at the bottom. It marks the thread read as it is
@@ -639,14 +511,15 @@ export function CardThread({
 		if (shown) heading.current?.focus({ preventScroll: true });
 	}, [shown]);
 
-	// A thread that is another card's, or the board's, opens where it belongs.
+	// A thread that is another card's opens in its card; one about the board
+	// alone has no place to open, so the board shows its cards.
 	const belongs = thread ? thread.cardId : card;
 	useEffect(() => {
 		if (belongs === card) return;
 		window.location.replace(
 			belongs
 				? boardCardHash(workspace, belongs, "threads", id)
-				: boardTabHash(workspace, "threads", id),
+				: boardHash(workspace),
 		);
 	}, [belongs, card, workspace, id]);
 

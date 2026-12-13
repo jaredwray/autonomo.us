@@ -1,10 +1,5 @@
 import type { LoopSummary } from "@autonomo.us/common";
-import {
-	countNumber,
-	loopLink,
-	observedTime,
-	percentNumber,
-} from "./loops-state.js";
+import { countNumber, observedTime, percentNumber } from "./loops-state.js";
 
 const statuses = {
 	on_target: "On target",
@@ -64,13 +59,7 @@ function MetricTrend({ loop }: { loop: LoopSummary }) {
 	);
 }
 
-export function LoopMetric({
-	loop,
-	href,
-}: {
-	loop: LoopSummary;
-	href?: string;
-}) {
+export function LoopMetric({ loop }: { loop: LoopSummary }) {
 	const point = loop.current;
 	const target = `${loop.metric.direction === "at_least" ? "≥" : "≤"} ${percentNumber.format(loop.metric.target)}%`;
 	const improving =
@@ -83,18 +72,7 @@ export function LoopMetric({
 			<div className="loop-metric">
 				<div>
 					<div className="loop-muted">{loop.metric.name}</div>
-					<strong className="loop-value">
-						{href && point?.value != null ? (
-							<a
-								href={href}
-								aria-label={`Inspect ${loop.metric.name} at ${display}`}
-							>
-								{display}
-							</a>
-						) : (
-							display
-						)}
-					</strong>
+					<strong className="loop-value">{display}</strong>
 				</div>
 				<MetricTrend loop={loop} />
 			</div>
@@ -141,54 +119,5 @@ export function LoopStatus({ loop }: { loop: LoopSummary }) {
 					: "Above target"
 				: statuses[loop.status]}
 		</span>
-	);
-}
-
-export function LoopCard({
-	workspace,
-	loop,
-}: {
-	workspace: string;
-	loop: LoopSummary;
-}) {
-	const overview = loopLink(workspace, loop.id);
-	return (
-		<article className="card loop-card" aria-label={loop.name}>
-			<div className="loop-title">
-				<div>
-					<p className="eyebrow">{loop.ownerName}</p>
-					<h2>
-						<a href={overview}>{loop.name}</a>
-					</h2>
-				</div>
-				<LoopStatus loop={loop} />
-			</div>
-			<LoopMetric loop={loop} href={loopLink(workspace, loop.id, "samples")} />
-			<div className="loop-totals">
-				{loop.activeRuns ? (
-					<a href={loopLink(workspace, loop.id, "workflow", "activity")}>
-						{loop.activeRuns} active {loop.activeRuns === 1 ? "run" : "runs"}
-					</a>
-				) : (
-					<span>0 active runs</span>
-				)}
-				{loop.pendingDecisions ? (
-					<a href={loopLink(workspace, "decisions")}>
-						{loop.pendingDecisions} pending{" "}
-						{loop.pendingDecisions === 1 ? "decision" : "decisions"}
-					</a>
-				) : (
-					<span>0 pending decisions</span>
-				)}
-			</div>
-			<div className="org-actions">
-				<a className="button" href={overview}>
-					Overview
-				</a>
-				<a className="button" href={loopLink(workspace, loop.id, "workflow")}>
-					Workflow
-				</a>
-			</div>
-		</article>
 	);
 }

@@ -124,7 +124,6 @@ import type {
 	UpdateVideoLimitRequest,
 	UpdateVideoPolicyRequest,
 	UpdateWebPolicyRequest,
-	UpdateWorkspaceFeaturesRequest,
 	UpdateWorkspaceRequest,
 	UsageAnalytics,
 	VideoConnection,
@@ -615,17 +614,6 @@ export function updateWorkspace(
 	input: UpdateWorkspaceRequest,
 ): Promise<WorkspaceDetails> {
 	return postJson(`/v1/workspaces/${encodeURIComponent(id)}`, "PATCH", input);
-}
-/** Turns a workspace feature, such as loops, on or off. */
-export function setWorkspaceFeatures(
-	id: string,
-	input: UpdateWorkspaceFeaturesRequest,
-): Promise<WorkspaceDetails> {
-	return postJson(
-		`/v1/workspaces/${encodeURIComponent(id)}/features`,
-		"PUT",
-		input,
-	);
 }
 export function setWorkspaceArchived(
 	id: string,

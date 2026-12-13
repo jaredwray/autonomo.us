@@ -239,9 +239,10 @@ the same in every workspace. Members do not get the Service Accounts tab.
 Links from when these were sidebar views (`#/team`, `#/workspaces`,
 `#/w/<workspace id>/agents/<agent id>`, `#/w/<workspace id>/api-tokens`,
 `#/channels`) open the matching tab, and a channel address opens the dashboard.
-**Board** holds cards, threads, loops, and decisions in four tabs; the former
-**Loops** view's addresses (`#/w/<workspace id>/loops…`) open its Loops and
-Decisions tabs.
+**Board** holds the cards, with no tabs of its own: each card has its threads,
+loop runs, and decisions on its own tabs, and a loop and a decision each open
+on their own page. The former **Loops** view's addresses
+(`#/w/<workspace id>/loops/<loop id>…`) open the loop's page.
 **Models** has four tabs, each with its main action, such as **Add model**, at
 the right of the counts at its top: **LLM** (`#/w/<workspace id>/models`),
 the language models and a chart of their usage; **Video** (`/models/video`),

@@ -18,7 +18,7 @@ import {
 	useState,
 } from "react";
 import { askBoardCardDecision } from "./api.js";
-import { NewThreadForm } from "./BoardThreads.js";
+import { NewThreadForm } from "./BoardThreadForm.js";
 import { AvatarStack, Who } from "./BoardWho.js";
 import { cardStatus } from "./board-columns.js";
 import { boardCardHash, boardHash } from "./board-route.js";
@@ -641,7 +641,7 @@ function DecisionItem({
 
 /**
  * The decisions asked on a card, and asking for one. A decision is an
- * organization case about the card: it is made on the Decisions tab, by
+ * organization case about the card: it is made on the case's own page, by
  * whoever it is routed to.
  */
 export function CardDecisions({

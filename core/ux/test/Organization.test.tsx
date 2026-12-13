@@ -72,10 +72,10 @@ it("links a reporting position to its decision route and lets the assigned human
 			.map((a) => a.textContent),
 	).toEqual(["Shot Editor", "Art Director", "Executive Producer"]);
 	expect(screen.getByText(/Response window 30 min/)).toBeTruthy();
-	// Decisions are a tab of the board, with or without loops.
-	fireEvent.click(screen.getByRole("link", { name: "Board" }));
-	fireEvent.click(await screen.findByRole("tab", { name: "Decisions" }));
+	// A decision opens on its own page on the board, with or without loops.
+	window.location.hash = `#/w/${s.workspaceId}/board/decisions/cases/${record.id}`;
 	await screen.findByRole("heading", { name: record.question });
+	expect(screen.queryByRole("tab", { name: "Decisions" })).toBeNull();
 	expect(screen.getByText("Rejected cut")).toBeTruthy();
 	// What is not for everyone who sees the outcome stays in the case.
 	fireEvent.change(

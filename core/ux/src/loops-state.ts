@@ -2,8 +2,9 @@ import { loopsRequest } from "./api.js";
 import { useOrgRead } from "./organization-state.js";
 
 /**
- * Loops live on the board: `#/w/<id>/board/loops/<loop>/…`, and decisions on
- * its Decisions tab when the first segment is `decisions`.
+ * A loop's page on the board: `#/w/<id>/board/loops/<loop>/…`, or a decision's
+ * page, `#/w/<id>/board/decisions/cases/<case>`, when the first segment is
+ * `decisions`.
  */
 export function loopLink(workspace: string, ...segments: string[]) {
 	const board = `#/w/${encodeURIComponent(workspace)}/board`;

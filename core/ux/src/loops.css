@@ -1,27 +1,21 @@
-.loop-grid, .loop-field-grid, .loop-editor {
+.loop-field-grid, .loop-editor {
 	display:grid; gap:1rem; grid-template-columns:repeat(2,minmax(0,1fr));
 }
-.loop-card, .loop-stack, .loop-activity, .loop-inspector {
+.loop-stack, .loop-activity, .loop-inspector {
 	display:grid; align-content:start; gap:1rem;
 }
-.loop-title, .loop-metric, .loop-totals, .loop-comparison, .loop-runs li {
+.loop-metric, .loop-comparison, .loop-runs li {
 	display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap;
 }
-.loop-title {align-items:flex-start}
 .loop-form, .loop-evidence {max-width:100%;overflow-wrap:anywhere}
-.loop-grid > *, .loop-editor > * { min-width:0 }
-.loop-card h2, .loop-card p, .loop-metric p, .loop-comparison, .loop-sample, .loop-title .eyebrow, .loop-activity h3, .loop-steps {margin:0}
-.loop-card h2 a, .loop-value a {color:inherit; text-decoration:none}
-.loop-card h2 a:hover, .loop-value a:hover {text-decoration:underline}
+.loop-editor > * { min-width:0 }
+.loop-metric p, .loop-comparison, .loop-sample, .loop-activity h3, .loop-steps {margin:0}
 .loop-value {font-size:clamp(2rem,4vw,3rem);letter-spacing:-.045em;line-height:1.15}
 .loop-status {font-size:.8rem;font-weight:650; padding:.2rem .55rem;border-radius:1rem;background:var(--hairline);color:var(--text-secondary)}
 .loop-status.on_target {color:var(--success-text);background:color-mix(in srgb,var(--status-good) 12%,var(--surface-1))}
 .loop-status.off_target,.loop-status.stale {color:var(--status-warning);background:color-mix(in srgb,var(--status-warning) 12%,var(--surface-1))}
-.loop-muted,.loop-comparison,.loop-totals,.loop-runs span {color:var(--text-secondary)}
-.loop-comparison,.loop-totals {justify-content:flex-start;font-variant-numeric:tabular-nums;font-size:.9rem}
-.loop-card {overflow-wrap:anywhere}
-.loop-card .loop-sample {font-size:.85rem}
-.loop-totals {border-top:1px solid var(--hairline);padding-top:.85rem}
+.loop-muted,.loop-comparison,.loop-runs span {color:var(--text-secondary)}
+.loop-comparison {justify-content:flex-start;font-variant-numeric:tabular-nums;font-size:.9rem}
 .loop-trend {width:32%;max-width:10rem;min-width:5rem;color:var(--series-1);overflow:visible}
 .loop-stack,.loop-activity,.loop-inspector {gap:1rem}
 .loop-back {display:inline-block;margin:0 0 .9rem}
@@ -39,13 +33,9 @@
 .loop-form fieldset {border:0;padding:0;margin:0}
 .loop-editor {align-items:start}
 @media (max-width:700px) {
-	.loop-grid,.loop-field-grid,.loop-editor {grid-template-columns:1fr}
+	.loop-field-grid,.loop-editor {grid-template-columns:1fr}
 }
-.loop-card h2 { font-size:1.2rem; }
-.loop-card h2 a, .loop-value, .loop-value a, .loops .org-case dd a, .loop-back, .loop-activity > a { display:inline-block; }
-.loop-totals a, .loop-back, .loop-runs a, .loop-activity > a { color:var(--series-1); }
+.loop-value, .loops .org-case dd a, .loop-back, .loop-activity > a { display:inline-block; }
+.loop-back, .loop-runs a, .loop-activity > a { color:var(--series-1); }
 .loop-comparison .improving { color:var(--success-text); }
 .loop-comparison .declining { color:var(--status-warning); }
-.loop-advanced {margin:4px 0;padding:10px 0;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
-.loop-advanced > summary {cursor:pointer;font-weight:600}
-.loop-advanced[open] > summary {margin-bottom:12px}

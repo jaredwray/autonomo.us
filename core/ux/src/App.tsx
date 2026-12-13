@@ -124,7 +124,7 @@ function currentRoute(): Route {
 	};
 }
 function formerView(name: string, tail: string) {
-	// Loops and the decision inbox are tabs of the board.
+	// Loops and decisions open on the board.
 	if (name === "decision-inbox")
 		return { view: "board" as const, rest: `/decisions${tail}` };
 	if (name === "loops")
@@ -746,24 +746,6 @@ export function App() {
 								user={user}
 								workspace={selected}
 								route={route.rest}
-								onWorkspace={(updated) =>
-									setGate((current) =>
-										current.state === "ready"
-											? {
-													...current,
-													session: {
-														...current.session,
-														workspaces: current.session.workspaces.map(
-															(item) =>
-																item.id === updated.id
-																	? { ...item, features: updated.features }
-																	: item,
-														),
-													},
-												}
-											: current,
-									)
-								}
 							/>
 						) : shown === "models" ? (
 							<ModelsView workspace={selected} />

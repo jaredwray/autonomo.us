@@ -2,11 +2,9 @@ import type {
 	ActOnDecision,
 	DecisionAction,
 	DecisionCase,
-	DecisionCasePage,
-	OpenDecisionCase,
 	WorkspaceAccess,
 } from "@autonomo.us/common";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { organizationRequest } from "./api.js";
 import { boardHash } from "./board-route.js";
 import { Dropdown } from "./Dropdown.js";
@@ -16,99 +14,8 @@ import {
 	RouteTrace,
 	useOrgAction,
 } from "./OrganizationControls.js";
-import {
-	orgLink,
-	queryPath,
-	routeItem,
-	useOrgRead,
-} from "./organization-state.js";
-import { PageTabs } from "./PageTabs.js";
+import { orgLink, useOrgRead } from "./organization-state.js";
 import "./organization.css";
-
-function NewCase({
-	workspace,
-	onSaved,
-	cancel,
-}: {
-	workspace: string;
-	onSaved: (c: DecisionCase) => void;
-	cancel: () => void;
-}) {
-	const [position, setPosition] = useState("");
-	const action = useOrgAction();
-	return (
-		<form
-			className="card org-form"
-			onSubmit={(e) => {
-				e.preventDefault();
-				const fields = new FormData(e.currentTarget);
-				const value = (key: string) => String(fields.get(key) ?? "").trim();
-				const input: OpenDecisionCase = {
-					decisionKey: value("key"),
-					question: value("question"),
-					sourceWorkId: value("work"),
-					sourceRevision: value("revision"),
-					requesterPositionId: position || undefined,
-				};
-				if (value("ref"))
-					input.evidence = [
-						{ label: value("label") || "Evidence", ref: value("ref") },
-					];
-				void action.run(async () =>
-					onSaved(
-						await organizationRequest<DecisionCase>(workspace, "/cases", {
-							method: "POST",
-							body: input,
-						}),
-					),
-				);
-			}}
-		>
-			<h2>Request a decision</h2>
-			<label>
-				Question
-				<textarea name="question" required />
-			</label>
-			<label>
-				Decision key
-				<input name="key" required />
-			</label>
-			<label>
-				Work ID
-				<input name="work" required />
-			</label>
-			<label>
-				Work revision
-				<input name="revision" required />
-			</label>
-			<PositionPicker
-				workspace={workspace}
-				label="My initiating position"
-				ownOnly
-				value={position}
-				onChange={setPosition}
-				optional
-			/>
-			<label>
-				Evidence label
-				<input name="label" />
-			</label>
-			<label>
-				Evidence reference
-				<input name="ref" placeholder="work:reference-b" />
-			</label>
-			{action.error && <p role="alert">{action.error}</p>}
-			<div className="org-actions">
-				<button type="submit" className="button primary" disabled={action.busy}>
-					Open case
-				</button>
-				<button type="button" className="button" onClick={cancel}>
-					Cancel
-				</button>
-			</div>
-		</form>
-	);
-}
 
 function CaseDetail({
 	workspace,
@@ -397,165 +304,30 @@ function CaseDetail({
 	);
 }
 
-type QueueView = "pending" | "assigned" | "requested" | "triage";
-export function DecisionInbox({
+/** One decision case on its own page, where whoever it waits on makes it. */
+export function DecisionPage({
 	workspace,
-	route,
-	onChange,
+	id,
 }: {
 	workspace: WorkspaceAccess;
-	route: string;
-	onChange: () => void;
+	id: string;
 }) {
-	const selected = routeItem(route, "cases");
-	const [view, setView] = useState<QueueView>("pending");
-	const [cursor, setCursor] = useState<string | null>(null);
-	const [creating, setCreating] = useState(false);
 	const [revision, setRevision] = useState(0);
-	const refresh = () => {
-		setRevision((v) => v + 1);
-		onChange();
-	};
-	const queue = queryPath("/cases", { view, after: cursor });
-	const [selection, setSelection] = useState<{ queue: string; id: string }>();
-	const list = useOrgRead<DecisionCasePage>(
-		workspace.id,
-		queue,
-		revision,
-		organizationRequest,
-		!creating,
-	);
-	const tabs: { id: QueueView; label: string }[] = [
-		{ id: "pending", label: "Pending" },
-		{ id: "assigned", label: "Assigned to me" },
-		{ id: "requested", label: "Requested by me" },
-	];
-	if (workspace.role === "admin")
-		tabs.push({ id: "triage", label: "Human triage" });
-	const first = list.data?.cases[0]?.id;
-	useEffect(() => {
-		if (!selected && first)
-			setSelection((previous) =>
-				previous?.queue === queue ? previous : { queue, id: first },
-			);
-	}, [selected, queue, first]);
-	const focus = selected ?? (selection?.queue === queue ? selection.id : first);
 	return (
-		<div>
+		<div className="dashboard">
+			<a className="loop-back" href={boardHash(workspace.id)}>
+				Back to the board
+			</a>
 			<header className="dashboard-header">
-				<h2>Decisions</h2>
-				<button
-					className="button primary"
-					type="button"
-					onClick={() => setCreating(true)}
-				>
-					Request a decision
-				</button>
+				<h1>Decision</h1>
 			</header>
-			{creating && (
-				<NewCase
-					workspace={workspace.id}
-					cancel={() => setCreating(false)}
-					onSaved={(c) => {
-						setCreating(false);
-						setView("requested");
-						setCursor(null);
-						window.location.hash = orgLink(
-							workspace.id,
-							"board/decisions",
-							"cases",
-							c.id,
-						);
-						refresh();
-					}}
-				/>
-			)}
-			<PageTabs
-				idPrefix="decision-inbox"
-				label="Decision queues"
-				tabs={tabs}
-				selected={view}
-				onSelect={(next) => {
-					setView(next);
-					setCursor(null);
-					window.location.hash = orgLink(workspace.id, "board/decisions");
-				}}
+			<CaseDetail
+				workspace={workspace.id}
+				id={id}
+				key={id}
+				revision={revision}
+				refresh={() => setRevision((v) => v + 1)}
 			/>
-			<div
-				role="tabpanel"
-				id="decision-inbox-panel"
-				aria-labelledby={`decision-inbox-tab-${view}`}
-				className="org-layout org-inbox"
-			>
-				<div className="card">
-					<div className="section-heading">
-						<h3>Decisions in this queue</h3>
-						<button type="button" className="button" onClick={refresh}>
-							Refresh
-						</button>
-					</div>
-					{list.error ? (
-						<p role="alert">{list.error}</p>
-					) : !list.data ? (
-						<p role="status">Loading decisions…</p>
-					) : list.data.cases.length ? (
-						<ul className="org-queue">
-							{list.data.cases.map((c) => (
-								<li key={c.id}>
-									<a
-										aria-current={focus === c.id ? "true" : undefined}
-										href={orgLink(
-											workspace.id,
-											"board/decisions",
-											"cases",
-											c.id,
-										)}
-									>
-										<strong>{c.question}</strong>
-										<small>
-											{c.assignee?.name ?? "Human triage"} ·{" "}
-											{c.status.replaceAll("_", " ")}
-											{c.deadline &&
-												` · Due ${new Date(c.deadline).toLocaleString()}`}
-										</small>
-									</a>
-								</li>
-							))}
-						</ul>
-					) : (
-						<p>No decisions in this queue.</p>
-					)}
-					<div className="org-actions">
-						{cursor && (
-							<button
-								className="button"
-								type="button"
-								onClick={() => setCursor(null)}
-							>
-								First page
-							</button>
-						)}
-						{list.data?.next && (
-							<button
-								className="button"
-								type="button"
-								onClick={() => setCursor(list.data?.next ?? null)}
-							>
-								Next decisions
-							</button>
-						)}
-					</div>
-				</div>
-				{focus && (
-					<CaseDetail
-						workspace={workspace.id}
-						id={focus}
-						key={focus}
-						revision={revision}
-						refresh={refresh}
-					/>
-				)}
-			</div>
 		</div>
 	);
 }
