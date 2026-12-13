@@ -405,6 +405,64 @@ li.board-run-card > .board-row-arrow { position: absolute; top: 50%; right: 16px
 	.board-card-dialog, .board-card-dialog *, .board-card-dialog *::before, .board-messages li { animation: none !important; transition: none !important; }
 }
 
+/* Coding cards: the pull request and the diff of the work. */
+.board-view, .board-card-dialog { --diff-add: var(--status-good); --diff-del: var(--status-critical); --diff-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.board-tag.code { display: inline-flex; align-items: center; gap: 4px; color: var(--series-1); border-color: color-mix(in srgb, var(--series-1) 35%, var(--hairline)); }
+.board-tag.code svg, .board-pr-chip svg, .board-kind strong svg, .board-pr-none svg { width: 11px; height: 11px; flex: none; }
+.board-state.code { --dot: var(--series-1); }
+.board-card-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 11.5px; }
+.board-pr-chip { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--hairline); border-radius: 999px; color: var(--series-1); font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: none; }
+.board-pr-chip:hover { text-decoration: underline; }
+.board-pr-chip:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.board-diffstat { font: 600 11.5px/1 var(--diff-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.board-diffstat .add { color: var(--success-text); }
+.board-diffstat .del { color: color-mix(in srgb, var(--diff-del) 85%, var(--text-primary)); }
+.board-pr { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; padding: 14px 16px; }
+.board-pr-main { flex: 1; min-width: 0; }
+.board-pr-main .card-note { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.board-pr-none { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 14px; border: 1px dashed var(--hairline); border-radius: 12px; }
+.board-diff-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; color: var(--text-secondary); }
+.board-diff-summary strong { color: var(--text-primary); }
+.board-diff-summary > span { display: inline-flex; align-items: center; gap: 4px; }
+.board-diff-actions { margin-left: auto; }
+.board-diff-tools { display: flex; justify-content: flex-end; gap: 4px; margin-bottom: -6px; }
+.board-diff-files { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.board-diff-file { border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface-1); overflow: hidden; }
+.board-diff-file > summary { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; list-style: none; font: 600 12.5px/1.4 var(--diff-mono); background: color-mix(in srgb, var(--text-primary) 3%, var(--surface-1)); }
+.board-diff-file > summary::-webkit-details-marker { display: none; }
+.board-diff-file > summary:focus-visible { outline: 2px solid var(--series-1); outline-offset: -2px; }
+.board-diff-file[open] > summary { border-bottom: 1px solid var(--hairline); }
+.board-diff-chevron { display: inline-flex; color: var(--text-muted); transition: transform 160ms ease; }
+.board-diff-chevron svg { width: 14px; height: 14px; }
+.board-diff-file[open] .board-diff-chevron { transform: rotate(90deg); }
+.board-diff-path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.board-diff-note { margin: 0; padding: 10px 14px; }
+.board-diff-scroll { overflow: auto; max-height: 70vh; }
+.board-diff-scroll:focus-visible { outline: 2px solid var(--series-1); outline-offset: -2px; }
+.board-diff-table { border-collapse: collapse; min-width: 100%; font: 12px/1.55 var(--diff-mono); overflow-wrap: normal; }
+.board-diff-table td { padding: 0 10px; vertical-align: top; white-space: pre; tab-size: 4; }
+.board-diff-table .num { width: 1%; min-width: 44px; text-align: right; color: var(--text-muted); user-select: none; font-variant-numeric: tabular-nums; border-right: 1px solid var(--hairline); }
+.board-diff-table .sign { width: 1%; padding: 0 2px 0 8px; user-select: none; font-weight: 700; }
+.board-diff-table tr.add { background: color-mix(in srgb, var(--diff-add) 12%, var(--surface-1)); box-shadow: inset 3px 0 0 var(--diff-add); }
+.board-diff-table tr.del { background: color-mix(in srgb, var(--diff-del) 12%, var(--surface-1)); box-shadow: inset 3px 0 0 var(--diff-del); }
+.board-diff-table tr.add .sign { color: var(--success-text); }
+.board-diff-table tr.del .sign { color: color-mix(in srgb, var(--diff-del) 85%, var(--text-primary)); }
+.board-diff-table tr.hunk td { padding: 4px 10px; color: var(--text-secondary); background: color-mix(in srgb, var(--series-1) 8%, var(--surface-1)); }
+.board-diff-table tr.meta td { color: var(--text-muted); font-style: italic; }
+.board-diff-input { font: 12px/1.5 var(--diff-mono); white-space: pre; overflow-wrap: normal; }
+.board-make-code { margin-top: 12px; }
+.board-make-code svg { width: 15px; height: 15px; }
+.board-kind { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; padding: 0; border: 0; }
+.board-kind legend { margin-bottom: 6px; padding: 0; font-size: 13px; font-weight: 600; }
+.board-kind label { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 8px; cursor: pointer; font-size: 13px; }
+.board-kind label > span { display: flex; flex-direction: column; gap: 2px; }
+.board-kind strong { display: inline-flex; align-items: center; gap: 5px; }
+.board-kind label:has(:checked) { border-color: var(--series-1); background: color-mix(in srgb, var(--series-1) 6%, var(--surface-1)); }
+.board-kind label:has(:focus-visible) { outline: 2px solid var(--series-1); outline-offset: 2px; }
+@media (max-width: 640px) {
+	.board-diff-table .num.old { display: none; }
+	.board-kind { grid-template-columns: 1fr; }
+}
 /* Tags: on a card's tile, in the open card, and in the forms that set them. */
 .board-labels { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .board-label { display: inline-flex; align-items: center; gap: 2px; padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--series-1) 35%, var(--hairline)); border-radius: 999px; background: color-mix(in srgb, var(--series-1) 8%, var(--surface-1)); color: var(--text-primary); font: inherit; font-size: 11px; font-weight: 500; line-height: 1.5; }

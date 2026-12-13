@@ -46,6 +46,16 @@ export const BOARD_LIMITS = {
 	caseNoteLength: 2000,
 	/** The link an agent gives to the run it works a card in. */
 	runLength: 500,
+	/** The link to a coding card's pull request. */
+	prLength: 500,
+	/** Characters of unified diff a coding card keeps. */
+	diffLength: 200_000,
+	/** Files one diff may touch. */
+	diffFiles: 300,
+	/** The dashboard starts a file with more lines than this collapsed. */
+	diffFileLines: 400,
+	/** Lines of diff the dashboard shows before it asks to show more. */
+	diffShownLines: 2000,
 	/** Tags one card may have. */
 	tags: 10,
 	/** One tag. */
@@ -129,7 +139,11 @@ export type BoardActivity = {
 		/** Someone asked for a decision on the card. */
 		| "decision"
 		/** A decision asked on the card was made. */
-		| "decided";
+		| "decided"
+		/** A coding card's pull request was linked (`text` is its link) or unlinked. */
+		| "linked"
+		/** A coding card's diff was attached (`text` counts it) or removed. */
+		| "diff";
 	/** `moved`: where from and to. */
 	from?: BoardColumn;
 	to?: BoardColumn;
@@ -157,6 +171,60 @@ export type BoardActivity = {
 	run?: string;
 };
 
+/** What a card is: any piece of work, or coding work that ends in a pull request. */
+export const BOARD_CARD_KINDS = { task: "Task", code: "Coding task" } as const;
+export type BoardCardKind = keyof typeof BOARD_CARD_KINDS;
+
+/** A coding card's pull request, as whoever linked it gave it. */
+export type BoardPullRequest = {
+	/** An https link; a github.com pull request is normalised to its address. */
+	url: string;
+	/** `owner/name`, for a github.com pull request. */
+	repo?: string;
+	/** The pull request's number, for a github.com pull request. */
+	number?: number;
+	/** As reported by whoever linked it: the gateway never checks. */
+	state?: "open" | "draft" | "merged" | "closed";
+	/** Who linked it or last reported its state, and when. */
+	by: BoardActor;
+	at: string;
+};
+/** What a coding card's diff touches, counted when it was attached. */
+export type BoardDiffStats = {
+	files: number;
+	additions: number;
+	deletions: number;
+	updatedAt: string;
+	by: BoardActor;
+};
+/** A coding card's pull request and the counts of its diff. Never the diff. */
+export type BoardCardCode = {
+	pr: BoardPullRequest | null;
+	diff: BoardDiffStats | null;
+};
+/** A coding card's diff, read on its own. */
+export type BoardCardDiff = {
+	diff: string;
+	stats: BoardDiffStats;
+	/** The card's revision the diff was read at. */
+	revision: number;
+};
+/**
+ * Links a coding card's pull request and attaches its diff. A field left out
+ * is kept, and `null` clears it. `kind: "task"` makes it a card of any work
+ * again, which clears both.
+ */
+export type SetBoardCardCodeRequest = {
+	expectedRevision?: number;
+	kind?: BoardCardKind;
+	pr?: string | null;
+	prState?: BoardPullRequest["state"] | null;
+	/** A unified diff, as `git diff` prints it. */
+	diff?: string | null;
+	/** An agent: the https link to the run it does this in. */
+	run?: string;
+};
+
 /** A card as the board lists it: everything but its brief and activity. */
 export type BoardCardSummary = {
 	/** `B-12`: the card's number in its workspace, which is never reused. */
@@ -178,6 +246,10 @@ export type BoardCardSummary = {
 	revision: number;
 	/** The loop run the card follows, when it follows one. */
 	loop?: BoardCardLoop;
+	/** Left out on a card of any work: `task`. */
+	kind?: BoardCardKind;
+	/** A coding card's pull request and diff counts; only on one. */
+	code?: BoardCardCode;
 	/**
 	 * Labels for finding the card, such as `bug` or `billing`, as
 	 * `boardTags` writes them. Left out when the card has none.
@@ -235,6 +307,10 @@ export type CreateBoardCardRequest = {
 	title: string;
 	brief?: string;
 	assignee?: BoardAssigneeRef | null;
+	/** Left out for a card of any work. */
+	kind?: BoardCardKind;
+	/** A coding card's pull request link. */
+	pr?: string;
 	tags?: string[];
 };
 /**

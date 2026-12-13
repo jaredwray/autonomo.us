@@ -1276,6 +1276,147 @@ describe("threads, loops, and decisions on every card", () => {
 	});
 });
 
+const NAMES_DIFF = `diff --git a/src/names.ts b/src/names.ts
+--- a/src/names.ts
++++ b/src/names.ts
+@@ -1,2 +1,3 @@
+-export const USERS = "users";
++export const USERS = "gateway_users";
++// <script>alert("not run")</script>
+ export const KEYS = "keys";
+`;
+
+describe("coding cards on the board", () => {
+	it("shows a coding card's pull request and diff, and reads a newer diff", async () => {
+		const { agent, card, read, tool, show } = await boot();
+		const scout = await agent("Scout");
+		await card("Rename the collections", {
+			kind: "code",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		await tool(scout.secret, "board_claim", { card: "B-1" });
+		await tool(scout.secret, "board_code", {
+			card: "B-1",
+			pr: "https://github.com/acme/api/pull/7",
+			prState: "open",
+			diff: NAMES_DIFF,
+		});
+		show();
+
+		const face = await tile("Working", "Rename the collections");
+		expect(within(face).getByText("Code")).toBeTruthy();
+		const chip = within(face).getByRole("link", {
+			name: "Pull request acme/api#7, open (opens in a new tab)",
+			hidden: true,
+		});
+		expect(chip.getAttribute("href")).toBe(
+			"https://github.com/acme/api/pull/7",
+		);
+		expect(chip.getAttribute("target")).toBe("_blank");
+		expect(
+			within(face).getByRole("img", {
+				name: "1 file changed, 2 additions, 1 deletion",
+				hidden: true,
+			}),
+		).toBeTruthy();
+
+		fireEvent.click(
+			within(face).getByRole("link", {
+				name: "Rename the collections",
+				hidden: true,
+			}),
+		);
+		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
+		// The dialog is there before its card is read.
+		expect(await within(panel).findByText("Coding task")).toBeTruthy();
+		const code = await cardTab(panel, "Code");
+		const pr = within(code).getByRole("link", { name: /acme\/api#7/ });
+		expect(pr.getAttribute("href")).toBe("https://github.com/acme/api/pull/7");
+		expect(within(code).getByText("Open")).toBeTruthy();
+		const names = await within(code).findByRole("region", {
+			name: "Diff of src/names.ts",
+		});
+		// Lines are text: markup in a diff is shown, never run.
+		expect(names.textContent).toContain('"gateway_users"');
+		expect(names.textContent).toContain('<script>alert("not run")</script>');
+		expect(names.querySelector("script")).toBeNull();
+		expect(names.querySelectorAll("tr.add")).toHaveLength(2);
+		expect(names.querySelectorAll("tr.del")).toHaveLength(1);
+		expect(within(names).getAllByText("added:")).toHaveLength(2);
+
+		// A newer diff from the agent is read while the tab is open.
+		await tool(scout.secret, "board_code", {
+			card: "B-1",
+			diff: `${NAMES_DIFF}diff --git a/README.md b/README.md
+new file mode 100644
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1 @@
++# Names
+`,
+		});
+		expect(
+			await within(code).findByRole("region", { name: "Diff of README.md" }),
+		).toBeTruthy();
+		expect((await read("B-1")).code?.diff?.files).toBe(2);
+	});
+
+	it("creates a coding card, and turns a task into one and back", async () => {
+		const { card, read, show, workspaceId } = await boot();
+		await card("Write the notes");
+		show();
+
+		fireEvent.click(await screen.findByRole("button", { name: "New card" }));
+		const form = await screen.findByRole("region", { name: "New card" });
+		expect(within(form).queryByLabelText(/Pull request link/)).toBeNull();
+		fireEvent.click(within(form).getByRole("radio", { name: /Coding task/ }));
+		fireEvent.change(within(form).getByLabelText("Title"), {
+			target: { value: "Fix the invite 500" },
+		});
+		const link = within(form).getByLabelText(/Pull request link/);
+		fireEvent.change(link, {
+			target: { value: "http://github.com/a/b/pull/1" },
+		});
+		expect(link.getAttribute("aria-invalid")).toBe("true");
+		fireEvent.change(link, {
+			target: { value: "https://github.com/acme/api/pull/12/files" },
+		});
+		expect(link.getAttribute("aria-invalid")).toBe("false");
+		fireEvent.click(within(form).getByRole("button", { name: "Create card" }));
+		await tile("To do", "Fix the invite 500");
+		expect((await read("B-2")).code?.pr).toMatchObject({
+			url: "https://github.com/acme/api/pull/12",
+			number: 12,
+		});
+
+		// A task has no Code tab, even at its address.
+		window.location.hash = boardCardHash(workspaceId, "B-1", "code");
+		const panel = await screen.findByRole("dialog", { name: "Card B-1" });
+		await within(panel).findByRole("tab", { name: "Overview" });
+		expect(within(panel).queryByRole("tab", { name: "Code" })).toBeNull();
+		expect(
+			within(panel)
+				.getByRole("tab", { name: "Overview" })
+				.getAttribute("aria-selected"),
+		).toBe("true");
+
+		fireEvent.click(
+			within(panel).getByRole("button", { name: "Make this a coding task" }),
+		);
+		const code = await within(panel).findByRole("tabpanel", { name: "Code" });
+		expect(await within(code).findByText(/No diff yet/)).toBeTruthy();
+		expect((await read("B-1")).kind).toBe("code");
+
+		fireEvent.click(
+			within(code).getByRole("button", { name: "Make this a generic task" }),
+		);
+		await waitFor(() =>
+			expect(within(panel).queryByRole("tab", { name: "Code" })).toBeNull(),
+		);
+		expect((await read("B-1")).kind).toBeUndefined();
+	});
+});
+
 describe("board helpers", () => {
 	const now = Date.parse("2026-11-28T12:00:00.000Z");
 	const at = (minutes: number) =>
@@ -1370,6 +1511,10 @@ describe("board helpers", () => {
 			cardThread: null,
 			loop: null,
 			decision: null,
+		});
+		expect(boardRoute("/B-12/code")).toMatchObject({
+			card: "B-12",
+			cardTab: "code",
 		});
 		expect(boardRoute("/B-12/decisions")).toMatchObject({
 			card: "B-12",

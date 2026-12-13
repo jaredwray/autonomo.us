@@ -4,9 +4,10 @@ import { isDuplicateKey, type MongoConnection } from "../mongo.js";
 export const BOARD_CARDS_COLLECTION = "workspace_board_cards";
 export const BOARD_COUNTERS_COLLECTION = "workspace_board_counters";
 
-export type StoredCard = BoardCard & { workspaceId: string };
-/** A card without its brief and activity, as the board lists it. */
-export type StoredSummary = Omit<StoredCard, "brief" | "activity">;
+/** `diff`: a coding card's diff, which is read on its own and never listed. */
+export type StoredCard = BoardCard & { workspaceId: string; diff?: string };
+/** A card without its brief, activity, and diff, as the board lists it. */
+export type StoredSummary = Omit<StoredCard, "brief" | "activity" | "diff">;
 
 export interface BoardRepository {
 	readonly persistence: "mongodb" | "memory";
@@ -52,6 +53,7 @@ const key = (workspaceId: string, number: number) =>
 const summary = ({
 	brief: _brief,
 	activity: _activity,
+	diff: _diff,
 	...rest
 }: StoredCard): StoredSummary => rest;
 const byNumber = (a: StoredSummary, b: StoredSummary) => a.number - b.number;
@@ -153,7 +155,7 @@ export class MemoryBoardRepository implements BoardRepository {
 }
 
 type CardDocument = StoredCard & { _id: string };
-const SUMMARY = { _id: 0, brief: 0, activity: 0 } as const;
+const SUMMARY = { _id: 0, brief: 0, activity: 0, diff: 0 } as const;
 
 export class MongoBoardRepository implements BoardRepository {
 	readonly persistence = "mongodb" as const;

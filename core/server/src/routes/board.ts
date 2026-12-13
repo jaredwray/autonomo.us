@@ -1,6 +1,7 @@
 import {
 	type AnswerBoardCardRequest,
 	type AskBoardCardDecisionRequest,
+	BOARD_CARD_KINDS,
 	BOARD_COLUMN_ORDER,
 	BOARD_LIMITS,
 	BOARD_THREAD_LIMITS,
@@ -11,6 +12,7 @@ import {
 	type PostBoardThreadMessageRequest,
 	type ReadBoardThreadRequest,
 	type ResolveBoardThreadRequest,
+	type SetBoardCardCodeRequest,
 	type UpdateBoardCardRequest,
 } from "@autonomo.us/common";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -46,6 +48,12 @@ const tags = {
 	items: text(BOARD_LIMITS.tagLength * 2),
 };
 type CardParams = { card: string };
+const kind = { enum: Object.keys(BOARD_CARD_KINDS) };
+/**
+ * A diff's characters as JSON sends them: each may take several bytes, and a
+ * line end or a quote is escaped.
+ */
+const CODE_BODY_LIMIT = BOARD_LIMITS.diffLength * 6 + 16_384;
 type ThreadParams = { thread: string };
 const ref = object(
 	{
@@ -93,6 +101,8 @@ export async function boardRoutes(
 						title: text(BOARD_LIMITS.titleLength * 2),
 						brief: text(BOARD_LIMITS.briefLength * 2),
 						assignee,
+						kind,
+						pr: text(BOARD_LIMITS.prLength * 2),
 						tags,
 					},
 					["title"],
@@ -172,6 +182,36 @@ export async function boardRoutes(
 		},
 		(request) =>
 			board.note(caller(request), request.params.card, request.body.text),
+	);
+	server.put<{ Params: CardParams; Body: SetBoardCardCodeRequest }>(
+		"/board/cards/:card/code",
+		{
+			bodyLimit: CODE_BODY_LIMIT,
+			schema: {
+				body: object(
+					{
+						expectedRevision: revision,
+						kind,
+						// Each names null among its own types: a null offered to a
+						// string alone would be coerced to "" and refused as a link.
+						pr: {
+							type: ["string", "null"],
+							maxLength: BOARD_LIMITS.prLength * 2,
+						},
+						prState: { enum: ["open", "draft", "merged", "closed", null] },
+						diff: {
+							type: ["string", "null"],
+							maxLength: BOARD_LIMITS.diffLength,
+						},
+					},
+					[],
+				),
+			},
+		},
+		(request) => board.code(caller(request), request.params.card, request.body),
+	);
+	server.get<{ Params: CardParams }>("/board/cards/:card/diff", (request) =>
+		board.diff(caller(request), request.params.card),
 	);
 	server.get<{ Params: CardParams }>(
 		"/board/cards/:card/decisions",

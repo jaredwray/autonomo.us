@@ -2,6 +2,7 @@ import {
 	type AgentWakeEvent,
 	type AnswerBoardCardRequest,
 	type AskBoardCardDecisionRequest,
+	BOARD_CARD_KINDS,
 	BOARD_COLUMNS,
 	BOARD_LIMITS,
 	type Board,
@@ -12,21 +13,30 @@ import {
 	type BoardCard,
 	type BoardCardDecision,
 	type BoardCardDecisions,
+	type BoardCardDiff,
 	type BoardCardHandoff,
+	type BoardCardKind,
 	type BoardCardLoop,
 	type BoardCardLoopRuns,
 	type BoardCardSummary,
 	type BoardClaim,
 	type BoardColumn,
 	type BoardMember,
+	type BoardPullRequest,
 	boardCardId,
 	boardCardNumber,
 	boardClaimHeld,
+	boardDiffStats,
+	boardDiffSummary,
 	boardPreview,
+	boardPullRequest,
+	boardPullRequestProblem,
 	boardRunProblem,
 	boardTags,
 	type CreateBoardCardRequest,
 	type MoveBoardCardRequest,
+	parseBoardDiff,
+	type SetBoardCardCodeRequest,
 	type UpdateBoardCardRequest,
 	type VerifyBoardCardRequest,
 } from "@autonomo.us/common";
@@ -218,7 +228,7 @@ function summaryOf(
 	return keyFor(card, viewer);
 }
 function cardOf(
-	{ workspaceId: _workspaceId, ...card }: StoredCard,
+	{ workspaceId: _workspaceId, diff: _diff, ...card }: StoredCard,
 	viewer?: Ref,
 ): BoardCard {
 	return keyFor(card, viewer);
@@ -232,6 +242,48 @@ function runOf(value: unknown): string | undefined {
 	return (value as string).trim();
 }
 const ran = (run: string | undefined) => (run ? { run } : {});
+
+const PR_STATES = ["open", "draft", "merged", "closed"] as const;
+type PullRequestState = NonNullable<BoardPullRequest["state"]>;
+
+/** A card's kind as a caller gave it, or undefined when it gave none. */
+function kindOf(value: unknown): BoardCardKind | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string" || !Object.hasOwn(BOARD_CARD_KINDS, value))
+		throw new ServiceError(
+			`A kind is one of ${Object.keys(BOARD_CARD_KINDS).join(", ")}.`,
+		);
+	return value as BoardCardKind;
+}
+
+/** A pull request link as a card keeps it, or the reason it cannot be one. */
+function pullRequestOf(value: unknown) {
+	const problem = boardPullRequestProblem(value);
+	if (problem) throw new ServiceError(problem);
+	return boardPullRequest(value as string);
+}
+
+/** A unified diff and its counts, or the reason it cannot be a card's diff. */
+function diffOf(value: unknown) {
+	if (typeof value !== "string")
+		throw new ServiceError("A diff is the text git diff prints.");
+	if (value.length > BOARD_LIMITS.diffLength)
+		throw new ServiceError(
+			`A diff is at most ${BOARD_LIMITS.diffLength} characters. Attach the part a reviewer needs, and link the pull request for the rest.`,
+		);
+	if (value.includes("\0"))
+		throw new ServiceError("A diff is text: it holds no NUL characters.");
+	const files = parseBoardDiff(value);
+	if (files.length === 0)
+		throw new ServiceError(
+			"That is not a unified diff, as git diff prints it.",
+		);
+	if (files.length > BOARD_LIMITS.diffFiles)
+		throw new ServiceError(
+			`A diff touches at most ${BOARD_LIMITS.diffFiles} files.`,
+		);
+	return { text: value, stats: boardDiffStats(files) };
+}
 
 /** What a change did besides changing the card: the agents to wake. */
 type Wake = {
@@ -776,6 +828,15 @@ export class BoardService {
 	): Promise<BoardCard> {
 		const cardTitle = title(input?.title);
 		const brief = words(input.brief, BOARD_LIMITS.briefLength, "A brief");
+		const kind = kindOf(input.kind) ?? "task";
+		const pr =
+			input.pr === undefined || input.pr === null || input.pr === ""
+				? null
+				: pullRequestOf(input.pr);
+		if (pr && kind !== "code")
+			throw new ServiceError(
+				"A pull request goes with a coding card: give the card kind code.",
+			);
 		const tags = tagsOf(input.tags) ?? [];
 		const assignee = input.assignee
 			? await this.assignable(workspaceId, input.assignee)
@@ -801,9 +862,16 @@ export class BoardService {
 			revision: 1,
 			activity: [],
 			activityOmitted: 0,
+			...(kind === "code"
+				? {
+						kind,
+						code: { pr: pr ? { ...pr, by: actor, at } : null, diff: null },
+					}
+				: {}),
 			...(tags.length ? { tags } : {}),
 		};
 		this.log(card, actor, { type: "created" });
+		if (pr) this.log(card, actor, { type: "linked", text: pr.url });
 		if (assignee) this.log(card, actor, { type: "assigned", assignee });
 		if (!(await this.repository.insert(card)))
 			throw new Error(`Card ${card.id} was numbered twice.`);
@@ -1228,6 +1296,170 @@ export class BoardService {
 			},
 			actor,
 		);
+	}
+
+	/**
+	 * Makes a card a coding card or a card of any work, links its pull
+	 * request, and attaches its diff. A field left out is kept, and null
+	 * clears it; a card made a task again loses both. A person may do this on
+	 * any card; an agent on a card assigned to it or that it holds, which
+	 * renews its hold. It does not move a loop card's run, so it is allowed on
+	 * one. A diff attached again by the one who attached the last replaces
+	 * that entry in the activity, so progress does not crowd out the rest.
+	 */
+	async code(
+		{ workspaceId, actor }: BoardCaller,
+		id: string,
+		input: SetBoardCardCodeRequest,
+	): Promise<BoardCard> {
+		const kind = kindOf(input?.kind);
+		const pr =
+			input.pr === undefined
+				? undefined
+				: input.pr === null
+					? null
+					: pullRequestOf(input.pr);
+		const prState = input.prState;
+		if (
+			prState !== undefined &&
+			prState !== null &&
+			!PR_STATES.includes(prState as PullRequestState)
+		)
+			throw new ServiceError(
+				`A pull request's state is one of ${PR_STATES.join(", ")}.`,
+			);
+		const diff =
+			input.diff === undefined
+				? undefined
+				: input.diff === null
+					? null
+					: diffOf(input.diff);
+		const agent = actor.kind === "agent";
+		const run = agent ? runOf(input.run) : undefined;
+		if (
+			kind === undefined &&
+			pr === undefined &&
+			prState === undefined &&
+			diff === undefined
+		)
+			throw new ServiceError("Say what to change: kind, pr, prState, or diff.");
+		if (kind === "task" && (pr || prState || diff))
+			throw new ServiceError(
+				"A card of any work has no pull request or diff. Give it kind code.",
+			);
+		return this.change(
+			workspaceId,
+			id,
+			input.expectedRevision ?? null,
+			(card) => {
+				if (
+					agent &&
+					!same(card.assignee, actor) &&
+					!same(card.claim?.by, actor)
+				)
+					throw new ServiceError(
+						card.assignee
+							? `This card is assigned to ${card.assignee.name}.`
+							: "This card is not assigned to you. Take it with board_claim first.",
+						403,
+					);
+				const at = iso(this.now());
+				let changed = false;
+				if (kind !== undefined && kind !== (card.kind ?? "task")) {
+					changed = true;
+					if (kind === "code") {
+						card.kind = "code";
+						card.code = { pr: null, diff: null };
+					} else {
+						delete card.kind;
+						delete card.code;
+						delete card.diff;
+					}
+					this.log(card, actor, { type: "edited", text: "kind", ...ran(run) });
+				}
+				const code = card.kind === "code" ? card.code : undefined;
+				if (!code && (pr || prState || diff))
+					throw new ServiceError(
+						"This card is not a coding card. Send kind code with the pull request or diff.",
+					);
+				if (code && pr !== undefined) {
+					if (pr === null) {
+						if (code.pr) {
+							code.pr = null;
+							changed = true;
+							this.log(card, actor, { type: "linked", ...ran(run) });
+						}
+					} else if (code.pr?.url !== pr.url) {
+						code.pr = { ...pr, by: actor, at };
+						changed = true;
+						this.log(card, actor, {
+							type: "linked",
+							text: pr.url,
+							...ran(run),
+						});
+					}
+				}
+				if (code && prState !== undefined) {
+					// Clearing the state of a link that is gone, or going, is done.
+					if (!code.pr && prState !== null)
+						throw new ServiceError(
+							"Link the pull request before giving its state.",
+						);
+					if (code.pr && (code.pr.state ?? null) !== prState) {
+						if (prState === null) delete code.pr.state;
+						else code.pr.state = prState;
+						code.pr.by = actor;
+						code.pr.at = at;
+						changed = true;
+						this.log(card, actor, {
+							type: "edited",
+							text: "pull request state",
+							...ran(run),
+						});
+					}
+				}
+				if (code && diff !== undefined) {
+					if (diff === null) {
+						if (card.diff !== undefined || code.diff) {
+							delete card.diff;
+							code.diff = null;
+							changed = true;
+							this.log(card, actor, { type: "diff", ...ran(run) });
+						}
+					} else if (diff.text !== card.diff) {
+						card.diff = diff.text;
+						code.diff = { ...diff.stats, updatedAt: at, by: actor };
+						changed = true;
+						const text = boardDiffSummary(diff.stats);
+						const last = card.activity.at(-1);
+						if (last?.type === "diff" && last.text && same(last.by, actor)) {
+							last.at = at;
+							last.text = text;
+							if (run) last.run = run;
+						} else this.log(card, actor, { type: "diff", text, ...ran(run) });
+					}
+				}
+				if (!changed) return null;
+				// Attaching work shows the agent holding the card is still at it.
+				if (card.claim?.expiresAt && same(card.claim.by, actor))
+					card.claim.expiresAt = this.lease();
+				return [];
+			},
+			actor,
+		);
+	}
+
+	/** A coding card's diff. `own`: only for a card assigned to the caller. */
+	async diff(
+		{ workspaceId, actor }: BoardCaller,
+		id: string,
+		own = false,
+	): Promise<BoardCardDiff> {
+		const card = await this.load(workspaceId, id);
+		if (own && !same(card.assignee, actor)) throw notFound();
+		if (card.diff === undefined || !card.code?.diff)
+			throw new ServiceError("This card has no diff.", 404);
+		return { diff: card.diff, stats: card.code.diff, revision: card.revision };
 	}
 
 	/**

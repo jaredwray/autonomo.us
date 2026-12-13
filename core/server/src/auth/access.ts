@@ -271,6 +271,8 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	["POST /v1/:workspace/board/cards/:card/move", workspace("board:edit")],
 	["POST /v1/:workspace/board/cards/:card/answer", workspace("board:edit")],
 	["POST /v1/:workspace/board/cards/:card/notes", workspace("board:edit")],
+	["PUT /v1/:workspace/board/cards/:card/code", workspace("board:edit")],
+	["GET /v1/:workspace/board/cards/:card/diff", workspace("board:read")],
 	["GET /v1/:workspace/board/cards/:card/decisions", workspace("board:read")],
 	["POST /v1/:workspace/board/cards/:card/decisions", workspace("board:edit")],
 	["GET /v1/:workspace/board/cards/:card/loops", workspace("board:read")],
