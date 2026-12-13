@@ -1368,11 +1368,12 @@ export class BoardService {
 					}
 				}
 				if (code && prState !== undefined) {
-					if (!code.pr)
+					// Clearing the state of a link that is gone, or going, is done.
+					if (!code.pr && prState !== null)
 						throw new ServiceError(
 							"Link the pull request before giving its state.",
 						);
-					if ((code.pr.state ?? null) !== prState) {
+					if (code.pr && (code.pr.state ?? null) !== prState) {
 						if (prState === null) delete code.pr.state;
 						else code.pr.state = prState;
 						code.pr.by = actor;

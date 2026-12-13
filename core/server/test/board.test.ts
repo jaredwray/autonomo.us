@@ -1025,6 +1025,13 @@ describe("coding cards", () => {
 				clear: ["brief"],
 			}),
 		).toMatchObject({ isError: true });
+		// A link and its state go together.
+		const unlinked = await tool<BoardCard>(scout.secret, "board_code", {
+			card: card.id,
+			clear: ["pr", "prState"],
+		});
+		expect(unlinked.isError).toBe(false);
+		expect(unlinked.data.code?.pr).toBe(null);
 	});
 });
 
