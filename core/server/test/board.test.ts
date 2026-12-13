@@ -332,6 +332,106 @@ describe("the board for people", () => {
 	});
 });
 
+describe("tags on cards", () => {
+	it("keeps a card's tags in one form, and changes them on the revision read", async () => {
+		const { create, board, base, ok, refused } = await start();
+		const card = await create({
+			title: "Fix the invite 500",
+			tags: [" Bug ", "needs  design", "bug", "billing/invoices"],
+		});
+		// Lower case, one hyphen for each run of spaces, and no repeats.
+		expect(card.tags).toEqual(["bug", "needs-design", "billing/invoices"]);
+		const plain = await create({ title: "Export CSV" });
+		expect(plain).not.toHaveProperty("tags");
+		const listed = await board();
+		expect(listed.cards.map((item) => item.tags)).toEqual([
+			["bug", "needs-design", "billing/invoices"],
+			undefined,
+		]);
+
+		const retagged = await ok<BoardCard>("PATCH", `${base}/cards/${card.id}`, {
+			body: { expectedRevision: 1, tags: ["bug", "p1"] },
+		});
+		expect(retagged).toMatchObject({ tags: ["bug", "p1"], revision: 2 });
+		expect(retagged.activity.at(-1)).toMatchObject({
+			type: "edited",
+			text: "tags",
+		});
+		// The same tags in the same order change nothing.
+		const same = await ok<BoardCard>("PATCH", `${base}/cards/${card.id}`, {
+			body: { expectedRevision: 2, tags: ["BUG", "p1"] },
+		});
+		expect(same.revision).toBe(2);
+		expect(
+			await refused("PATCH", `${base}/cards/${card.id}`, {
+				body: { expectedRevision: 1, tags: ["stale"] },
+			}),
+		).toMatchObject({ status: 409 });
+		const cleared = await ok<BoardCard>("PATCH", `${base}/cards/${card.id}`, {
+			body: { expectedRevision: 2, tags: [] },
+		});
+		expect(cleared).not.toHaveProperty("tags");
+		expect(cleared.revision).toBe(3);
+
+		for (const [tags, message] of [
+			[["-leading"], "A tag starts with a letter or digit"],
+			[["semi;colon"], "A tag starts with a letter or digit"],
+			[[" "], "A tag cannot be empty."],
+			[
+				["x".repeat(BOARD_LIMITS.tagLength + 1)],
+				`A tag is at most ${BOARD_LIMITS.tagLength} characters.`,
+			],
+			[
+				Array.from({ length: BOARD_LIMITS.tags + 1 }, (_, n) => `t${n}`),
+				`A card has at most ${BOARD_LIMITS.tags} tags.`,
+			],
+		] as const)
+			expect(
+				await refused("POST", `${base}/cards`, {
+					body: { title: "Tagged", tags },
+				}),
+			).toEqual({ status: 400, message: expect.stringContaining(message) });
+		// The route's schema takes one tag given alone as a list of one.
+		const single = await create({ title: "One tag", tags: "Bug" });
+		expect(single.tags).toEqual(["bug"]);
+	});
+
+	it("lets an agent tag the cards it makes, and list the board by tag", async () => {
+		const { agent, tool, create } = await start();
+		const captain = await agent("Captain", READER);
+		await create({ title: "From a person", tags: ["bug"] });
+		const made = await tool<BoardCard>(captain.secret, "board_create", {
+			title: "Split out the exporter",
+			tags: ["Refactor", "bug"],
+		});
+		expect(made.data.tags).toEqual(["refactor", "bug"]);
+		await tool(captain.secret, "board_create", { title: "Untagged" });
+		expect(
+			await tool(captain.secret, "board_create", {
+				title: "Bad tag",
+				tags: ["no spaces; please"],
+			}),
+		).toMatchObject({ isError: true });
+
+		const bugs = await tool<{ cards: BoardCardSummary[] }>(
+			captain.secret,
+			"board_list",
+			{ tag: "BUG" },
+		);
+		expect(bugs.data.cards.map((card) => card.id)).toEqual(["B-1", "B-2"]);
+		const refactors = await tool<{ cards: BoardCardSummary[] }>(
+			captain.secret,
+			"board_list",
+			{ tag: "refactor", column: "todo" },
+		);
+		expect(refactors.data.cards.map((card) => card.id)).toEqual(["B-2"]);
+		// A blank tag is refused, not read as no filter.
+		expect(
+			await tool(captain.secret, "board_list", { tag: "  " }),
+		).toMatchObject({ isError: true });
+	});
+});
+
 describe("the board for agents over MCP", () => {
 	it("lists the board tools and says how a card is worked", async () => {
 		const { agent, rpc } = await start();

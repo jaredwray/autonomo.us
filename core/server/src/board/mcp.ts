@@ -9,6 +9,8 @@ import {
 	type BoardCardKind,
 	type BoardCardSummary,
 	type BoardColumn,
+	boardTag,
+	boardTagProblem,
 	type SetBoardCardCodeRequest,
 } from "@autonomo.us/common";
 import {
@@ -158,6 +160,10 @@ export function boardToolSet(
 						enum: ["me", "unassigned"],
 						description: "Only your cards, or only cards nobody is assigned.",
 					},
+					tag: text(
+						"Only the cards with this tag, such as bug. Case does not matter.",
+						BOARD_LIMITS.tagLength,
+					),
 				}),
 			},
 			{
@@ -310,6 +316,12 @@ export function boardToolSet(
 						),
 						kind,
 						pr: pr("A coding card: the https link to its pull request."),
+						tags: {
+							type: "array",
+							description: `Labels people filter the board by, such as "bug" or "billing": at most ${BOARD_LIMITS.tags}, each at most ${BOARD_LIMITS.tagLength} characters of letters, digits, and . _ / -. Kept in lower case.`,
+							maxItems: BOARD_LIMITS.tags,
+							items: { type: "string" },
+						},
 					},
 					["title"],
 				),
@@ -475,8 +487,13 @@ export function boardToolSet(
 				requireGrant(agent, "board:read");
 				const board = await service.board(caller(agent));
 				const column = args.column as BoardColumn | undefined;
+				const tag = typeof args.tag === "string" ? boardTag(args.tag) : "";
+				// A blank tag names no tag: it is refused, not read as no filter.
+				const problem = typeof args.tag === "string" && boardTagProblem(tag);
+				if (problem) throw new ServiceError(problem);
 				const keep = (item: BoardCardSummary) =>
 					(!column || item.column === column) &&
+					(!tag || (item.tags ?? []).includes(tag)) &&
 					(args.assignee === "me"
 						? item.assignee?.kind === "agent" &&
 							item.assignee.id === agent.actor.id
@@ -586,6 +603,7 @@ export function boardToolSet(
 							: assigneeRef(agent, args.assignee),
 					kind: args.kind as BoardCardKind | undefined,
 					pr: args.pr as string | undefined,
+					...(args.tags === undefined ? {} : { tags: args.tags as string[] }),
 				});
 			},
 			board_code: (agent, { card: id, ...input }) => {

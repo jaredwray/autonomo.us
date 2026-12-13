@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { createBoardCard, moveBoardCard } from "./api.js";
 import { isCoding, TileCode } from "./BoardCardCode.js";
 import { BoardCardPanel } from "./BoardCardPanel.js";
+import { boardTagsInUse, TagInput, TagList } from "./BoardTags.js";
 import {
 	assigneeOptions,
 	assigneeRef,
@@ -51,10 +52,13 @@ const inColumn = (cards: BoardCardSummary[], column: BoardColumn) =>
 
 function NewCardForm({
 	assignees,
+	tagsInUse,
 	onClose,
 	onCreated,
 }: {
 	assignees: BoardAssignee[];
+	/** The tags on the board's cards, offered as one is typed. */
+	tagsInUse: string[];
 	onClose(): void;
 	onCreated(card: BoardCard): void;
 }) {
@@ -63,6 +67,7 @@ function NewCardForm({
 	const [brief, setBrief] = useState("");
 	const [pr, setPr] = useState("");
 	const [assignee, setAssignee] = useState("");
+	const [tags, setTags] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const input = useRef<HTMLInputElement>(null);
@@ -104,6 +109,7 @@ function NewCardForm({
 								assignee: assigneeRef(assignee),
 								...(kind === "code" ? { kind } : {}),
 								...(link ? { pr: link } : {}),
+								...(tags.length ? { tags } : {}),
 							}),
 						);
 					} catch (cause) {
@@ -206,6 +212,20 @@ function NewCardForm({
 						An agent with a webhook is woken when it is given a card.
 					</span>
 				</div>
+				<div className="form-field">
+					<label htmlFor="board-new-tags">Tags</label>
+					<TagInput
+						id="board-new-tags"
+						tags={tags}
+						suggestions={tagsInUse}
+						disabled={busy}
+						onChange={setTags}
+					/>
+					<span className="field-hint">
+						Press Enter after each one. Filter the board by a tag to find its
+						cards.
+					</span>
+				</div>
 				{error && (
 					<div className="banner-error" role="alert">
 						{error}
@@ -231,6 +251,8 @@ function NewCardForm({
 
 /** The assignee filter's choice for cards that follow a loop run. */
 const LOOP_RUNS = "loop";
+/** The tag filter's choice for every card. */
+const ALL_TAGS = "";
 
 /** The Cards tab: the columns, the assignee filter, and the open card. */
 export function BoardCards({
@@ -268,6 +290,7 @@ export function BoardCards({
 }) {
 	const [creating, setCreating] = useState(false);
 	const [filter, setFilter] = useState("all");
+	const [tagFilter, setTagFilter] = useState(ALL_TAGS);
 	const [attentionOnly, setAttentionOnly] = useState(false);
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [over, setOver] = useState<BoardColumn | null>(null);
@@ -321,12 +344,22 @@ export function BoardCards({
 		filter === "" || holders.has(filter) || (filter === LOOP_RUNS && hasLoops)
 			? filter
 			: "all";
-	const assigned = cards.filter((card) =>
-		active === "all"
-			? true
-			: active === LOOP_RUNS
-				? Boolean(card.loop)
-				: assigneeValue(card.assignee) === active,
+	const tagsInUse = boardTagsInUse(cards);
+	// A tag no card has any more shows every card, and stays cleared: a card
+	// tagged with it later does not narrow the board again on its own.
+	if (tagFilter !== ALL_TAGS && !tagsInUse.includes(tagFilter))
+		setTagFilter(ALL_TAGS);
+	const tagged = tagsInUse.includes(tagFilter) ? tagFilter : ALL_TAGS;
+	const pickTag = (tag: string) =>
+		setTagFilter((current) => (current === tag ? ALL_TAGS : tag));
+	const assigned = cards.filter(
+		(card) =>
+			(active === "all"
+				? true
+				: active === LOOP_RUNS
+					? Boolean(card.loop)
+					: assigneeValue(card.assignee) === active) &&
+			(tagged === ALL_TAGS || (card.tags ?? []).includes(tagged)),
 	);
 	const waiting = assigned.filter(needsAttention).length;
 	const shown = attentionOnly ? assigned.filter(needsAttention) : assigned;
@@ -355,6 +388,20 @@ export function BoardCards({
 								</option>
 							))}
 					</Dropdown>
+					{tagsInUse.length > 0 && (
+						<Dropdown
+							aria-label="Show cards tagged"
+							value={tagged}
+							onValueChange={setTagFilter}
+						>
+							<option value={ALL_TAGS}>All tags</option>
+							{tagsInUse.map((tag) => (
+								<option key={tag} value={tag}>
+									{tag}
+								</option>
+							))}
+						</Dropdown>
+					)}
 					<button
 						className={`button board-attention${attentionOnly ? " on" : ""}`}
 						type="button"
@@ -392,6 +439,7 @@ export function BoardCards({
 			{creating && (
 				<NewCardForm
 					assignees={assignees}
+					tagsInUse={tagsInUse}
 					onClose={() => setCreating(false)}
 					onCreated={(card) => {
 						setCreating(false);
@@ -406,14 +454,20 @@ export function BoardCards({
 							No cards yet. Create one and give it to a person or an agent.
 						</p>
 					) : (
-						attentionOnly &&
-						shown.length === 0 && (
+						shown.length === 0 &&
+						(attentionOnly ? (
 							<p className="card-note">
 								Nothing needs attention. A card shows here when its agent asks a
 								question, a decision asked on it waits, or its loop waits for a
 								decision.
 							</p>
-						)
+						) : (
+							tagged !== ALL_TAGS && (
+								<p className="card-note">
+									No card tagged {tagged} is given to whoever the board shows.
+								</p>
+							)
+						))
 					)}
 					<div className="board-columns">
 						{BOARD_VIEW_COLUMNS.map((column) => {
@@ -543,6 +597,11 @@ export function BoardCards({
 														</p>
 													)}
 													<TileCode card={card} />
+													<TagList
+														tags={card.tags}
+														picked={tagged}
+														onPick={pickTag}
+													/>
 													<Who actor={card.assignee} />
 													<span className="board-card-status">
 														{cardStatus(card, now)}
@@ -577,6 +636,7 @@ export function BoardCards({
 						loopsOn={workspace.features?.loops === true}
 						revision={openCard?.revision ?? null}
 						assignees={assignees}
+						tagsInUse={tagsInUse}
 						refreshMs={refreshMs}
 						canDelete={(card) =>
 							workspace.role === "admin" ||

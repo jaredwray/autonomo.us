@@ -42,6 +42,7 @@ import {
 	StepTrack,
 	useCardList,
 } from "./BoardCardLinks.js";
+import { TagInput } from "./BoardTags.js";
 import { CardThread } from "./BoardThreadPanel.js";
 import {
 	Avatar,
@@ -455,6 +456,7 @@ export function BoardCardPanel({
 	loopsOn,
 	revision,
 	assignees,
+	tagsInUse,
 	refreshMs,
 	canDelete,
 	onAssignees,
@@ -483,6 +485,8 @@ export function BoardCardPanel({
 	/** The card's revision as the board last listed it, or null when it does not. */
 	revision: number | null;
 	assignees: BoardAssignee[];
+	/** The tags on the board's cards, offered as one is typed. */
+	tagsInUse: string[];
 	/** Whether the person looking may delete this card. */
 	canDelete(card: BoardCard): boolean;
 	onChanged(card: BoardCard): void;
@@ -1133,6 +1137,26 @@ export function BoardCardPanel({
 																</div>
 															</div>
 														)}
+														{/* A loop's run decides the rest of its card, not its tags. */}
+														<div className="form-field">
+															<label htmlFor="board-tags">Tags</label>
+															<TagInput
+																id="board-tags"
+																tags={card.tags ?? []}
+																suggestions={tagsInUse}
+																disabled={busy}
+																onChange={(tags) =>
+																	void run(
+																		(current) =>
+																			updateBoardCard(id, {
+																				expectedRevision: current.revision,
+																				tags,
+																			}),
+																		"Could not save the tags.",
+																	)
+																}
+															/>
+														</div>
 														<dl className="board-meta">
 															<dt>Created by</dt>
 															<dd>

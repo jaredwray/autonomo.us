@@ -358,6 +358,112 @@ describe("the board in the dashboard", () => {
 		await tile("Working", "Rename the collections");
 	});
 
+	it("tags cards, and narrows the board to one tag", async () => {
+		const { card, read, show } = await boot();
+		await card("Export CSV", { tags: ["analytics"] });
+		await card("Fix the invite 500", { tags: ["bug", "auth"] });
+		await card("Rename the collections");
+		show();
+		const bug = await tile("To do", "Fix the invite 500");
+		expect(
+			within(bug)
+				.getAllByRole("button", { hidden: true })
+				.map((button) => button.textContent),
+		).toEqual(["bug", "auth"]);
+
+		// The filter lists the tags the board's cards have.
+		const filter = screen.getByLabelText("Show cards tagged");
+		expect(dropdownOptions(filter).map((option) => option.textContent)).toEqual(
+			["All tags", "analytics", "auth", "bug"],
+		);
+		changeControl(filter, { target: { value: "bug" } });
+		await waitFor(() =>
+			expect(screen.queryByRole("link", { name: "Export CSV" })).toBeNull(),
+		);
+		expect(
+			screen.queryByRole("link", { name: "Rename the collections" }),
+		).toBeNull();
+		await tile("To do", "Fix the invite 500");
+
+		// A tag on a card filters to it, and a second click shows every card.
+		const picked = within(await tile("To do", "Fix the invite 500")).getByRole(
+			"button",
+			{ name: "bug", hidden: true },
+		);
+		expect(picked.getAttribute("aria-pressed")).toBe("true");
+		fireEvent.click(picked);
+		await tile("To do", "Export CSV");
+		fireEvent.click(
+			within(await tile("To do", "Export CSV")).getByRole("button", {
+				name: "analytics",
+				hidden: true,
+			}),
+		);
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("link", { name: "Fix the invite 500" }),
+			).toBeNull(),
+		);
+		fireEvent.click(
+			within(await tile("To do", "Export CSV")).getByRole("button", {
+				name: "analytics",
+				hidden: true,
+			}),
+		);
+		await tile("To do", "Rename the collections");
+
+		// A new card takes its tags as they are typed, one Enter at a time.
+		fireEvent.click(screen.getByRole("button", { name: "New card" }));
+		const form = await screen.findByRole("region", { name: "New card" });
+		fireEvent.change(within(form).getByLabelText("Title"), {
+			target: { value: "Design the invite page" },
+		});
+		const tags = within(form).getByLabelText("Tags");
+		fireEvent.change(tags, { target: { value: "Needs Design" } });
+		fireEvent.keyDown(tags, { key: "Enter" });
+		fireEvent.change(tags, { target: { value: "auth" } });
+		fireEvent.keyDown(tags, { key: "Enter" });
+		fireEvent.change(tags, { target: { value: "-nope" } });
+		fireEvent.keyDown(tags, { key: "Enter" });
+		expect(within(form).getByRole("alert").textContent).toContain(
+			"A tag starts with a letter or digit",
+		);
+		fireEvent.change(tags, { target: { value: "" } });
+		fireEvent.click(
+			within(form).getByRole("button", { name: "Remove tag auth" }),
+		);
+		fireEvent.click(within(form).getByRole("button", { name: "Create card" }));
+		await tile("To do", "Design the invite page");
+		expect((await read("B-4")).tags).toEqual(["needs-design"]);
+
+		// An open card's tags are saved as they change.
+		fireEvent.click(screen.getByRole("link", { name: "Fix the invite 500" }));
+		const panel = await screen.findByRole("dialog", { name: "Card B-2" });
+		const field = await within(panel).findByLabelText("Tags");
+		fireEvent.change(field, { target: { value: "P1" } });
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(async () =>
+			expect((await read("B-2")).tags).toEqual(["bug", "auth", "p1"]),
+		);
+		// Each change waits for the one before it to be saved.
+		const remove = await within(panel).findByRole("button", {
+			name: "Remove tag bug",
+		});
+		await waitFor(() =>
+			expect((remove as HTMLButtonElement).disabled).toBe(false),
+		);
+		fireEvent.click(remove);
+		await waitFor(async () =>
+			expect((await read("B-2")).tags).toEqual(["auth", "p1"]),
+		);
+		const activity = within(panel).getByRole("list", { name: "Activity" });
+		await waitFor(() =>
+			expect(
+				within(activity).getAllByRole("listitem")[0].textContent,
+			).toContain("edited the tags"),
+		);
+	});
+
 	it("sends a waiting card back to work without an answer", async () => {
 		const { agent, card, read, tool, show } = await boot();
 		const scout = await agent("Scout");
