@@ -26,7 +26,6 @@ import {
 	deleteBoardCard,
 	fetchBoardCard,
 	fetchBoardCardDecisions,
-	fetchBoardCardLoopRuns,
 	fetchBoardThreads,
 	loopsRequest,
 	moveBoardCard,
@@ -37,7 +36,6 @@ import {
 import { CardCode, DiffStat, isCoding } from "./BoardCardCode.js";
 import {
 	CardDecisions,
-	CardLoops,
 	CardThreads,
 	StepTrack,
 	useCardList,
@@ -266,7 +264,7 @@ function LoopStep({
 type TabInfo = {
 	id: CardTab;
 	label: string;
-	icon: "overview" | "code" | "thread" | "decision" | "loop";
+	icon: "overview" | "code" | "thread" | "decision";
 	/** How many it holds, when it holds any. */
 	count?: number;
 	/** What the count is of, for a screen reader. */
@@ -418,7 +416,7 @@ function Glance({
 	children,
 }: {
 	href: string;
-	icon: "code" | "thread" | "decision" | "loop";
+	icon: "code" | "thread" | "decision";
 	label: string;
 	tone?: "unread" | "attention";
 	children: ReactNode;
@@ -441,8 +439,8 @@ function Glance({
 
 /**
  * One card, opened over the board and as large as the window: its overview,
- * and a tab each for its threads, the decisions asked on it, and its loops,
- * with everything a person can do to it. A thread opens over the card and
+ * and a tab each for its threads and the decisions asked on it, with
+ * everything a person can do to it. A thread opens over the card and
  * leads back to it.
  */
 export function BoardCardPanel({
@@ -453,7 +451,6 @@ export function BoardCardPanel({
 	fromTile,
 	workspace,
 	userId,
-	loopsOn,
 	revision,
 	assignees,
 	tagsInUse,
@@ -477,8 +474,6 @@ export function BoardCardPanel({
 	workspace: string;
 	/** The person looking. */
 	userId: string;
-	/** Whether the workspace has loops on. */
-	loopsOn: boolean;
 	refreshMs: number;
 	onAssignees(): void;
 	onThreadsChanged(): void;
@@ -568,11 +563,6 @@ export function BoardCardPanel({
 			fetchBoardCardDecisions(id, signal).then((result) => result.decisions),
 		[id],
 	);
-	const readRuns = useCallback(
-		(signal?: AbortSignal) =>
-			fetchBoardCardLoopRuns(id, signal).then((result) => result.runs),
-		[id],
-	);
 	const [threads, reloadThreads] = useCardList(
 		readThreads,
 		refreshMs,
@@ -583,7 +573,6 @@ export function BoardCardPanel({
 		refreshMs,
 		listed,
 	);
-	const [runs] = useCardList(readRuns, refreshMs, listed);
 	const threadsChanged = useCallback(() => {
 		void reloadThreads();
 		onThreadsChanged();
@@ -703,7 +692,6 @@ export function BoardCardPanel({
 			? decisions.filter((decision) => !decision.outcome).length
 			: (card?.pendingDecisions ?? 0)) + (loopDecision ? 1 : 0);
 	const decided = (decisions?.length ?? 0) + (loopDecision ? 1 : 0) - waiting;
-	const runCount = (runs?.length ?? card?.loopRuns ?? 0) + (card?.loop ? 1 : 0);
 	const diffFiles = card?.code?.diff?.files ?? 0;
 	const tabs: TabInfo[] = [
 		{ id: "overview", label: "Overview", icon: "overview" },
@@ -747,13 +735,6 @@ export function BoardCardPanel({
 						count: decided,
 						counts: decided === 1 ? "decision made" : "decisions made",
 					}),
-		},
-		{
-			id: "loops",
-			label: "Loops",
-			icon: "loop",
-			count: runCount,
-			counts: runCount === 1 ? "loop run" : "loop runs",
 		},
 	];
 	const openThread = threadId
@@ -1256,15 +1237,6 @@ export function BoardCardPanel({
 																	? `${decided} made`
 																	: "None asked"}
 														</Glance>
-														<Glance
-															href={boardCardHash(workspace, id, "loops")}
-															icon="loop"
-															label="Loops"
-														>
-															{runCount > 0
-																? plural(runCount, "run")
-																: "No runs"}
-														</Glance>
 													</nav>
 													{canDelete(card) && (
 														<div className="board-delete">
@@ -1465,14 +1437,6 @@ export function BoardCardPanel({
 													setCard(next);
 													onChanged(next);
 												}}
-											/>
-										</TabPanel>
-										<TabPanel tab="loops" selected={tab}>
-											<CardLoops
-												workspace={workspace}
-												card={card}
-												runs={runs}
-												loopsOn={loopsOn}
 											/>
 										</TabPanel>
 									</div>

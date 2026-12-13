@@ -86,10 +86,10 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 		};
 		await expect.poll(() => fills(900)).toBe(true);
 
-		// Every card has four views. Each has its own address, and the arrow
+		// Every card has three views. Each has its own address, and the arrow
 		// keys move between them.
 		const tab = (name: string) => dialog.getByRole("tab", { name });
-		for (const name of ["Overview", "Threads", "Decisions", "Loops"])
+		for (const name of ["Overview", "Threads", "Decisions"])
 			await expect(tab(name)).toBeVisible();
 		await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
 		await tab("Overview").focus();
@@ -196,8 +196,8 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 		).toBeFocused();
 		await expect.poll(fits).toBe(true);
 		await expect.poll(() => fills(844)).toBe(true);
-		// The four tabs fit the phone, and so does a thread opened by its address.
-		await expect(tab("Loops")).toBeInViewport();
+		// The three tabs fit the phone, and so does a thread opened by its address.
+		await expect(tab("Decisions")).toBeInViewport();
 		await page.goto(`/#/w/${workspaceId}/board/B-2/threads/T-1`);
 		await expect(
 			inCard.getByRole("heading", {
@@ -212,8 +212,8 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 		await page.keyboard.press("Escape");
 		await expect(dialog).toBeHidden();
 
-		// The board itself has no tabs: threads, loops, and decisions are on
-		// each card's.
+		// The board itself has no tabs: threads and decisions are on each
+		// card's.
 		await expect(
 			page.getByRole("tablist", { name: "Board views" }),
 		).toHaveCount(0);

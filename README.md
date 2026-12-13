@@ -219,7 +219,7 @@ connections and accept every token gateway-wide.
 
 ## Board
 
-Use **Board** in a workspace to give work to people and agents as cards in four columns: To do, Working, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck (the **Needs attention** toggle shows those cards), and hands it over for review; its webhook can wake it when it is given a card or answered. People and agents talk to each other in threads on the board, several at once, and a mention wakes the agent it names. Every card has its own threads, loop runs, and decisions: a person or the card's agent asks for a decision from the card, the organization routes it, and the card shows the outcome. [Workspace board and agent integration](docs/BOARD.md)
+Use **Board** in a workspace to give work to people and agents as cards in four columns: To do, Working, In review, and Done. An agent with the board grants takes a card over MCP, asks on the card when it is stuck (the **Needs attention** toggle shows those cards), and hands it over for review; its webhook can wake it when it is given a card or answered. People and agents talk to each other in threads on the board, several at once, and a mention wakes the agent it names. Every card has its own threads and decisions: a person or the card's agent asks for a decision from the card, the organization routes it, and the card shows the outcome. [Workspace board and agent integration](docs/BOARD.md)
 
 ## Loops
 
@@ -239,9 +239,9 @@ the same in every workspace. Members do not get the Service Accounts tab.
 Links from when these were sidebar views (`#/team`, `#/workspaces`,
 `#/w/<workspace id>/agents/<agent id>`, `#/w/<workspace id>/api-tokens`,
 `#/channels`) open the matching tab, and a channel address opens the dashboard.
-**Board** holds the cards, with no tabs of its own: each card has its threads,
-loop runs, and decisions on its own tabs, and a loop and a decision each open
-on their own page. The former **Loops** view's addresses
+**Board** holds the cards, with no tabs of its own: each card has its threads
+and decisions on its own tabs, and a loop and a decision each open on their
+own page. The former **Loops** view's addresses
 (`#/w/<workspace id>/loops/<loop id>…`) open the loop's page.
 **Models** has four tabs, each with its main action, such as **Add model**, at
 the right of the counts at its top: **LLM** (`#/w/<workspace id>/models`),

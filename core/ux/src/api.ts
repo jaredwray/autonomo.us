@@ -26,7 +26,6 @@ import type {
 	BoardCard,
 	BoardCardDecisions,
 	BoardCardDiff,
-	BoardCardLoopRuns,
 	BoardThread,
 	BoardThreadSummary,
 	BoardThreads,
@@ -1287,13 +1286,6 @@ export function askBoardCardDecision(
 		method: "POST",
 		body: input,
 	});
-}
-/** The cards of the loop runs about a card, latest first. */
-export function fetchBoardCardLoopRuns(
-	id: string,
-	signal?: AbortSignal,
-): Promise<BoardCardLoopRuns> {
-	return apiRequest(cardPath(id, "/loops"), { signal });
 }
 /**
  * Makes a card a coding card or a card of any work, links its pull request,

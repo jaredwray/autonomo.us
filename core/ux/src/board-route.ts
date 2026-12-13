@@ -1,13 +1,7 @@
 import { boardCardNumber, boardThreadNumber } from "@autonomo.us/common";
 
 /** The tabs of an open card. */
-export const CARD_TABS = [
-	"overview",
-	"code",
-	"threads",
-	"decisions",
-	"loops",
-] as const;
+export const CARD_TABS = ["overview", "code", "threads", "decisions"] as const;
 export type CardTab = (typeof CARD_TABS)[number];
 
 /**
