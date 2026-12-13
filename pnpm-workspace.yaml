@@ -28,9 +28,9 @@ overrides:
   "undici": ">=7.30.5 <8"
   # ws 8.21.0 memory-exhaustion DoS via unbounded automatic pong responses
   # (GHSA-37g9-w4hg-h9qr / CVE-2026-140009). miniflare pins ws 8.21.0 exactly,
-  # and no published miniflare release requests 8.23.0. 8.23.0 published
-  # 2026-11-12, outside the 7-day minimumReleaseAge.
-  "miniflare>ws": ">=8.23.0 <9"
+  # and no published miniflare release requests 8.23.0. 8.23.1 published
+  # 2026-11-27, outside the 7-day minimumReleaseAge.
+  "miniflare>ws": "8.23.1"
 
 # Approved dependency build scripts. Changes to this list are security
 # exceptions and require code review — never `pnpm approve-builds` in CI.
