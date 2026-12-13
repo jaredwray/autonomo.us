@@ -404,3 +404,17 @@ li.board-run-card > .board-row-arrow { position: absolute; top: 50%; right: 16px
 @media (prefers-reduced-motion: reduce) {
 	.board-card-dialog, .board-card-dialog *, .board-card-dialog *::before, .board-messages li { animation: none !important; transition: none !important; }
 }
+
+/* Tags: on a card's tile, in the open card, and in the forms that set them. */
+.board-labels { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.board-label { display: inline-flex; align-items: center; gap: 2px; padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--series-1) 35%, var(--hairline)); border-radius: 999px; background: color-mix(in srgb, var(--series-1) 8%, var(--surface-1)); color: var(--text-primary); font: inherit; font-size: 11px; font-weight: 500; line-height: 1.5; }
+/* Above the title link that covers the tile, so a click filters the board. */
+button.board-label { position: relative; z-index: 1; cursor: pointer; }
+button.board-label:hover { border-color: var(--series-1); }
+button.board-label:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+button.board-label.on { border-color: var(--series-1); background: color-mix(in srgb, var(--series-1) 22%, var(--surface-1)); }
+.board-label-remove { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: -4px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--text-secondary); cursor: pointer; }
+.board-label-remove:hover { color: var(--text-primary); background: var(--hairline); }
+.board-label-remove svg { width: 10px; height: 10px; }
+.board-tag-input { display: flex; flex-direction: column; gap: 8px; }
+.board-tag-problem { color: var(--status-critical); font-size: 11px; }

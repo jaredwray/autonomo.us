@@ -361,8 +361,27 @@ describe("loop runs on the board", () => {
 		expect(await refused("DELETE", `${base}/board/cards/B-1`)).toMatchObject({
 			status: 409,
 		});
+		// Its tags are the people's: the run decides the rest of the card.
+		const tagged = await g.ok<BoardCard>("PATCH", `${base}/board/cards/B-1`, {
+			body: { expectedRevision: waiting.revision, tags: ["Render", "qc"] },
+		});
+		expect(tagged).toMatchObject({
+			tags: ["render", "qc"],
+			revision: waiting.revision + 1,
+		});
+		expect(
+			await refused("PATCH", `${base}/board/cards/B-1`, {
+				body: {
+					expectedRevision: tagged.revision,
+					tags: ["render"],
+					title: "Mine",
+				},
+			}),
+		).toMatchObject({ status: 409 });
 
 		await g.approve(waiting.loop?.caseId as string);
+		// The run moving its card keeps the card's tags.
+		expect((await card("B-1")).tags).toEqual(["render", "qc"]);
 		const claimedByTool = await tool(renderer.secret, "board_claim", {
 			card: "B-1",
 		});

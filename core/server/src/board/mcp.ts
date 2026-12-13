@@ -7,6 +7,8 @@ import {
 	type BoardCard,
 	type BoardCardSummary,
 	type BoardColumn,
+	boardTag,
+	boardTagProblem,
 } from "@autonomo.us/common";
 import {
 	type McpAgent,
@@ -130,6 +132,10 @@ export function boardToolSet(
 						enum: ["me", "unassigned"],
 						description: "Only your cards, or only cards nobody is assigned.",
 					},
+					tag: text(
+						"Only the cards with this tag, such as bug. Case does not matter.",
+						BOARD_LIMITS.tagLength,
+					),
 				}),
 			},
 			{
@@ -270,6 +276,12 @@ export function boardToolSet(
 							'"me", or a value from board_assignees such as "agent:<id>". Leave out for nobody.',
 							200,
 						),
+						tags: {
+							type: "array",
+							description: `Labels people filter the board by, such as "bug" or "billing": at most ${BOARD_LIMITS.tags}, each at most ${BOARD_LIMITS.tagLength} characters of letters, digits, and . _ / -. Kept in lower case.`,
+							maxItems: BOARD_LIMITS.tags,
+							items: { type: "string" },
+						},
 					},
 					["title"],
 				),
@@ -395,8 +407,13 @@ export function boardToolSet(
 				requireGrant(agent, "board:read");
 				const board = await service.board(caller(agent));
 				const column = args.column as BoardColumn | undefined;
+				const tag = typeof args.tag === "string" ? boardTag(args.tag) : "";
+				// A blank tag names no tag: it is refused, not read as no filter.
+				const problem = typeof args.tag === "string" && boardTagProblem(tag);
+				if (problem) throw new ServiceError(problem);
 				const keep = (item: BoardCardSummary) =>
 					(!column || item.column === column) &&
+					(!tag || (item.tags ?? []).includes(tag)) &&
 					(args.assignee === "me"
 						? item.assignee?.kind === "agent" &&
 							item.assignee.id === agent.actor.id
@@ -497,6 +514,7 @@ export function boardToolSet(
 						args.assignee === undefined
 							? null
 							: assigneeRef(agent, args.assignee),
+					...(args.tags === undefined ? {} : { tags: args.tags as string[] }),
 				});
 			},
 			...(threads

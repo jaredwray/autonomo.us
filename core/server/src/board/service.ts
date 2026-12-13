@@ -24,6 +24,7 @@ import {
 	boardClaimHeld,
 	boardPreview,
 	boardRunProblem,
+	boardTags,
 	type CreateBoardCardRequest,
 	type MoveBoardCardRequest,
 	type UpdateBoardCardRequest,
@@ -184,6 +185,21 @@ const title = (value: unknown) =>
 		"A title",
 		"Give the card a title.",
 	);
+
+/** The tags a caller gave, as the board keeps them; undefined when left out. */
+function tagsOf(value: unknown): string[] | undefined {
+	if (value === undefined) return undefined;
+	const result = boardTags(value);
+	if ("problem" in result) throw new ServiceError(result.problem);
+	return result.tags;
+}
+const sameTags = (a: string[] | undefined, b: string[]) =>
+	(a ?? []).length === b.length && b.every((tag, index) => a?.[index] === tag);
+/** Sets a card's tags, leaving the field out when there are none. */
+function tag(card: StoredCard, tags: string[]) {
+	if (tags.length) card.tags = tags;
+	else delete card.tags;
+}
 
 /**
  * A loop card's execution key is for the actor that holds its step's claim:
@@ -760,6 +776,7 @@ export class BoardService {
 	): Promise<BoardCard> {
 		const cardTitle = title(input?.title);
 		const brief = words(input.brief, BOARD_LIMITS.briefLength, "A brief");
+		const tags = tagsOf(input.tags) ?? [];
 		const assignee = input.assignee
 			? await this.assignable(workspaceId, input.assignee)
 			: null;
@@ -784,6 +801,7 @@ export class BoardService {
 			revision: 1,
 			activity: [],
 			activityOmitted: 0,
+			...(tags.length ? { tags } : {}),
 		};
 		this.log(card, actor, { type: "created" });
 		if (assignee) this.log(card, actor, { type: "assigned", assignee });
@@ -794,7 +812,10 @@ export class BoardService {
 		return cardOf(card);
 	}
 
-	/** A person changes a card's title, brief, or who it is assigned to. */
+	/**
+	 * A person changes a card's title, brief, tags, or who it is assigned to.
+	 * A loop card's run decides everything on it but its tags.
+	 */
 	async update(
 		{ workspaceId, actor }: BoardCaller,
 		id: string,
@@ -812,9 +833,16 @@ export class BoardService {
 					: input.assignee === null
 						? null
 						: await this.assignable(workspaceId, input.assignee),
+			tags: tagsOf(input.tags),
 		};
 		return this.change(workspaceId, id, input.expectedRevision, (card) => {
-			if (card.loop) throw loopOwned();
+			if (
+				card.loop &&
+				(next.title !== undefined ||
+					next.brief !== undefined ||
+					next.assignee !== undefined)
+			)
+				throw loopOwned();
 			const wakes: Wake[] = [];
 			const edited: string[] = [];
 			if (next.title !== undefined && next.title !== card.title) {
@@ -824,6 +852,10 @@ export class BoardService {
 			if (next.brief !== undefined && next.brief !== card.brief) {
 				card.brief = next.brief;
 				edited.push("brief");
+			}
+			if (next.tags !== undefined && !sameTags(card.tags, next.tags)) {
+				tag(card, next.tags);
+				edited.push("tags");
 			}
 			if (edited.length)
 				this.log(card, actor, { type: "edited", text: edited.join(", ") });
