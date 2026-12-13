@@ -9,14 +9,9 @@ import {
 	fireEvent,
 	render,
 	screen,
-	waitFor,
-	within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-	continuityRequest,
-	seedRustboy,
-} from "../../server/scripts/fixtures/rustboy.js";
+import { seedRustboy } from "../../server/scripts/fixtures/rustboy.js";
 import { createServer } from "../../server/src/server.js";
 import { App } from "../src/App.js";
 import { clearCredential, setSessionToken } from "../src/api.js";
@@ -36,17 +31,16 @@ afterEach(async () => {
 	if (gateway) await stopServer(gateway);
 });
 
-/** Turns loops on for the fixture's workspace, as its admin would on the board. */
+/** Turns loops on for the fixture's workspace, as its admin would. */
 async function turnOnLoops(
 	server: ReturnType<typeof createServer>,
 	studio: Awaited<ReturnType<typeof seedRustboy>>,
-	loops = true,
 ) {
 	const result = await server.inject({
 		method: "PUT",
 		url: `/v1/workspaces/${studio.workspaceId}/features`,
 		headers: { authorization: `Bearer ${studio.owner.token}` },
-		payload: { loops },
+		payload: { loops: true },
 	});
 	expect(result.statusCode, result.body).toBe(200);
 }
@@ -76,7 +70,7 @@ async function seedLoopStudio(server: ReturnType<typeof createServer>) {
 	return studio;
 }
 
-it("opens the counted decision queue from a metric card and preserves the workflow version for an active run", async () => {
+it("opens a loop on its own page and preserves the workflow version for an active run", async () => {
 	gateway = createServer({
 		config: { providers: [], corsOrigins: ["*"] },
 		logger: false,
@@ -151,47 +145,23 @@ it("opens the counted decision queue from a metric card and preserves the workfl
 		await gateway.listen({ host: "127.0.0.1", port: 0 }),
 	);
 	setSessionToken(studio.owner.token);
-	window.location.hash = `#/w/${studio.workspaceId}/loops`;
+	window.location.hash = `#/w/${studio.workspaceId}/loops/${loop.id}`;
 	render(<App />);
-	const card = await screen.findByRole("article", { name: "Shot continuity" });
-	// The former address lands on the board's Loops tab, without a Loops item in the sidebar.
-	expect(window.location.hash).toBe(`#/w/${studio.workspaceId}/board/loops`);
-	expect(screen.queryByRole("link", { name: "Loops" })).toBeNull();
-	expect(within(card).getByText("72%")).toBeTruthy();
-	expect(within(card).getByText("Target ≥ 80%")).toBeTruthy();
-	fireEvent.click(
-		within(card).getByRole("link", {
-			name: "Inspect First-pass acceptance at 72%",
-		}),
+	await screen.findByRole("heading", { name: "Shot continuity" });
+	// The former address opens the loop on the board, without a Loops item in
+	// the sidebar, and the board has no tabs of its own.
+	expect(window.location.hash).toBe(
+		`#/w/${studio.workspaceId}/board/loops/${loop.id}`,
 	);
+	expect(screen.queryByRole("link", { name: "Loops" })).toBeNull();
+	expect(screen.queryByRole("tablist", { name: "Board views" })).toBeNull();
+	expect(screen.getByText("72%")).toBeTruthy();
+	expect(screen.getByText("Target ≥ 80%")).toBeTruthy();
+	fireEvent.click(screen.getByText("Inspect metric samples"));
 	await screen.findByLabelText("Measurement day (UTC)");
 	await screen.findByRole("columnheader", { name: "Contribution" });
-	fireEvent.click(screen.getByRole("link", { name: "All loops" }));
-	const updatedCard = await screen.findByRole("article", {
-		name: "Shot continuity",
-	});
-	fireEvent.click(
-		within(updatedCard).getByRole("link", { name: "1 pending decision" }),
-	);
-	// Loops and decisions are tabs of the board now.
-	await waitFor(() =>
-		expect(
-			screen
-				.getByRole("tab", { name: "Decisions" })
-				.getAttribute("aria-selected"),
-		).toBe("true"),
-	);
-	expect(window.location.hash).toBe(
-		`#/w/${studio.workspaceId}/board/decisions`,
-	);
-	await waitFor(() =>
-		expect(
-			screen.getByRole("tab", { name: "Decisions" }).textContent,
-		).toContain("1"),
-	);
-	fireEvent.click(
-		await screen.findByRole("link", { name: "View workflow run" }),
-	);
+	fireEvent.click(screen.getByRole("tab", { name: "Workflow" }));
+	fireEvent.click(await screen.findByRole("tab", { name: "Activity" }));
 	await screen.findByRole("heading", { name: "Run activity" });
 	fireEvent.click(screen.getByRole("tab", { name: "Design" }));
 	fireEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
@@ -206,152 +176,15 @@ it("opens the counted decision queue from a metric card and preserves the workfl
 	fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
 	await screen.findByText(/Workflow v1/);
 	expect(screen.getByText("Approve a new reference")).toBeTruthy();
-	fireEvent.click(screen.getByRole("link", { name: "All loops" }));
+	fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
 	await screen.findByText("Target ≥ 76%");
+	// The way back is to the board's cards, where the run's card waits.
+	fireEvent.click(screen.getByRole("link", { name: "Back to the board" }));
+	await screen.findByRole("heading", { name: "Board" });
+	expect(window.location.hash).toBe(`#/w/${studio.workspaceId}/board`);
 });
 
-it("builds a loop from six answers and requires an independent verifier", async () => {
-	gateway = createServer({
-		config: { providers: [], corsOrigins: ["*"] },
-		logger: false,
-	});
-	const studio = await seedLoopStudio(gateway);
-	vi.stubEnv(
-		"VITE_API_URL",
-		await gateway.listen({ host: "127.0.0.1", port: 0 }),
-	);
-	setSessionToken(studio.owner.token);
-	window.location.hash = `#/w/${studio.workspaceId}/board/loops`;
-	render(<App />);
-	await screen.findByRole("heading", { name: "No loops yet" });
-	fireEvent.click(screen.getByRole("button", { name: "New loop" }));
-	const fill = (name: string, value: string) =>
-		fireEvent.change(screen.getByLabelText(name), { target: { value } });
-	fill("Loop name", "Render acceptance");
-	fill("Goal", "Improve the shoot.");
-	fill("Target (%)", "80");
-	// Nothing else is asked up front.
-	expect(screen.queryByLabelText("Metric name")).toBeNull();
-	expect(screen.queryByLabelText("Decision rule key")).toBeNull();
-	expect(
-		screen.queryByRole("button", { name: "Accountable position" }),
-	).toBeNull();
-	fireEvent.click(screen.getByRole("button", { name: "Who does the work" }));
-	fireEvent.click(
-		await screen.findByRole("button", { name: /Splice · Token agent/ }),
-	);
-	fireEvent.click(screen.getByRole("button", { name: "Who verifies it" }));
-	fireEvent.click(
-		await screen.findByRole("button", { name: /Splice · Token agent/ }),
-	);
-	fireEvent.click(screen.getByRole("button", { name: "Create loop" }));
-	await screen.findByText(
-		"Choose a verifier other than the person or agent doing the work.",
-	);
-	fireEvent.click(screen.getByRole("button", { name: "Who verifies it" }));
-	fireEvent.click(
-		await screen.findByRole("button", { name: /Iris · Token agent/ }),
-	);
-	const fetch = vi.spyOn(globalThis, "fetch");
-	try {
-		fireEvent.click(screen.getByRole("button", { name: "Create loop" }));
-		await screen.findByRole("heading", { name: "Render acceptance" });
-		const sent = fetch.mock.calls.find(
-			([url, init]) =>
-				String(url).endsWith(`/v1/${studio.workspaceId}/loops`) &&
-				init?.method === "POST",
-		);
-		const body = JSON.parse(String(sent?.[1]?.body));
-		expect(body).toEqual({
-			name: "Render acceptance",
-			goal: "Improve the shoot.",
-			metric: { direction: "at_least", target: 80 },
-			workflow: {
-				actor: studio.editor.identity,
-				verifier: studio.artist.identity,
-			},
-		});
-	} finally {
-		fetch.mockRestore();
-	}
-	expect(screen.getByText("No data")).toBeTruthy();
-	// The server filled the rest: the source and the three standard steps.
-	expect(
-		screen.getByText(
-			"Waiting for the first observation from Reported observations.",
-		),
-	).toBeTruthy();
-	expect(screen.getByText("Executive Producer")).toBeTruthy();
-});
-
-it("sends edited steps from Advanced in place of who does the work", async () => {
-	gateway = createServer({
-		config: { providers: [], corsOrigins: ["*"] },
-		logger: false,
-	});
-	const studio = await seedLoopStudio(gateway);
-	vi.stubEnv(
-		"VITE_API_URL",
-		await gateway.listen({ host: "127.0.0.1", port: 0 }),
-	);
-	setSessionToken(studio.owner.token);
-	window.location.hash = `#/w/${studio.workspaceId}/board/loops`;
-	render(<App />);
-	fireEvent.click(await screen.findByRole("button", { name: "New loop" }));
-	const fill = (name: string, value: string) =>
-		fireEvent.change(screen.getByLabelText(name), { target: { value } });
-	fill("Loop name", "Reference checks");
-	fill("Goal", "Fewer reshoots.");
-	fill("Target (%)", "5");
-	fireEvent.click(screen.getByRole("button", { name: "Who does the work" }));
-	fireEvent.click(
-		await screen.findByRole("button", { name: /Splice · Token agent/ }),
-	);
-	fireEvent.click(screen.getByRole("button", { name: "Who verifies it" }));
-	fireEvent.click(
-		await screen.findByRole("button", { name: /Iris · Token agent/ }),
-	);
-	const advanced = screen.getByText("Advanced").closest("details");
-	if (!advanced) throw new Error("Advanced is missing");
-	advanced.open = true;
-	fireEvent(advanced, new Event("toggle"));
-	// The step editor starts from the two answers.
-	fireEvent.click(await screen.findByRole("button", { name: /2 · action/ }));
-	await screen
-		.findByText(/Splice/, { selector: ".org-picker *" })
-		.catch(() => {});
-	fireEvent.change(screen.getByRole("textbox", { name: "Step name" }), {
-		target: { value: "Re-render with the new reference" },
-	});
-	fill("Decision rule key", "visual-continuity");
-	expect(
-		screen.getByText("Who does the work and who verifies it: set in Advanced."),
-	).toBeTruthy();
-	const fetch = vi.spyOn(globalThis, "fetch");
-	try {
-		fireEvent.click(screen.getByRole("button", { name: "Create loop" }));
-		await screen.findByRole("heading", { name: "Reference checks" });
-		const sent = fetch.mock.calls.find(
-			([url, init]) =>
-				String(url).endsWith(`/v1/${studio.workspaceId}/loops`) &&
-				init?.method === "POST",
-		);
-		const body = JSON.parse(String(sent?.[1]?.body));
-		expect(body.workflow).not.toHaveProperty("actor");
-		expect(body.workflow).not.toHaveProperty("verifier");
-		expect(body.workflow.decisionKey).toBe("visual-continuity");
-		expect(body.workflow.steps.map((s: { name: string }) => s.name)).toEqual([
-			"Review the proposed change",
-			"Re-render with the new reference",
-			"Verify the outcome",
-		]);
-		expect(body.workflow.steps[1].assignee).toEqual(studio.editor.identity);
-	} finally {
-		fetch.mockRestore();
-	}
-});
-
-it("keeps loops behind a setting that an admin turns on and off on the board", async () => {
+it("shows the cards at a loop's address while loops are off", async () => {
 	gateway = createServer({
 		config: { providers: [], corsOrigins: ["*"] },
 		logger: false,
@@ -362,79 +195,45 @@ it("keeps loops behind a setting that an admin turns on and off on the board", a
 		await gateway.listen({ host: "127.0.0.1", port: 0 }),
 	);
 	setSessionToken(studio.owner.token);
-	window.location.hash = `#/w/${studio.workspaceId}/board/loops`;
-	render(<App />);
-	await screen.findByRole("heading", { name: "Loops are off" });
-	fireEvent.click(screen.getByRole("button", { name: "Turn on loops" }));
-	await screen.findByRole("heading", { name: "No loops yet" });
-	fireEvent.click(screen.getByText("Loop settings"));
-	fireEvent.click(screen.getByRole("button", { name: "Turn off loops" }));
-	await screen.findByText(/No new runs start and sources are refused\. 0 runs/);
-	fireEvent.click(screen.getByRole("button", { name: "Turn off loops" }));
-	await screen.findByRole("heading", { name: "Loops are off" });
-	// A loop's old address shows the setting while loops are off.
 	window.location.hash = `#/w/${studio.workspaceId}/loops/some-loop`;
-	await waitFor(() =>
-		expect(
-			screen.getByRole("tab", { name: "Loops" }).getAttribute("aria-selected"),
-		).toBe("true"),
+	render(<App />);
+	await screen.findByRole("heading", { name: "Board" });
+	expect(window.location.hash).toBe(
+		`#/w/${studio.workspaceId}/board/loops/some-loop`,
 	);
-	expect(screen.getByRole("heading", { name: "Loops are off" })).toBeTruthy();
-	// Decisions stay: agents open them with or without loops.
-	expect(screen.getByRole("tab", { name: "Decisions" })).toBeTruthy();
+	expect(screen.queryByText("Loading loop…")).toBeNull();
+	expect(screen.queryByRole("tab", { name: "Loops" })).toBeNull();
 });
 
-it("updates an open Decisions tab when an agent reports a case and preserves the selected case and draft", async () => {
+it("opens a decision on its own page, and goes back to the board", async () => {
 	gateway = createServer({
 		config: { providers: [], corsOrigins: ["*"] },
 		logger: false,
 	});
 	const studio = await seedRustboy(gateway);
-	await turnOnLoops(gateway, studio);
 	vi.stubEnv(
 		"VITE_API_URL",
 		await gateway.listen({ host: "127.0.0.1", port: 0 }),
 	);
+	const record = await studio.open();
 	setSessionToken(studio.owner.token);
-	window.location.hash = `#/w/${studio.workspaceId}/loops/decisions`;
+	// The decision inbox's former address opens the case on the board.
+	window.location.hash = `#/w/${studio.workspaceId}/decision-inbox/cases/${record.id}`;
 	render(<App />);
-	const decisions = () => screen.getByRole("tab", { name: "Decisions" });
-	await screen.findByRole("tab", { name: "Decisions" });
-	await screen.findByText("No decisions in this queue.");
-	const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-	try {
-		const first = await studio.open();
-		const fetch = vi.spyOn(globalThis, "fetch");
-		try {
-			fireEvent.focus(window);
-			expect(fetch).not.toHaveBeenCalled();
-		} finally {
-			fetch.mockRestore();
-		}
-		hidden.mockReturnValue(false);
-		fireEvent(document, new Event("visibilitychange"));
-		await waitFor(() => expect(decisions().textContent).toContain("1"));
-		await screen.findByRole("heading", { name: first.question });
-		fireEvent.click(screen.getByRole("button", { name: "Request a decision" }));
-		fireEvent.change(screen.getByLabelText("Question"), {
-			target: { value: "My draft" },
-		});
-		const second = "May the next shot use the same reference?";
-		await studio.tool(studio.editor.secret, "organization_open_case", {
-			...continuityRequest,
-			requesterPositionId: studio.splice.id,
-			sourceWorkId: "rustboy/shot-015",
-			question: second,
-		});
-		fireEvent.focus(window);
-		await waitFor(() => expect(decisions().textContent).toContain("2"));
-		expect(
-			(screen.getByLabelText("Question") as HTMLTextAreaElement).value,
-		).toBe("My draft");
-		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-		await screen.findByRole("link", { name: new RegExp(second.slice(0, -1)) });
-		expect(screen.getByRole("heading", { name: first.question })).toBeTruthy();
-	} finally {
-		hidden.mockRestore();
-	}
+	await screen.findByRole("heading", { name: record.question });
+	expect(window.location.hash).toBe(
+		`#/w/${studio.workspaceId}/board/decisions/cases/${record.id}`,
+	);
+	// The board's former queues are gone: the case is the page.
+	expect(screen.queryByRole("tablist", { name: "Decision queues" })).toBeNull();
+	expect(
+		screen.queryByRole("button", { name: "Request a decision" }),
+	).toBeNull();
+	fireEvent.click(screen.getByRole("link", { name: "Back to the board" }));
+	await screen.findByRole("heading", { name: "Board" });
+	expect(window.location.hash).toBe(`#/w/${studio.workspaceId}/board`);
+	// Anything else under decisions is the cards.
+	window.location.hash = `#/w/${studio.workspaceId}/board/decisions`;
+	await screen.findByRole("heading", { name: "Board" });
+	expect(screen.queryByRole("heading", { name: record.question })).toBeNull();
 });

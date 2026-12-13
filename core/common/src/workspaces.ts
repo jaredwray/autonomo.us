@@ -6,7 +6,8 @@ export type WorkspaceRole = keyof typeof WORKSPACE_ROLES;
 /**
  * What a workspace has turned on. `loops`: measured outcomes that open
  * decisions and put their steps on the board as cards. Off for a new
- * workspace; a workspace admin turns it on in Board → Loops.
+ * workspace; a workspace admin turns it on with
+ * `PUT /v1/workspaces/<workspace id>/features`.
  */
 export type WorkspaceFeatures = { loops: boolean };
 export type UpdateWorkspaceFeaturesRequest = { loops: boolean };

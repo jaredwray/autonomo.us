@@ -3,7 +3,7 @@ import type { WorkspaceStore } from "../workspaces/store.js";
 import type { LoopRepository } from "./repository.js";
 
 export const LOOPS_OFF_MESSAGE =
-	"Loops are off for this workspace. A workspace admin turns them on in Board → Loops.";
+	"Loops are off for this workspace. A workspace admin turns them on with PUT /v1/workspaces/<workspace id>/features.";
 
 /**
  * Whether a workspace has loops on. A new workspace has them off. A

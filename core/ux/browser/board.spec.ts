@@ -212,17 +212,12 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 		await page.keyboard.press("Escape");
 		await expect(dialog).toBeHidden();
 
-		// On the board's own Threads tab a thread opens beside its list, and
-		// fits too.
-		await page.goto(`/#/w/${workspaceId}/board/threads/T-1`);
-		const thread = page.getByRole("complementary", { name: "Thread T-1" });
+		// The board itself has no tabs: threads, loops, and decisions are on
+		// each card's.
 		await expect(
-			thread.getByRole("heading", {
-				name: "Which budget line covers the reshoot?",
-			}),
-		).toBeFocused();
-		await expect(thread.getByLabel("Message", { exact: true })).toBeVisible();
-		await expect.poll(fits).toBe(true);
+			page.getByRole("tablist", { name: "Board views" }),
+		).toHaveCount(0);
+		await expect(column("To do")).toBeVisible();
 	} finally {
 		// A request the dashboard still has in flight is answered after the
 		// browser context starts to close, when its response is gone.

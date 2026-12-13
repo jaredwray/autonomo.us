@@ -1,50 +1,48 @@
 # Workspace loops
 
-A loop tracks a measurable outcome, opens a decision when enough distinct observations qualify, and follows one work revision through execution and independent verification. Each run is a card on the [board](BOARD.md), which moves as the run does. Loops live on the board's **Loops** tab (`#/w/<workspace>/board/loops`), and their decisions on its **Decisions** tab.
+A loop tracks a measurable outcome, opens a decision when enough distinct observations qualify, and follows one work revision through execution and independent verification. Each run is a card on the [board](BOARD.md), which moves as the run does. A card's **Loops** tab links to the loop's own page on the board (`#/w/<workspace>/board/loops/<loop id>`), and its **Decisions** tab to each decision's page.
 
 ## Turn loops on and off
 
 Loops are an option each workspace chooses. A new workspace has them off. A workspace that already had a loop when this release was installed keeps them on: the gateway decides this the first time loops are used there, or on its first sweep after start, and records "Loops left on: this workspace already had loops." in the workspace's history.
 
-A workspace admin turns loops on with **Turn on loops** on the board's Loops tab, and off under **Loop settings** there. The change is recorded in the workspace's history. `PUT /v1/workspaces/<workspace id>/features` with `{ "loops": true }` or `false` does the same and returns the workspace.
+A workspace admin turns loops on or off with `PUT /v1/workspaces/<workspace id>/features` and `{ "loops": true }` or `false`, which returns the workspace. The change is recorded in the workspace's history.
 
 While loops are off:
 
-- Members see no Loops tab. Admins see it, with **Turn on loops**.
-- Loop routes answer HTTP 409: "Loops are off for this workspace. A workspace admin turns them on in Board → Loops." The two run routes stay open so a run in progress can finish: `GET /loops/:id/runs/:runId` and `POST /loops/:id/runs/:runId/actions`. The 409 also goes to a source posting an observation, which is not stored: send it again with the same event ID once loops are on.
+- A loop's page shows the board's cards instead.
+- Loop routes answer HTTP 409: "Loops are off for this workspace. A workspace admin turns them on with PUT /v1/workspaces/<workspace id>/features." The two run routes stay open so a run in progress can finish: `GET /loops/:id/runs/:runId` and `POST /loops/:id/runs/:runId/actions`. The 409 also goes to a source posting an observation, which is not stored: send it again with the same event ID once loops are on.
 - The `loops_*` tools are hidden from the workspace's agents, and calling one returns the same message, except `loops_run_action` and `loops_read` with a `runId`, which still work for a run in progress. An agent's page says so under its loop grants.
 - No new run starts, since a run starts from an observation.
 - Runs already in progress continue to the end: their cards stay on the board, their people and agents can claim, complete, and verify steps, and their decisions are still made.
 - Loops, observations, and history are kept. Turning loops on again shows them as they were.
-- Cards, threads, and the Decisions tab are unaffected.
+- Cards, threads, and decisions are unaffected.
 
 ## Set up a loop
 
-**New loop** on the Loops tab asks six things:
+Create a loop with the REST API. `POST /v1/<workspace id>/loops` needs six things:
 
-1. **Loop name** and **Goal**.
-2. The target: **At least** or **At most**, and **Target (%)**.
-3. **Who does the work**, and **Who verifies it**: a person or agent each, and not the same one.
+1. `name` and `goal`.
+2. The target: `metric` with `direction` (`at_least` or `at_most`) and `target` (%).
+3. Who does the work and who verifies it: `workflow` with `actor` and `verifier`, each `{ "kind": "user" | "agent", "id" }`, and not the same one.
 
-**Create loop** fills in everything else:
+The gateway fills in everything else:
 
 | Setting | Default |
 | --- | --- |
-| Accountable position | The position you hold, when you hold exactly one. Otherwise the form asks for it. |
+| Accountable position | The position you hold, when you hold exactly one. Otherwise send `ownerPositionId`. |
 | Metric name | The loop's name. |
 | Data source | "Reported observations". |
 | A measurement is stale after | 1,440 minutes (a day). |
 | Qualifying observations on one work revision to start a run | 1. |
-| Decision rule key | `loop-change`. A key with no organization rule sends the decision to the manager of the accountable position. The form says so when nobody is above that position, and asks for a rule. |
+| Decision rule key | `loop-change`. A key with no organization rule sends the decision to the manager of the accountable position. |
 | Steps | Review the proposed change (the decision), Carry out the approved change (the action, by who does the work), and Verify the outcome (by who verifies it). |
 
-Open **Advanced** to set any of these yourself, to add intermediate tasks or a cost ceiling in USD cents, and to use **Test workflow**, which previews how distinct observations would start a run and where its decision would go. Once you edit the steps there, they replace the two pickers. The organization rule decides the decision's reviewer, deadline, and fallback.
+Send any of these yourself to set them. Send `workflow.steps` instead of `actor` and `verifier` to set the steps, with intermediate tasks or a cost ceiling in USD cents; sending both is refused. Full payloads from earlier releases are accepted as they are. The organization rule decides the decision's reviewer, deadline, and fallback.
 
-**Edit workflow** on a loop's page changes its target, steps, and Advanced settings. Publishing gives future runs a new version; a run keeps the steps and assignees it started with. A setting left out of an edit keeps its current value.
+**Edit workflow** on a loop's page changes its target, steps, and other settings, and **Test workflow** there previews how distinct observations would start a run and where its decision would go. Publishing gives future runs a new version; a run keeps the steps and assignees it started with. A setting left out of an edit keeps its current value.
 
-Connect your source to the observation endpoint on the loop's **Overview**. A first measurement populates the loop. The page shows stale or missing data, the seven-day trend, its workflow steps with the defaults it runs on, and links pending decisions to the Decisions tab.
-
-The REST API takes the same short form: `POST /v1/<workspace id>/loops` needs `name`, `goal`, `metric` with `direction` and `target`, and `workflow` with `actor` and `verifier`, each `{ "kind": "user" | "agent", "id" }`. Send `workflow.steps` instead of `actor` and `verifier` to set the steps; sending both is refused. Full payloads from earlier releases are accepted as they are.
+Connect your source to the observation endpoint on the loop's **Overview**. A first measurement populates the loop. The page shows stale or missing data, the seven-day trend, its runs, and its workflow steps with the defaults it runs on. **Back to the board** returns to the cards, where each run is a card.
 
 ## Report and inspect measurements
 

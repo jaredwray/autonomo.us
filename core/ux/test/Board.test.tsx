@@ -558,22 +558,26 @@ describe("threads and loop cards on the board", () => {
 		show();
 		const bug = await tile("To do", "Fix the invite bug");
 		expect(within(bug).getByText("1 thread")).toBeTruthy();
-		const threadsTab = await screen.findByRole("tab", { name: "Threads" });
-		await waitFor(() => expect(threadsTab.textContent).toContain("1"));
-		fireEvent.click(threadsTab);
+		// The board has no tabs of its own: threads are on their cards.
+		expect(screen.queryByRole("tablist", { name: "Board views" })).toBeNull();
 		fireEvent.click(
-			await screen.findByRole("link", { name: "Which invite flow?" }),
+			within(bug).getByRole("link", { name: "Fix the invite bug" }),
 		);
-		const panel = await screen.findByRole("complementary", {
+		const dialog = await screen.findByRole("dialog", { name: "Card B-1" });
+		const threadsTab = await within(dialog).findByRole("tab", {
+			name: "Threads",
+		});
+		await waitFor(() =>
+			expect(threadsTab.textContent).toBe("Threads1 unread message"),
+		);
+		const threads = await cardTab(dialog, "Threads");
+		fireEvent.click(
+			await within(threads).findByRole("link", { name: "Which invite flow?" }),
+		);
+		const panel = await within(dialog).findByRole("region", {
 			name: "Thread T-1",
 		});
 		await within(panel).findByText("Is this the email flow or the link flow?");
-		// Shown is read: the count goes.
-		await waitFor(() =>
-			expect(screen.getByRole("tab", { name: "Threads" }).textContent).toBe(
-				"Threads",
-			),
-		);
 		fireEvent.change(within(panel).getByLabelText("Message"), {
 			target: { value: "The link flow. Helper knows it." },
 		});
@@ -593,17 +597,20 @@ describe("threads and loop cards on the board", () => {
 		expect(inbox.threads).toEqual([
 			expect.objectContaining({ id: "T-1", mentioned: true }),
 		]);
-		// Resolving moves it out of the open list.
 		fireEvent.click(within(panel).getByRole("button", { name: "Resolve" }));
 		await within(panel).findByRole("button", { name: "Reopen" });
-		expect(window.location.hash).toBe(`#/w/${workspaceId}/board/threads/T-1`);
+		expect(window.location.hash).toBe(
+			boardCardHash(workspaceId, "B-1", "threads", "T-1"),
+		);
 	});
 
 	it("says when agents wait for a person, and lets a person continue", async () => {
-		const { agent, call, workspaceId } = await boot();
+		const { agent, card, call, workspaceId } = await boot();
 		const a = await agent("Ada", TALKER);
 		const b = await agent("Bea", TALKER);
+		await card("Name the screens");
 		await call(a.secret, "board_thread_open", {
+			card: "B-1",
 			subject: "Naming",
 			text: "Let us agree on names.",
 		});
@@ -613,16 +620,38 @@ describe("threads and loop cards on the board", () => {
 				thread: "T-1",
 				text: `Turn ${i + 2}`,
 			});
-		window.location.hash = `#/w/${workspaceId}/board/threads/T-1`;
+		window.location.hash = boardCardHash(workspaceId, "B-1", "threads", "T-1");
 		render(<App />);
-		const panel = await screen.findByRole("complementary", {
-			name: "Thread T-1",
-		});
+		const panel = await screen.findByRole("region", { name: "Thread T-1" });
 		await within(panel).findByText(/Agents are waiting for a person/);
 		fireEvent.click(within(panel).getByRole("button", { name: "Continue" }));
 		await waitFor(() =>
 			expect(within(panel).queryByText(/Agents are waiting/)).toBeNull(),
 		);
+	});
+
+	it("shows the cards at an address of the board's former tabs, and a thread about no card there too", async () => {
+		const { agent, card, call, workspaceId } = await boot();
+		const scout = await agent("Scout", TALKER);
+		await card("Fix the invite bug");
+		await call(scout.secret, "board_thread_open", {
+			subject: "About the board",
+			text: "Not about any card.",
+		});
+		for (const former of ["threads", "threads/T-1", "loops", "decisions"]) {
+			window.location.hash = `${boardHash(workspaceId)}/${former}`;
+			render(<App />);
+			await tile("To do", "Fix the invite bug");
+			expect(screen.queryByRole("tab", { name: /^Threads/ })).toBeNull();
+			cleanup();
+		}
+		// A thread about no card, opened in a card, has nowhere to go but the board.
+		window.location.hash = boardCardHash(workspaceId, "B-1", "threads", "T-1");
+		render(<App />);
+		await waitFor(() =>
+			expect(window.location.hash).toBe(boardHash(workspaceId)),
+		);
+		await tile("To do", "Fix the invite bug");
 	});
 
 	it("shows a loop run's card with its step, and keeps people's hands off it", async () => {
@@ -803,7 +832,7 @@ describe("threads, loops, and decisions on every card", () => {
 			(within(list).getByText("Waits on").nextSibling as HTMLElement)
 				.textContent,
 		).toBe("FFounder");
-		// Whoever it waits on decides it on the Decisions tab.
+		// Whoever it waits on decides it on the decision's own page.
 		expect(
 			within(list)
 				.getByRole("link", { name: "Decide: Approve the $400 plan?" })
@@ -1229,11 +1258,12 @@ describe("board helpers", () => {
 	});
 
 	it("reads the open card's tab, and the thread opened in it, from the address", () => {
-		expect(boardRoute("/B-12")).toMatchObject({
-			tab: "cards",
+		expect(boardRoute("/B-12")).toEqual({
 			card: "B-12",
 			cardTab: "overview",
 			cardThread: null,
+			loop: null,
+			decision: null,
 		});
 		expect(boardRoute("/B-12/decisions")).toMatchObject({
 			card: "B-12",
@@ -1243,7 +1273,6 @@ describe("board helpers", () => {
 			card: "B-12",
 			cardTab: "threads",
 			cardThread: "T-7",
-			thread: null,
 		});
 		// A thread is opened from the Threads tab only, and an unknown tab is the overview.
 		expect(boardRoute("/B-12/loops/T-7")).toMatchObject({
@@ -1254,18 +1283,38 @@ describe("board helpers", () => {
 			card: "B-12",
 			cardTab: "overview",
 		});
-		// The board's own Threads tab is not a card's.
-		expect(boardRoute("/threads/T-7")).toMatchObject({
-			tab: "threads",
+	});
+
+	it("reads a loop or a decision on its own page from the address, and anything else as the cards", () => {
+		expect(boardRoute("/loops/l1/workflow/activity")).toMatchObject({
 			card: null,
-			thread: "T-7",
-			cardThread: null,
+			loop: "/l1/workflow/activity",
+			decision: null,
 		});
-		expect(boardRoute("/decisions/cases/c1")).toMatchObject({
-			tab: "decisions",
+		expect(boardRoute("/decisions/cases/c%201")).toMatchObject({
 			card: null,
-			tail: "/cases/c1",
+			loop: null,
+			decision: "c 1",
 		});
+		// The board's former Threads, Loops, and Decisions tabs are the cards.
+		for (const former of [
+			"",
+			"/threads",
+			"/threads/T-7",
+			"/loops",
+			"/decisions",
+			"/decisions/cases",
+		])
+			expect(boardRoute(former)).toEqual({
+				card: null,
+				cardTab: "overview",
+				cardThread: null,
+				loop: null,
+				decision: null,
+			});
+	});
+
+	it("builds the address of an open card", () => {
 		expect(boardCardHash("w1", "B-3")).toBe("#/w/w1/board/B-3");
 		expect(boardCardHash("w1", "B-3", "loops")).toBe("#/w/w1/board/B-3/loops");
 		expect(boardCardHash("w 1", "B-3", "threads", "T-2")).toBe(

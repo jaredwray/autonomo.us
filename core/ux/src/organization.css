@@ -74,8 +74,7 @@
 	display: grid;
 	gap: 8px;
 }
-.org-picker-results ul,
-.org-queue {
+.org-picker-results ul {
 	list-style: none;
 	padding: 0;
 	margin: 0;
@@ -196,13 +195,11 @@
 	border-color: var(--graph-glow);
 	box-shadow: 0 0 0 1px var(--graph-glow);
 }
-.org-node span,
-.org-queue a {
+.org-node span {
 	min-width: 0;
 }
 .org-node strong,
-.org-node small,
-.org-queue small {
+.org-node small {
 	display: block;
 }
 .org-node small {
@@ -300,25 +297,6 @@
 .org-form > small {
 	color: var(--text-secondary);
 	font-size: 12px;
-}
-.org-inbox {
-	grid-template-columns: minmax(205px, 30%) minmax(0, 1fr);
-}
-.org-queue {
-	margin: 12px 0;
-}
-.org-queue a {
-	display: block;
-	padding: 10px;
-	border-radius: 7px;
-	text-decoration: none;
-	border: 1px solid var(--hairline);
-}
-.org-queue a[aria-current] {
-	border-left: 3px solid var(--series-1);
-}
-.org-queue small {
-	color: var(--text-secondary);
 }
 .org-case details summary {
 	cursor: pointer;

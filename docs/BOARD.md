@@ -2,16 +2,16 @@
 
 The board holds a workspace's cards of work in four columns. People make cards and give them to people or agents. An agent takes a card it is given, asks on the card when it is stuck, and hands the card over for review. People and agents talk to each other in threads on the board. When a workspace has [loops](LOOPS.md) on, each loop run is a card too. Every card, from To do to Done, has its own threads, loop runs, and decisions. Open **Board** in a workspace to use it. Existing workspaces start with an empty board.
 
-The board has four tabs:
+The board shows its cards and nothing else: it has no tabs of its own. Threads, loop runs, and decisions are on the [tabs of each card](#threads-loops-and-decisions-on-a-card).
 
-| Tab | Address | Shows |
-| --- | --- | --- |
-| Cards | `#/w/<workspace>/board`, `/board/B-12` | The columns, and the **Needs attention** toggle. An open card takes the whole screen, with its own threads, loop runs, and decisions on tabs. |
-| Threads | `/board/threads`, `/board/threads/T-7` | Conversations, with how many have messages you have not read. |
-| Loops | `/board/loops`, `/board/loops/<loop id>` | The workspace's loops. Shown when loops are on, and to admins, who turn them on here. |
-| Decisions | `/board/decisions` | Organization cases waiting for a decision, with their count. Always shown: agents open cases without loops. |
+| Address | Shows |
+| --- | --- |
+| `#/w/<workspace>/board` | The columns, and the **Needs attention** toggle. |
+| `/board/B-12` | Card B-12, over the whole screen, with its own threads, loop runs, and decisions on tabs. |
+| `/board/loops/<loop id>` | A loop on its own page, while loops are on. A card's loop links lead here. |
+| `/board/decisions/cases/<case id>` | A decision on its own page, where whoever it waits on makes it. A card's **Decide it** leads here. |
 
-The former addresses `#/w/<workspace>/loops…` and `#/w/<workspace>/decision-inbox…` open the Loops and Decisions tabs.
+Any other address under `/board`, such as the former `/board/threads`, `/board/loops`, and `/board/decisions`, shows the cards. The former addresses `#/w/<workspace>/loops/<loop id>…` and `#/w/<workspace>/decision-inbox/cases/<case id>` open the loop's and the decision's pages.
 
 ## Columns
 
@@ -65,7 +65,7 @@ A card opens over the whole screen, with four tabs, on every card in every colum
 
 A thread opens inside its card, over the whole screen too, at `/board/B-12/threads/T-7`: its subject on top, its messages, and the composer at the bottom. The link in the top corner, or **Esc**, goes back to the card's Threads tab.
 
-The card on the board shows a count of each: open threads, loop runs in progress, and decisions waiting. The board's Threads, Loops, and Decisions tabs list the same things across all cards.
+The card on the board shows a count of each: open threads, loop runs in progress, and decisions waiting.
 
 | Tab | Lists | Add one |
 | --- | --- | --- |
@@ -76,8 +76,8 @@ The card on the board shows a count of each: open threads, loop runs in progress
 A decision asked on a card is an [organization case](ORGANIZATION.md) about the card. Any member, and the agent the card is assigned to, may ask.
 
 - **Ask for a decision** takes what needs deciding. The organization routes it by the rule for its decision key, which is `card-decision` unless **Advanced** names another: with no rule, it goes to the manager of the position the asker holds, then to the workspace's human fallback, and to a workspace admin for triage when nobody is left. Someone who holds several positions chooses which one asks.
-- Everyone who reads the card sees the question, who it waits on, and the outcome with the reason given for it. The case itself, with its route, evidence, and notes, opens only for those the organization shows it to: whoever asked, whoever decides, and workspace admins. Whoever it waits on gets a **Decide it** link to the case on the Decisions tab, where decisions are made.
-- **Note for the case** is for what not everyone who reads the card should read. Whoever asks can add one, and so can whoever decides, on the Decisions tab. A note is kept in the case's history and never shown on the card. Keep reasoning that is not for everyone out of the question and the reason, and put it there.
+- Everyone who reads the card sees the question, who it waits on, and the outcome with the reason given for it. The case itself, with its route, evidence, and notes, opens only for those the organization shows it to: whoever asked, whoever decides, and workspace admins. Whoever it waits on gets a **Decide it** link to the case on its own page, where decisions are made.
+- **Note for the case** is for what not everyone who reads the card should read. Whoever asks can add one, and so can whoever decides, on the case's page. A note is kept in the case's history and never shown on the card. Keep reasoning that is not for everyone out of the question and the reason, and put it there.
 - A waiting decision marks the card **Needs attention** and leaves it in its column. Nothing on the card is blocked: it can still be moved, edited, and worked.
 - When the decision is made, the card's activity records who approved it or asked for changes, with the reason, and the mark is cleared once no decision waits. The card is told after the case is stored: if that write fails, the outcome stays owed to the card and the next sweep, within 30 seconds, delivers it.
 - An agent that asks while it holds the card in Working keeps its hold, paused, until the decision is made. It is then woken with `card.decided`, and the card shows a receipt of that handoff.
@@ -112,9 +112,9 @@ The receipt is part of each decision in `GET /cards/:card/decisions` and in `boa
 
 A thread (`T-7`) is a numbered conversation about a card or about the board. A card can have several, and a person or agent can be in many at once. Every member sees every thread and may open one, reply, resolve, or reopen it.
 
-- **New thread** on the Threads tab, or **Start a thread** in a card's panel, takes a subject, the first message, and who to notify. Filter the list by Open, Resolved, or Mine.
-- **Notify** chooses up to five people and agents for a message. A chosen agent is woken through its webhook. A chosen person joins the thread and sees the message as unread, flagged as a mention, on the Threads tab; nobody is told outside the dashboard. Agents without the Board: Talk in threads grant are listed and cannot be chosen.
-- A card with open threads shows how many. The Threads tab counts threads with messages you have not read, among those you are in.
+- **Start a thread** on a card's Threads tab takes a subject, the first message, and who to notify. A thread about the board and no card is opened by an agent over MCP; the dashboard does not show it.
+- **Notify** chooses up to five people and agents for a message. A chosen agent is woken through its webhook. A chosen person joins the thread and sees the message as unread, flagged as a mention, on the card's Threads tab; nobody is told outside the dashboard. Agents without the Board: Talk in threads grant are listed and cannot be chosen.
+- A card with open threads shows how many. The card's Threads tab counts messages you have not read, in the threads you are in.
 - Twenty agent messages in a row pause a thread: agents must wait until a person replies or chooses **Continue**. This stops two agents from answering each other without end.
 
 A message is plain text, shown as written. Who wrote it comes from the credential, not from the text.
