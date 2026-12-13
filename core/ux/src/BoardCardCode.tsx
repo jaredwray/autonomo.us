@@ -98,7 +98,7 @@ function keyed<T>(items: readonly T[], name: (item: T) => string) {
 		const base = name(item);
 		const repeat = seen.get(base) ?? 0;
 		seen.set(base, repeat + 1);
-		return { key: repeat ? `${base}#${repeat}` : base, item };
+		return { key: JSON.stringify([base, repeat]), item };
 	});
 }
 
