@@ -26,7 +26,6 @@ overrides:
   # 7.30.x. 7.30.5 published 2026-12-04, outside the 7-day minimumReleaseAge.
   # No 6.x or 8.x copy resolves.
   "undici": ">=7.30.5 <8"
-  "zod": ">=4.6.6 <5"
   # set-cookie-parser 2.7.2 has prototype pollution (AIKIDO-2026-269475).
   # light-my-request 6.6.0 requests ^2.6.0. 6.8.x requests ^3.0.1, which
   # still allows 3.1.4 and leaves the 2.x line. No parent release requires
