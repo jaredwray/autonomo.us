@@ -189,12 +189,17 @@ it("navigates to Synapse and creates a note from a template with its properties"
 	).toEqual(["Global (0 notes)", "Shared (0 notes, inherits Global)"]);
 	fireEvent.click(screen.getByRole("button", { name: "New note" }));
 	change("Title", "Ada Lovelace");
-	await waitFor(() =>
-		expect(
-			dropdownOptions(screen.getByLabelText("Template")).map(
-				(option) => option.textContent,
-			),
-		).toContain("People"),
+	// The options show only while the dropdown is open, so the check opens it.
+	// Testing Library's waitFor runs its check again on each page change, and
+	// that loop can stop the response. vi.waitFor checks on a timer.
+	await vi.waitFor(
+		() =>
+			expect(
+				dropdownOptions(screen.getByLabelText("Template")).map(
+					(option) => option.textContent,
+				),
+			).toContain("People"),
+		{ timeout: 5000 },
 	);
 	change("Template", "People");
 	expect(screen.getByText(/Properties: .*role.*created/)).toBeDefined();
