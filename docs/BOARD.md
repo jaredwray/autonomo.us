@@ -34,7 +34,7 @@ Every member of a workspace sees the board and may create, edit, assign, move, a
 - Tags, such as `bug` or `billing`, are for finding cards. Type one and press Enter; the field offers the tags already on the board. An open card's **Tags**, under **Details**, are saved as soon as one is added or removed.
 - **All tags** above the board narrows it to the cards with one tag, and so does a tag on a card: choose it again to see every card. The filter lists the tags the board's cards have, and works with the assignee filter and **Needs attention**.
 - Drag a card to another column, or open it and change **Column**. Both do the same thing.
-- Open a card by its title to read its brief, the agent's hold on it, its threads, loop runs, and decisions, and its activity. The card's address (`#/w/<workspace>/board/B-12`) can be shared.
+- Open a card by its title to read its brief, the agent's hold on it, its threads and decisions, and its activity. The card's address (`#/w/<workspace>/board/B-12`) can be shared.
 - Turn on **Needs attention** to see only the cards that wait on a person: those whose agent asked a question, and those with a decision waiting. A card with a question shows it. **Answer and send back** records the answer, clears the mark, and wakes the agent.
 - **Send back without answering** on a card whose agent waits clears the mark and wakes the agent, so it goes on without an answer.
 - Moving an agent's card that needs attention, or one in In review or Done, back to To do or Working wakes the agent, so a review that asks for changes reaches it. Say what is missing in a note first: the agent reads the card's activity.
@@ -84,7 +84,7 @@ A decision asked on a card is an [organization case](ORGANIZATION.md) about the 
 - An agent that asks while it holds the card in Working keeps its hold, paused, until the decision is made. It is then woken with `card.decided`, and the card shows a receipt of that handoff.
 - A card has at most 5 decisions waiting at once. Deleting a card leaves its cases with the organization.
 
-A loop run's own card lists the decision its run waits for in the same section. The run is about its work, so a run whose work id is another card's id says so and links to that card.
+A loop run's own card lists the decision its run waits for in the same section.
 
 ### The handoff receipt
 

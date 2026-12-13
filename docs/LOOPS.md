@@ -1,6 +1,6 @@
 # Workspace loops
 
-A loop tracks a measurable outcome, opens a decision when enough distinct observations qualify, and follows one work revision through execution and independent verification. Each run is a card on the [board](BOARD.md), which moves as the run does. A card's **Loops** tab links to the loop's own page on the board (`#/w/<workspace>/board/loops/<loop id>`), and its **Decisions** tab to each decision's page.
+A loop tracks a measurable outcome, opens a decision when enough distinct observations qualify, and follows one work revision through execution and independent verification. Each run is a card on the [board](BOARD.md), which moves as the run does. The **Loop step** section on the Overview of a run's card links to the loop's own page on the board (`#/w/<workspace>/board/loops/<loop id>`). The **Decisions** tab of the card links to each decision's page.
 
 ## Turn loops on and off
 
@@ -61,7 +61,7 @@ A source system posts to `/v1/{workspace}/loops/{loopId}/observations` with a wo
 }
 ```
 
-This event records one first-render miss and one qualifying observation. A second distinct QC check on that revision can report zero for both counts and `trigger: true`. It contributes to the trigger while preserving the original metric population. A source can also report a batch, such as 18 accepted out of 25 evaluated. An observation whose `workId` is a board card's id, such as `B-12`, makes its run a run about that card: the card lists the run under **Loops** and links to the run's own card. Use one stable event ID per upstream record. Replay the same body and credential on retry. A conflicting reuse of an ID returns HTTP 409.
+This event records one first-render miss and one qualifying observation. A second distinct QC check on that revision can report zero for both counts and `trigger: true`. It contributes to the trigger while preserving the original metric population. A source can also report a batch, such as 18 accepted out of 25 evaluated. An observation whose `workId` is a board card's id, such as `B-12`, makes its run a run about that card: `board_read` and `GET /cards/:card/loops` list the card of the run in the `loopRuns` or `runs` of that card. Use one stable event ID per upstream record. Replay the same body and credential on retry. A conflicting reuse of an ID returns HTTP 409.
 
 Each UTC day's percentage is 100 times its summed numerator divided by its summed denominator. A completed retry leaves an original first-pass miss in place. Later first renders supply new evidence about whether the change helped. Select **Inspect metric samples** on Overview to see the contributing records, reporter identities, and opaque evidence references. Keep the underlying artifact and its access controls in the source system.
 
