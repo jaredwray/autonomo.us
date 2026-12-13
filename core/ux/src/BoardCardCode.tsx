@@ -199,6 +199,8 @@ function DiffFileView({
 					<section
 						className="board-diff-scroll"
 						aria-label={`Diff of ${file.path}`}
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: long lines scroll, so the keyboard must reach them
+						tabIndex={0}
 					>
 						<table className="board-diff-table" role="presentation">
 							<tbody>
