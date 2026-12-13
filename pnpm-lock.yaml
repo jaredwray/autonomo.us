@@ -6,7 +6,6 @@ settings:
 
 overrides:
   undici: '>=7.30.5 <8'
-  set-cookie-parser@<2.7.3: 2.7.3
   miniflare>ws: '>=8.23.0 <9'
 
 importers:

@@ -26,11 +26,6 @@ overrides:
   # 7.30.x. 7.30.5 published 2026-12-04, outside the 7-day minimumReleaseAge.
   # No 6.x or 8.x copy resolves.
   "undici": ">=7.30.5 <8"
-  # set-cookie-parser 2.7.2 has prototype pollution (AIKIDO-2026-269475).
-  # light-my-request 6.6.0 requests ^2.6.0. 6.8.x requests ^3.0.1, which
-  # still allows 3.1.4 and leaves the 2.x line. No parent release requires
-  # 2.7.3. Published 2026-10-23, outside the 7-day minimumReleaseAge.
-  "set-cookie-parser@<2.7.3": "2.7.3"
   # ws 8.21.0 memory-exhaustion DoS via unbounded automatic pong responses
   # (GHSA-37g9-w4hg-h9qr / CVE-2026-140009). miniflare pins ws 8.21.0 exactly,
   # and no published miniflare release requests 8.23.0. 8.23.0 published
