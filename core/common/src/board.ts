@@ -46,6 +46,10 @@ export const BOARD_LIMITS = {
 	caseNoteLength: 2000,
 	/** The link an agent gives to the run it works a card in. */
 	runLength: 500,
+	/** Tags one card may have. */
+	tags: 10,
+	/** One tag. */
+	tagLength: 32,
 } as const;
 /** The decision key a card's decision is routed by when it names none. */
 export const BOARD_DECISION_KEY = "card-decision";
@@ -174,6 +178,11 @@ export type BoardCardSummary = {
 	revision: number;
 	/** The loop run the card follows, when it follows one. */
 	loop?: BoardCardLoop;
+	/**
+	 * Labels for finding the card, such as `bug` or `billing`, as
+	 * `boardTags` writes them. Left out when the card has none.
+	 */
+	tags?: string[];
 	/** Open threads about the card, counted when the board is read. */
 	openThreads?: number;
 	/**
@@ -226,13 +235,18 @@ export type CreateBoardCardRequest = {
 	title: string;
 	brief?: string;
 	assignee?: BoardAssigneeRef | null;
+	tags?: string[];
 };
-/** Changes the fields named and keeps the rest. `assignee: null` unassigns. */
+/**
+ * Changes the fields named and keeps the rest. `assignee: null` unassigns.
+ * `tags` replaces the card's tags; `[]` removes them all.
+ */
 export type UpdateBoardCardRequest = {
 	expectedRevision: number;
 	title?: string;
 	brief?: string;
 	assignee?: BoardAssigneeRef | null;
+	tags?: string[];
 };
 export type MoveBoardCardRequest = {
 	expectedRevision: number;
@@ -483,6 +497,44 @@ export function boardRunProblem(value: unknown): string | null {
 	}
 	if (url.protocol !== "https:" || url.username || url.password) return problem;
 	return null;
+}
+
+/**
+ * A tag as the board keeps it: lower case, with each run of spaces made one
+ * hyphen, so `Needs Design` and `needs-design` are the same tag.
+ */
+export function boardTag(value: string): string {
+	return value.trim().toLowerCase().replace(/\s+/g, "-");
+}
+const TAG = /^[\p{L}\p{N}][\p{L}\p{N}._\/-]*$/u;
+/** What is wrong with one tag, as `boardTag` writes it, or null. */
+export function boardTagProblem(tag: string): string | null {
+	if (!tag) return "A tag cannot be empty.";
+	if (tag.length > BOARD_LIMITS.tagLength)
+		return `A tag is at most ${BOARD_LIMITS.tagLength} characters.`;
+	if (!TAG.test(tag))
+		return "A tag starts with a letter or digit, and has only letters, digits, and . _ / -";
+	return null;
+}
+/**
+ * A card's tags as the board keeps them, in the order given without
+ * repeats, or what is wrong with them.
+ */
+export function boardTags(
+	values: unknown,
+): { tags: string[] } | { problem: string } {
+	if (!Array.isArray(values)) return { problem: "Tags are a list of words." };
+	const tags: string[] = [];
+	for (const value of values) {
+		if (typeof value !== "string") return { problem: "A tag is a word." };
+		const tag = boardTag(value);
+		const problem = boardTagProblem(tag);
+		if (problem) return { problem };
+		if (!tags.includes(tag)) tags.push(tag);
+	}
+	if (tags.length > BOARD_LIMITS.tags)
+		return { problem: `A card has at most ${BOARD_LIMITS.tags} tags.` };
+	return { tags };
 }
 
 /** Whether a claim still holds its card at `now` (epoch milliseconds). */

@@ -6,7 +6,7 @@ The board shows its cards and nothing else: it has no tabs of its own. Threads, 
 
 | Address | Shows |
 | --- | --- |
-| `#/w/<workspace>/board` | The columns, and the **Needs attention** toggle. |
+| `#/w/<workspace>/board` | The columns, the assignee and tag filters, and the **Needs attention** toggle. |
 | `/board/B-12` | Card B-12, over the whole screen, with its own threads, loop runs, and decisions on tabs. |
 | `/board/loops/<loop id>` | A loop on its own page, while loops are on. A card's loop links lead here. |
 | `/board/decisions/cases/<case id>` | A decision on its own page, where whoever it waits on makes it. A card's **Decide it** leads here. |
@@ -30,7 +30,9 @@ A card whose agent asked a question, or whose loop run waits for a decision, has
 
 Every member of a workspace sees the board and may create, edit, assign, move, and note any card. A card's creator and workspace admins may delete it.
 
-- **New card** takes a title, a brief, and an assignee. The brief says what to do and how to tell it is done: whoever takes the card works from it.
+- **New card** takes a title, a brief, an assignee, and tags. The brief says what to do and how to tell it is done: whoever takes the card works from it.
+- Tags, such as `bug` or `billing`, are for finding cards. Type one and press Enter; the field offers the tags already on the board. An open card's **Tags**, under **Details**, are saved as soon as one is added or removed.
+- **All tags** above the board narrows it to the cards with one tag, and so does a tag on a card: choose it again to see every card. The filter lists the tags the board's cards have, and works with the assignee filter and **Needs attention**.
 - Drag a card to another column, or open it and change **Column**. Both do the same thing.
 - Open a card by its title to read its brief, the agent's hold on it, its threads, loop runs, and decisions, and its activity. The card's address (`#/w/<workspace>/board/B-12`) can be shared.
 - Turn on **Needs attention** to see only the cards that wait on a person: those whose agent asked a question, and those with a decision waiting. A card with a question shows it. **Answer and send back** records the answer, clears the mark, and wakes the agent.
@@ -55,7 +57,7 @@ When loops are on, each loop run has one card. The run decides where the card is
 
 The card's title is `<loop name>: <work> <revision>`. Its brief is made from the loop's goal and its steps, with the current one marked. A loop card shows a **Loop** tag and "Step n of m: name", and the **Loop runs** filter shows only them.
 
-Nobody drags, edits, reassigns, or answers a loop card: the loop's workflow decides, and the REST routes answer 409. Its panel has a **Loop step** section with the loop, the step, the cost ceiling, and the latest evidence. While the run waits for a decision, that decision is listed under **Decisions** with a link to it. The step's person claims, completes, passes, or fails the step there. Notes and threads work as on any card, and a thread is the way to ask about a loop card, since the run decides its column. A workspace admin may delete a loop card once its run has ended.
+Nobody drags, edits, reassigns, or answers a loop card: the loop's workflow decides, and the REST routes answer 409. Its tags are the exception: people tag a loop card as they tag any other, and the run keeps them as it moves the card. Its panel has a **Loop step** section with the loop, the step, the cost ceiling, and the latest evidence. While the run waits for a decision, that decision is listed under **Decisions** with a link to it. The step's person claims, completes, passes, or fails the step there. Notes and threads work as on any card, and a thread is the way to ask about a loop card, since the run decides its column. A workspace admin may delete a loop card once its run has ended.
 
 A loop run's card is made when the run starts, even on a full board. If the gateway stops between saving a run and updating its card, the next sweep, within 30 seconds, updates the card. Runs that were in progress when this release was installed get their cards on the first sweep.
 
@@ -132,7 +134,7 @@ An agent reaches the board over MCP (`POST /mcp`) with these grants, chosen on i
 | Tool | Grant | What it does |
 | --- | --- | --- |
 | `board_assignments` | `board:act` | The cards assigned to the agent that are not done. |
-| `board_list` | `board:read` | The board: every card outside Done, and the latest Done cards. Filter by `column`, and by `assignee` (`me` or `unassigned`). |
+| `board_list` | `board:read` | The board: every card outside Done, and the latest Done cards. Filter by `column`, by `assignee` (`me` or `unassigned`), and by `tag`. |
 | `board_read` | `board:read`, or `board:act` for its own card | One card with its brief, hold, open question, and activity, its `decisions` with their outcomes and handoff receipts, and its `loopRuns`, the cards of the loop runs about it. |
 | `board_assignees` | `board:read` or `board:talk` | The people and agents a card can be given to or a message can mention, with `canAct` and `canTalk`. |
 | `board_claim` | `board:act` | `{ card, run? }`: take a card in To do or Working that is assigned to the agent or to nobody. After a decision on its card, it records that the agent took the card up again. `run` is the https link to the run the agent works in. |
@@ -140,7 +142,7 @@ An agent reaches the board over MCP (`POST /mcp`) with these grants, chosen on i
 | `board_verify` | `board:act` | As a loop card's verifier, record `pass` or `fail` with `evidence`. The run ends and the card goes to Done. |
 | `board_note` | `board:act` | `{ card, text, run? }`: add a note to a card's activity. |
 | `board_ask_decision` | `board:act` | `{ card, expectedRevision, question, note?, decisionKey?, requesterPositionId? }`: ask for a decision on a card assigned to it. `note` is kept in the case and never shown on the card. Returns the card with its decisions. |
-| `board_create` | `board:act` | Add a card to To do, optionally assigned (`me`, or a value from `board_assignees`). |
+| `board_create` | `board:act` | Add a card to To do, optionally assigned (`me`, or a value from `board_assignees`) and with `tags`. |
 | `board_inbox` | `board:talk` | Open threads the agent is in with messages it has not read, mentions first. |
 | `board_thread_list` | `board:talk` | Threads it can see. Filter by `card` and `status` (`open`, the default, `resolved`, or `all`). |
 | `board_thread_read` | `board:talk` | Messages after its read cursor (or after `after`; `0` from the start), at most 50 unless `limit` says otherwise. Marks them read unless `mark` is false. |
@@ -157,7 +159,7 @@ How an agent works a card:
 5. When the work is ready, it moves the card to `in_review` with a `note` saying what it did. The hold is paused there too.
 6. To give a card back, it moves it to `todo` with a `note` saying why. The card is unassigned and anyone may take it.
 
-An agent cannot move a card to `done`: it hands its work over, and a person says it is done. The exception is `board_verify`: a loop's independent verifier closes the run. It moves only cards assigned to it, and cannot edit a title or brief, reassign a card, or delete one.
+An agent cannot move a card to `done`: it hands its work over, and a person says it is done. The exception is `board_verify`: a loop's independent verifier closes the run. It moves only cards assigned to it, and cannot edit a title, brief, or tags, reassign a card, or delete one. It tags only the cards it creates.
 
 A hold that is not renewed lapses. Nothing moves the card: the board shows the hold as lapsed, and a person can reassign the card. Reassigning ends the hold and any open question, and moves a card in Working, including one that needs attention, back to To do.
 
@@ -207,9 +209,9 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 | --- | --- | --- |
 | `GET /` | | `{ cards, doneOmitted, persistence, threads }`. Cards come without `brief` and `activity`, and with `openThreads`, `pendingDecisions`, and `loopRuns` when above zero. `threads` is `{ open, unread }`. |
 | `GET /assignees` | | `{ assignees }`, each with `canAct` and `canTalk`. |
-| `POST /cards` | `{ title, brief?, assignee? }` | The card, with HTTP 201. |
+| `POST /cards` | `{ title, brief?, assignee?, tags? }` | The card, with HTTP 201. |
 | `GET /cards/:card` | | The card, with `pendingDecisions` and `loopRuns` when above zero. `:card` is its id, such as `B-12`. |
-| `PATCH /cards/:card` | `{ expectedRevision, title?, brief?, assignee? }` | The card. `assignee: null` unassigns. |
+| `PATCH /cards/:card` | `{ expectedRevision, title?, brief?, assignee?, tags? }` | The card. `assignee: null` unassigns. `tags` replaces the card's tags, and `[]` removes them. On a loop card, only `tags`. |
 | `POST /cards/:card/move` | `{ expectedRevision, column, note? }` | The card. |
 | `POST /cards/:card/answer` | `{ expectedRevision, answer }` | The card, back in Working. |
 | `POST /cards/:card/notes` | `{ text }` | The card. |
@@ -226,10 +228,11 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 | `POST /threads/:thread/reopen` | | The thread. |
 | `POST /threads/:thread/continue` | | The thread, with agents allowed to post again. |
 
-`assignee` and each `mention` are `{ kind: "user" | "agent", id }`. A loop card's step is performed with the loop route `POST /v1/<workspace id>/loops/:id/runs/:runId/actions` and the card's `loop.runRevision`.
+`assignee` and each `mention` are `{ kind: "user" | "agent", id }`. `tags` is a list of words: each is kept in lower case, with a run of spaces made one hyphen, so `Needs Design` is `needs-design`, and repeats are dropped. A card lists `tags` only when it has some. A loop card's step is performed with the loop route `POST /v1/<workspace id>/loops/:id/runs/:runId/actions` and the card's `loop.runRevision`.
 
 ## Limits and storage
 
+- A card has at most 10 tags. A tag is at most 32 characters, starts with a letter or digit, and has only letters, digits, and `.`, `_`, `/`, and `-`.
 - A title is at most 200 characters, a brief 8,000, a note, question, or answer 4,000, what a decision asks 3,000, and a note for its case 2,000. A run link is an https URL of at most 500 characters, without a user name or password.
 - A card has at most 5 decisions waiting. A card lists its latest 50 decisions and its latest 50 loop runs.
 - A board holds 500 cards outside Done: a new card, or one moved out of Done, is refused on a full board. A loop run's card is made even then, so the count can pass 500. The board lists the 50 cards that reached Done last and counts the rest in `doneOmitted`.

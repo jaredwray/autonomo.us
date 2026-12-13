@@ -39,6 +39,12 @@ const assignee = {
 		{ type: "null" },
 	],
 };
+/** Checked again by the board, which writes each tag as it keeps it. */
+const tags = {
+	type: "array",
+	maxItems: BOARD_LIMITS.tags * 2,
+	items: text(BOARD_LIMITS.tagLength * 2),
+};
 type CardParams = { card: string };
 type ThreadParams = { thread: string };
 const ref = object(
@@ -87,6 +93,7 @@ export async function boardRoutes(
 						title: text(BOARD_LIMITS.titleLength * 2),
 						brief: text(BOARD_LIMITS.briefLength * 2),
 						assignee,
+						tags,
 					},
 					["title"],
 				),
@@ -108,6 +115,7 @@ export async function boardRoutes(
 						title: text(BOARD_LIMITS.titleLength * 2),
 						brief: text(BOARD_LIMITS.briefLength * 2),
 						assignee,
+						tags,
 					},
 					["expectedRevision"],
 				),
