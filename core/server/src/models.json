@@ -1,10 +1,37 @@
 {
-	"updated": "2026-11-01T22:32:39.300Z",
+	"updated": "2026-12-14T19:45:00.000Z",
 	"providers": {
 		"anthropic": {
 			"name": "Anthropic",
 			"source": "models.dev",
 			"models": [
+				{
+					"id": "claude-opus-5-5",
+					"name": "Claude Opus 5.5",
+					"released": "2026-09-22",
+					"pricing": {
+						"input": 4,
+						"output": 20
+					}
+				},
+				{
+					"id": "claude-sonnet-5-5",
+					"name": "Claude Sonnet 5.5",
+					"released": "2026-09-28",
+					"pricing": {
+						"input": 2,
+						"output": 10
+					}
+				},
+				{
+					"id": "claude-haiku-5-5",
+					"name": "Claude Haiku 5.5",
+					"released": "2026-10-07",
+					"pricing": {
+						"input": 0.1,
+						"output": 0.5
+					}
+				},
 				{
 					"id": "claude-opus-5",
 					"name": "Claude Opus 5",
