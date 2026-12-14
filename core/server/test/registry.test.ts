@@ -117,6 +117,14 @@ describe("configFromEnv + registryFromConfig", () => {
 		});
 	});
 
+	it("defaults to the groq model catalog", () => {
+		const config = configFromEnv({ GROQ_API_KEY: "k" });
+		expect(config.providers[0]).toMatchObject({
+			kind: "groq",
+			models: ["openai/gpt-oss-20b"],
+		});
+	});
+
 	it("defaults to the xai model catalog", () => {
 		const config = configFromEnv({ XAI_API_KEY: "k" });
 		expect(config.providers[0]).toMatchObject({

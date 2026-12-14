@@ -1,5 +1,5 @@
 {
-	"updated": "2026-12-14T21:20:00.000Z",
+	"updated": "2026-12-14T23:00:00.000Z",
 	"providers": {
 		"anthropic": {
 			"name": "Anthropic",
@@ -1210,8 +1210,8 @@
 					"name": "GPT OSS 20B",
 					"released": "2025-08-05",
 					"pricing": {
-						"input": 0.075,
-						"output": 0.3
+						"input": 0.17,
+						"output": 0.36
 					}
 				},
 				{
