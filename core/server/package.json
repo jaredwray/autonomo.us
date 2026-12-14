@@ -49,7 +49,7 @@
 		"@ai-sdk/xai": "^4.0.59",
 		"@autonomo.us/common": "workspace:*",
 		"@fastify/cors": "^11.4.3",
-		"ai": "^7.0.31",
+		"ai": "^7.1.1",
 		"cacheable": "^2.5.0",
 		"fastify": "^5.12.8",
 		"mongodb": "^7.8.0"
