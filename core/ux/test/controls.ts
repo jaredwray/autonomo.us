@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect } from "vitest";
 
 /** Exercise custom dropdowns through the visible popup; keep native input events. */
@@ -17,11 +17,19 @@ export function changeControl(
 	fireEvent.click(option);
 }
 
-/** Opens a tab of Admin from the sidebar. */
+/**
+ * Opens a tab of Admin from the sidebar.
+ * jsdom 31 follows the anchor on a later task. Drain that task first so the
+ * tab click sets the address that stays.
+ */
 export async function openAdmin(
 	tab: "Agents" | "Service Accounts" | "Team" | "Workspaces",
 ) {
 	fireEvent.click(screen.getByRole("link", { name: "Admin" }));
+	await act(async () => {
+		for (let step = 0; step < 6; step++)
+			await new Promise((resolve) => setImmediate(resolve));
+	});
 	fireEvent.click(await screen.findByRole("tab", { name: tab }));
 	await waitFor(() =>
 		expect(
