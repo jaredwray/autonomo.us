@@ -274,7 +274,7 @@ The connection name `pool` is reserved for routing pools. Legacy connections
 with that name keep routing directly, but must be renamed before adding pools.
 
 Route requests and failover targets using `connection/model`, for example
-`openai-work/gpt-5.2`. The same model may be added to both connections. Existing
+`openai-work/gpt-6.3-astra`. The same model may be added to both connections. Existing
 `provider/model` IDs keep working as the default connection; no migration is
 needed. Credentials and Cloudflare accounts are never inherited by a new
 connection. Duplicate names are rejected when creating a connection.
@@ -295,7 +295,7 @@ through environment variables:
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Registers the `anthropic` provider (`ANTHROPIC_MODELS` overrides the advertised list; default `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) |
 | `GEMINI_API_KEY` | Registers the native Google Gemini adapter as `google`; `GOOGLE_GENERATIVE_AI_API_KEY` is an alias, and `GEMINI_MODELS` overrides the advertised list (default `gemini-4-hydrogen`) |
-| `OPENAI_API_KEY` | Native OpenAI adapter using the Responses API; `OPENAI_MODELS` overrides the list |
+| `OPENAI_API_KEY` | Native OpenAI adapter using the Responses API; `OPENAI_MODELS` overrides the list (default `gpt-6.3-astra`) |
 | `GROQ_API_KEY` / `MISTRAL_API_KEY` | Native Groq / Mistral adapters; `GROQ_MODELS` / `MISTRAL_MODELS` override the lists |
 | `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` | OpenAI-compatible adapters; `DEEPSEEK_MODELS` / `OPENROUTER_MODELS` override the lists |
 | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Workers AI; `CLOUDFLARE_MODELS` contains native IDs such as `@cf/meta/llama-3.3-70b-instruct-fp8-fast` |

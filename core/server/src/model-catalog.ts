@@ -2,7 +2,7 @@ import type { ModelPricing } from "@autonomo.us/common";
 import catalogJson from "./models.json" with { type: "json" };
 
 export type CatalogModel = {
-	/** Provider-native model id, e.g. `claude-sonnet-5` or `gpt-5.2`. */
+	/** Provider-native model id, e.g. `claude-sonnet-5` or `gpt-6.3-astra`. */
 	id: string;
 	name: string;
 	/** Release date (`YYYY-MM-DD`, or `YYYY-MM`) when the source reports one. */
