@@ -1,5 +1,5 @@
 {
-	"updated": "2026-12-14T19:45:00.000Z",
+	"updated": "2026-12-14T20:15:00.000Z",
 	"providers": {
 		"anthropic": {
 			"name": "Anthropic",
@@ -560,6 +560,15 @@
 			"name": "Google",
 			"source": "models.dev",
 			"models": [
+				{
+					"id": "gemini-4-hydrogen",
+					"name": "Gemini 4 Hydrogen",
+					"released": "2026-11-12",
+					"pricing": {
+						"input": 1.5,
+						"output": 7.5
+					}
+				},
 				{
 					"id": "gemini-3.7-flash",
 					"name": "Gemini 3.7 Flash",

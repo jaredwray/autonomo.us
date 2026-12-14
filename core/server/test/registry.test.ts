@@ -80,7 +80,11 @@ describe("configFromEnv + registryFromConfig", () => {
 		expect(registry.resolve("xai/grok-one").model.modelId).toBe("grok-one");
 		expect(
 			configFromEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "alias-key" }).providers[0],
-		).toMatchObject({ kind: "google", apiKey: "alias-key" });
+		).toMatchObject({
+			kind: "google",
+			apiKey: "alias-key",
+			models: ["gemini-4-hydrogen"],
+		});
 	});
 	it("registers anthropic and openai-compatible providers from env", () => {
 		const config = configFromEnv({

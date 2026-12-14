@@ -173,7 +173,7 @@ export function configFromEnv(
 			name: "google",
 			apiKey: googleKey,
 			baseURL: env.GOOGLE_BASE_URL,
-			models: parseModels(env.GEMINI_MODELS, ["gemini-2.5-flash"]),
+			models: parseModels(env.GEMINI_MODELS, ["gemini-4-hydrogen"]),
 		});
 	}
 	if (env.XAI_API_KEY || env.XAI_BASE_URL) {
