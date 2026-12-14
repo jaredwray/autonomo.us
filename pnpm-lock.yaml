@@ -228,8 +228,8 @@ importers:
         specifier: ^4.0.133
         version: 4.0.133(zod@4.6.6)
       '@ai-sdk/groq':
-        specifier: ^4.0.69
-        version: 4.0.69(zod@4.6.6)
+        specifier: ^4.0.91
+        version: 4.0.91(zod@4.6.6)
       '@ai-sdk/mistral':
         specifier: ^4.0.71
         version: 4.0.71(zod@4.6.6)
@@ -337,8 +337,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/groq@4.0.69':
-    resolution: {integrity: sha512-vIwQDqdJnAVWzR5B1YdBBWaDiZZwQ3s+O4PC0Qfyox2xpLjlpaDTMQcXphkRJHDG43tZvaeT2CRov/7oZqTx8Q==}
+  '@ai-sdk/groq@4.0.91':
+    resolution: {integrity: sha512-4aRtnqb9K7RPki9hSmgn2epz998w8xYPyGGK4iwCxkxdehx+RedMcwfiO3Eab09gNpJsdUJxQyK1qwQ+gIlIBQ==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -2362,10 +2362,10 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.88(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/groq@4.0.69(zod@4.6.6)':
+  '@ai-sdk/groq@4.0.91(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.33
-      '@ai-sdk/provider-utils': 5.0.67(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/mistral@4.0.71(zod@4.6.6)':
