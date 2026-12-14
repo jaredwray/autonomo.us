@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 20
     services:
       mongo:
-        image: mongo:8
+        image: mongo:8.3.17@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa
         env:
           MONGO_INITDB_ROOT_USERNAME: autonomous
           MONGO_INITDB_ROOT_PASSWORD: autonomous
@@ -80,7 +80,7 @@ jobs:
     timeout-minutes: 15
     services:
       mongo:
-        image: mongo:8
+        image: mongo:8.3.17@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa
         env:
           MONGO_INITDB_ROOT_USERNAME: autonomous
           MONGO_INITDB_ROOT_PASSWORD: autonomous
