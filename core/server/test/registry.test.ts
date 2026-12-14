@@ -117,6 +117,14 @@ describe("configFromEnv + registryFromConfig", () => {
 		});
 	});
 
+	it("defaults to the xai model catalog", () => {
+		const config = configFromEnv({ XAI_API_KEY: "k" });
+		expect(config.providers[0]).toMatchObject({
+			kind: "xai",
+			models: ["grok-4.7"],
+		});
+	});
+
 	it("defaults to the openrouter model catalog", () => {
 		const config = configFromEnv({ OPENROUTER_API_KEY: "k" });
 		expect(config.providers[0]).toMatchObject({

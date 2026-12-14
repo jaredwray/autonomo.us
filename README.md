@@ -308,7 +308,7 @@ through environment variables:
 | `RUNWAY_API_KEY` | A Runway connection named `runway` for video generation; `RUNWAYML_API_SECRET` (Runway's own name) is an alias |
 | `LUMA_API_KEY` | A Luma Ray connection named `luma` for video generation; `LUMA_AGENTS_API_KEY` is an alias, and `LUMA_CREDIT_PRICE_USD` sets what a credit costs on your plan (default 0.01; 0 to 10) |
 | `VIDEO_DISABLED` | `true` turns video generation off in every workspace and removes the `video_*` tools |
-| `XAI_API_KEY` | Registers the native xAI Grok adapter as `xai`; `XAI_MODELS` overrides the advertised list (default `grok-4`) |
+| `XAI_API_KEY` | Native xAI adapter using the Responses API; `XAI_MODELS` overrides the advertised list (default `grok-4.7`) |
 | `OPENAI_COMPAT_BASE_URL` | Registers an OpenAI-compatible provider — Ollama, LM Studio, vLLM, llama.cpp (`OPENAI_COMPAT_NAME` defaults to `local`, plus optional `OPENAI_COMPAT_API_KEY` / `OPENAI_COMPAT_MODELS`) |
 | `MONGODB_URI` | Persists the setup marker, team accounts, invites, API tokens, agent tokens, provider settings, routing, Synapse notes, and telemetry. Compose uses `mongodb://autonomous:autonomous@mongo:27017/autonomous?authSource=admin` |
 | `SYNAPSE_TIME_ZONE` | IANA time zone that decides "today" in the [Synapse](#synapse) (template dates, daily notes, the agent log). Default `UTC`; an unknown name fails startup |
