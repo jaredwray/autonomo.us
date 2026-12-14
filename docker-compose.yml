@@ -67,7 +67,7 @@ services:
       start_period: 5s
 
   mongo:
-    image: mongo:8
+    image: mongo:8.3.17@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa
     ports:
       - "27017:27017"
     environment:
