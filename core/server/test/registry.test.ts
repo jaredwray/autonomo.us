@@ -109,6 +109,14 @@ describe("configFromEnv + registryFromConfig", () => {
 		expect(resolved.modelId).toBe("claude-opus-5-5");
 	});
 
+	it("defaults to the openai model catalog", () => {
+		const config = configFromEnv({ OPENAI_API_KEY: "k" });
+		expect(config.providers[0]).toMatchObject({
+			kind: "openai",
+			models: ["gpt-6.3-astra"],
+		});
+	});
+
 	it("defaults to the claude model catalog", () => {
 		const config = configFromEnv({ ANTHROPIC_API_KEY: "k" });
 		expect(config.providers[0]).toMatchObject({

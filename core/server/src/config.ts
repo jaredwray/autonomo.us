@@ -187,7 +187,7 @@ export function configFromEnv(
 	}
 
 	const services = [
-		["openai", "OPENAI", "gpt-5.2"],
+		["openai", "OPENAI", "gpt-6.3-astra"],
 		["groq", "GROQ", "llama-3.1-8b-instant"],
 		["mistral", "MISTRAL", "mistral-large-latest"],
 		["deepseek", "DEEPSEEK", "deepseek-flash"],
