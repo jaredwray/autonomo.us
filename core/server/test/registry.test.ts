@@ -117,6 +117,14 @@ describe("configFromEnv + registryFromConfig", () => {
 		});
 	});
 
+	it("defaults to the openrouter model catalog", () => {
+		const config = configFromEnv({ OPENROUTER_API_KEY: "k" });
+		expect(config.providers[0]).toMatchObject({
+			kind: "openrouter",
+			models: ["openai/gpt-6.3-astra"],
+		});
+	});
+
 	it("defaults to the claude model catalog", () => {
 		const config = configFromEnv({ ANTHROPIC_API_KEY: "k" });
 		expect(config.providers[0]).toMatchObject({

@@ -191,7 +191,7 @@ export function configFromEnv(
 		["groq", "GROQ", "llama-3.1-8b-instant"],
 		["mistral", "MISTRAL", "mistral-large-latest"],
 		["deepseek", "DEEPSEEK", "deepseek-flash"],
-		["openrouter", "OPENROUTER", "openai/gpt-5.2"],
+		["openrouter", "OPENROUTER", "openai/gpt-6.3-astra"],
 		["typesafe", "TYPESAFE", "jev-latest"],
 	] as const;
 	for (const [kind, prefix, model] of services) {
