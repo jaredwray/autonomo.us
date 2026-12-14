@@ -225,8 +225,8 @@ importers:
         specifier: ^4.0.115
         version: 4.0.115(zod@4.6.6)
       '@ai-sdk/google':
-        specifier: ^4.0.104
-        version: 4.0.104(zod@4.6.6)
+        specifier: ^4.0.133
+        version: 4.0.133(zod@4.6.6)
       '@ai-sdk/groq':
         specifier: ^4.0.69
         version: 4.0.69(zod@4.6.6)
@@ -331,8 +331,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/google@4.0.104':
-    resolution: {integrity: sha512-7wSW1ajTBHPMV0cNeba8g42sZHElmc92yRTh8ZsBjkg9Zbg6hmPaPO1kBirSsJUc4oKe9jlp4+5i/0BfFu8RHA==}
+  '@ai-sdk/google@4.0.133':
+    resolution: {integrity: sha512-CaDwHTJzwNpqmAmw3ioUUonFKXwA9BYGoJTNywSkPQv0X2AaTlnGY+Mxob6XgqtVgYEdM6Mh6Mb4U9e66YW3pg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -2356,10 +2356,10 @@ snapshots:
       '@vercel/oidc': 3.2.0
       zod: 4.6.6
 
-  '@ai-sdk/google@4.0.104(zod@4.6.6)':
+  '@ai-sdk/google@4.0.133(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.33
-      '@ai-sdk/provider-utils': 5.0.67(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/groq@4.0.69(zod@4.6.6)':

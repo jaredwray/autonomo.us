@@ -41,7 +41,7 @@
 	},
 	"dependencies": {
 		"@ai-sdk/anthropic": "^4.0.115",
-		"@ai-sdk/google": "^4.0.104",
+		"@ai-sdk/google": "^4.0.133",
 		"@ai-sdk/groq": "^4.0.69",
 		"@ai-sdk/mistral": "^4.0.71",
 		"@ai-sdk/openai": "^4.0.101",
