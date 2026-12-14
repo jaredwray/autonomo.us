@@ -45,7 +45,7 @@
 		"@ai-sdk/groq": "^4.0.91",
 		"@ai-sdk/mistral": "^4.0.95",
 		"@ai-sdk/openai": "^4.0.130",
-		"@ai-sdk/openai-compatible": "^3.0.12",
+		"@ai-sdk/openai-compatible": "^3.0.100",
 		"@ai-sdk/xai": "^4.0.59",
 		"@autonomo.us/common": "workspace:*",
 		"@fastify/cors": "^11.4.3",

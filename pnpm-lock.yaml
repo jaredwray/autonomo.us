@@ -237,8 +237,8 @@ importers:
         specifier: ^4.0.130
         version: 4.0.130(zod@4.6.6)
       '@ai-sdk/openai-compatible':
-        specifier: ^3.0.12
-        version: 3.0.12(zod@4.6.6)
+        specifier: ^3.0.100
+        version: 3.0.100(zod@4.6.6)
       '@ai-sdk/xai':
         specifier: ^4.0.59
         version: 4.0.59(zod@4.6.6)
@@ -353,8 +353,8 @@ packages:
       livekit-client:
         optional: true
 
-  '@ai-sdk/openai-compatible@3.0.12':
-    resolution: {integrity: sha512-tN9BUb4jUGjqtbRPUsziLxASfogLNICcq/Qrwr55vpnzKvprV6Ukl8ynED2lZaNrAHU5U4zlGnyU/iuYrjQK6g==}
+  '@ai-sdk/openai-compatible@3.0.100':
+    resolution: {integrity: sha512-cPZRe2sRVGM3l6Zhq3D71ye6dpv8EFR86gruEDisVWHPV+Y7BSRZtThXUQURCnqtPvT+qJhjd+cIiZ1Yu2pMlg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -2368,10 +2368,10 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.88(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/openai-compatible@3.0.12(zod@4.6.6)':
+  '@ai-sdk/openai-compatible@3.0.100(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.3
-      '@ai-sdk/provider-utils': 5.0.11(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/openai@4.0.130(zod@4.6.6)':
