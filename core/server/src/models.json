@@ -1,5 +1,5 @@
 {
-	"updated": "2026-12-14T20:50:00.000Z",
+	"updated": "2026-12-14T21:05:00.000Z",
 	"providers": {
 		"anthropic": {
 			"name": "Anthropic",
@@ -1412,6 +1412,15 @@
 			"name": "OpenRouter",
 			"source": "documentation",
 			"models": [
+				{
+					"id": "openai/gpt-6.3-astra",
+					"name": "GPT-6.3 Astra",
+					"released": "2026-12-11",
+					"pricing": {
+						"input": 8,
+						"output": 40
+					}
+				},
 				{
 					"id": "openai/gpt-5.2",
 					"name": "openai/gpt-5.2",
