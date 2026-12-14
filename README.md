@@ -293,7 +293,7 @@ through environment variables:
 
 | Variable | Effect |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | Registers the `anthropic` provider (`ANTHROPIC_MODELS` overrides the advertised list) |
+| `ANTHROPIC_API_KEY` | Registers the `anthropic` provider (`ANTHROPIC_MODELS` overrides the advertised list; default `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) |
 | `GEMINI_API_KEY` | Registers the native Google Gemini adapter as `google`; `GOOGLE_GENERATIVE_AI_API_KEY` is an alias, and `GEMINI_MODELS` overrides the advertised list (default `gemini-2.5-flash`) |
 | `OPENAI_API_KEY` | Native OpenAI adapter using the Responses API; `OPENAI_MODELS` overrides the list |
 | `GROQ_API_KEY` / `MISTRAL_API_KEY` | Native Groq / Mistral adapters; `GROQ_MODELS` / `MISTRAL_MODELS` override the lists |
@@ -1244,7 +1244,7 @@ prices, over a UTC day or a UTC month. Each one says:
 - **Who it applies to:** everyone in the workspace (people, API tokens, and
   agents together), or agents you pick. Picked agents share one budget.
 - **What it covers:** all models, all language models, all video models, one
-  language model (its routable id, such as `anthropic/claude-opus-4-8`), or
+  language model (its routable id, such as `anthropic/claude-opus-5-5`), or
   one video model.
 - **The limit** in US dollars, and whether it resets every day or every month.
   A limit of $0 refuses everything it covers; a limit between $0 and $0.01 is
@@ -1399,7 +1399,7 @@ policy** card or directly over HTTP:
 ```bash
 curl -X PUT http://localhost:3000/v1/$WORKSPACE_ID/failover \
   -H "content-type: application/json" \
-  -d '{"enabled": true, "targets": ["anthropic/claude-sonnet-5", "local/llama3.3"], "timeoutMs": 15000}'
+  -d '{"enabled": true, "targets": ["anthropic/claude-sonnet-5-5", "local/llama3.3"], "timeoutMs": 15000}'
 ```
 
 When enabled, a request whose model errors or exceeds `timeoutMs` is retried

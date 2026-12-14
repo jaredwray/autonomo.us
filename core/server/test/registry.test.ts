@@ -97,12 +97,12 @@ describe("configFromEnv + registryFromConfig", () => {
 			{ name: "ollama", kind: "openai-compatible" },
 		]);
 		const ids = registry.listModels().map((m) => m.id);
-		expect(ids).toContain("anthropic/claude-opus-4-8");
+		expect(ids).toContain("anthropic/claude-opus-5-5");
 		expect(ids).toContain("ollama/llama3.3");
 		expect(ids).toContain("ollama/qwen3");
 
-		const resolved = registry.resolve("anthropic/claude-opus-4-8");
-		expect(resolved.modelId).toBe("claude-opus-4-8");
+		const resolved = registry.resolve("anthropic/claude-opus-5-5");
+		expect(resolved.modelId).toBe("claude-opus-5-5");
 	});
 
 	it("defaults to the claude model catalog", () => {
