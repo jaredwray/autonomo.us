@@ -23,17 +23,20 @@ function add(
 	return server.inject({ method: "POST", url: "/v1/models", payload });
 }
 const response = {
-	id: "test",
-	created: 1,
+	id: "resp_test",
+	object: "response",
 	model: "grok-test",
-	choices: [
+	status: "completed",
+	output: [
 		{
-			index: 0,
-			message: { role: "assistant", content: "Hello" },
-			finish_reason: "stop",
+			type: "message",
+			id: "msg_test",
+			role: "assistant",
+			status: "completed",
+			content: [{ type: "output_text", text: "Hello" }],
 		},
 	],
-	usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+	usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
 };
 
 it("routes duplicate models through independent credentials and only rotates the selected connection", async () => {

@@ -1,5 +1,5 @@
 {
-	"updated": "2026-12-14T21:05:00.000Z",
+	"updated": "2026-12-14T21:20:00.000Z",
 	"providers": {
 		"anthropic": {
 			"name": "Anthropic",
@@ -1275,6 +1275,15 @@
 			"name": "xAI",
 			"source": "models.dev",
 			"models": [
+				{
+					"id": "grok-4.7",
+					"name": "Grok 4.7",
+					"released": "2026-09-21",
+					"pricing": {
+						"input": 2,
+						"output": 6
+					}
+				},
 				{
 					"id": "grok-4.6",
 					"name": "Grok 4.6",

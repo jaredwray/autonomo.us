@@ -186,7 +186,7 @@ export function providerFromConfig(config: ProviderConfig): ModelProvider {
 				name: config.name,
 				kind: config.kind,
 				models: config.models,
-				languageModel: (modelId) => xai.chat(modelId),
+				languageModel: (modelId) => xai.responses(modelId),
 			};
 		}
 		case "anthropic": {

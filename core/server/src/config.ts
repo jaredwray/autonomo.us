@@ -182,7 +182,7 @@ export function configFromEnv(
 			name: "xai",
 			apiKey: env.XAI_API_KEY,
 			baseURL: env.XAI_BASE_URL,
-			models: parseModels(env.XAI_MODELS, ["grok-4"]),
+			models: parseModels(env.XAI_MODELS, ["grok-4.7"]),
 		});
 	}
 

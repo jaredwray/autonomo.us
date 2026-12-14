@@ -52,6 +52,7 @@ describe("cloud adapters and model management", () => {
 					};
 					const response = {
 						id: "resp_test",
+						object: "response",
 						created_at: 1752768000,
 						model: body.model,
 						status: "completed",
@@ -76,6 +77,7 @@ describe("cloud adapters and model management", () => {
 										type: "response.output_text.delta",
 										item_id: "msg_test",
 										output_index: 0,
+										content_index: 0,
 										delta: "Hello from Grok",
 									},
 									{
@@ -259,7 +261,9 @@ describe("cloud adapters and model management", () => {
 					]);
 				} else {
 					expect(received.url).toBe(
-						provider === "openai" ? "/v1/responses" : "/v1/chat/completions",
+						provider === "openai" || provider === "xai"
+							? "/v1/responses"
+							: "/v1/chat/completions",
 					);
 					expect(received.headers.authorization).toBe(
 						"Bearer test-provider-key",
