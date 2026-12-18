@@ -2,7 +2,7 @@
 #   docker build -f core/server/Dockerfile .
 # One image runs the whole product: the Node process serves the API and the
 # dashboard build (core/ux/dist).
-FROM node:26.15.0-alpine@sha256:38eba8855d314daed6a3d27f7070df4e4f9c6e2762a7c625f9212da9fa342f3a AS base
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 # Node 26 no longer bundles Corepack. Verify the exact artifact before extraction
 # or execution; no npm install or lifecycle scripts run in this bootstrap.
 ADD --checksum=sha256:6d6d915f2ff791d251248003ba839842735be525adec278f7058755c51f5ef60 https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz /tmp/corepack.tgz

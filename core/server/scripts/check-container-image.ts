@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 assert.equal(
 	process.versions.node,
-	"26.15.0",
+	"26.15.1",
 	"Unexpected container Node runtime",
 );
 
