@@ -51,7 +51,7 @@
 		"@fastify/cors": "^11.4.3",
 		"ai": "^7.1.1",
 		"cacheable": "^2.5.0",
-		"fastify": "^5.12.8",
+		"fastify": "^5.12.10",
 		"mongodb": "^7.10.0"
 	},
 	"devDependencies": {
