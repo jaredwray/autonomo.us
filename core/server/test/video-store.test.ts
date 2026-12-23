@@ -514,7 +514,7 @@ function job(overrides: Partial<VideoJobRecord> = {}): VideoJobRecord {
 		downloadToken: crypto.randomUUID().replaceAll("-", "").padEnd(43, "x"),
 		hold: null,
 		lastPolledAt: null,
-		expiresAt: new Date(Date.parse(createdAt) + 30 * 86_400_000),
+		expiresAt: new Date(Date.now() + 30 * 86_400_000),
 		...overrides,
 	};
 }
