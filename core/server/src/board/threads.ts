@@ -3,12 +3,14 @@ import {
 	BOARD_THREAD_LIMITS,
 	type BoardActor,
 	type BoardAssigneeRef,
+	type BoardFileRef,
 	type BoardMember,
 	type BoardThread,
 	type BoardThreadMessage,
 	type BoardThreadSummary,
 	type BoardThreads,
 	boardCardNumber,
+	boardMessageText,
 	boardThreadId,
 	boardThreadNumber,
 	boardThreadPreview,
@@ -32,6 +34,16 @@ import {
  * it is in and those on cards assigned to it.
  */
 export type ThreadCaller = BoardCaller & { readsAll: boolean };
+/** What the threads use to send and delete files. */
+export type ThreadFileHooks = {
+	/** Takes the files a message names; `undo` gives them back. */
+	take(
+		caller: ThreadCaller,
+		ids: unknown,
+		place: { cardId: string | null; threadId: string },
+	): Promise<{ files: BoardFileRef[]; undo(): Promise<void> }>;
+	deleteByCard(workspaceId: string, cardId: string): Promise<void>;
+};
 export type ThreadWakeEvent = Extract<
 	AgentWakeEvent,
 	{ type: "thread.mentioned" }
@@ -105,7 +117,7 @@ function settle(thread: StoredThread) {
 		seq: last.seq,
 		at: last.at,
 		by: last.by,
-		preview: boardThreadPreview(last.text),
+		preview: boardThreadPreview(boardMessageText(last)),
 	};
 	thread.paused = agentTurns(thread) >= L.agentTurns;
 	thread.participantKeys = thread.participants.map(actorKey);
@@ -113,6 +125,7 @@ function settle(thread: StoredThread) {
 
 export class BoardThreadsService {
 	private readonly now: () => number;
+	private files?: ThreadFileHooks;
 	constructor(
 		private readonly repository: BoardThreadRepository,
 		private readonly board: Pick<BoardService, "read" | "assignments">,
@@ -120,6 +133,42 @@ export class BoardThreadsService {
 		private readonly options: BoardThreadsOptions = {},
 	) {
 		this.now = options.now ?? Date.now;
+	}
+
+	/** Sets the files. They need this service first, to know who can read. */
+	useFiles(files: ThreadFileHooks) {
+		this.files = files;
+	}
+
+	/** The text of a message. It can be empty if the message has files. */
+	private message(value: unknown, files: unknown, why: string) {
+		return words(
+			value,
+			L.messageLength,
+			"A message",
+			Array.isArray(files) && files.length > 0 ? "" : why,
+		);
+	}
+
+	/**
+	 * Runs `save` with the files that a message names. If the service refuses
+	 * the message, the files wait again. On a different error the message can be
+	 * in the database, so its files stay.
+	 */
+	private async withFiles<T>(
+		caller: ThreadCaller,
+		ids: unknown,
+		place: { cardId: string | null; threadId: string },
+		save: (files: BoardFileRef[]) => Promise<T>,
+	): Promise<T> {
+		if (!this.files) return save([]);
+		const { files, undo } = await this.files.take(caller, ids, place);
+		try {
+			return await save(files);
+		} catch (error) {
+			if (error instanceof ServiceError) await undo();
+			throw error;
+		}
 	}
 
 	private async load(workspaceId: string, id: unknown) {
@@ -155,6 +204,18 @@ export class BoardThreadsService {
 		if (!this.sees(caller, thread, await this.ownCards(caller)))
 			throw notFound();
 		return thread;
+	}
+
+	/** Whether the caller may read a thread, and so the files in it. */
+	async canRead(caller: ThreadCaller, id: string): Promise<boolean> {
+		const number = boardThreadNumber(id);
+		const thread =
+			number === null
+				? null
+				: await this.repository.get(caller.workspaceId, number);
+		return (
+			thread !== null && this.sees(caller, thread, await this.ownCards(caller))
+		);
 	}
 
 	/** Who a message is for, checked against the workspace's directory. */
@@ -383,10 +444,9 @@ export class BoardThreadsService {
 			"A subject",
 			"Give the thread a subject.",
 		);
-		const text = words(
+		const text = this.message(
 			input.text,
-			L.messageLength,
-			"A message",
+			input.files,
 			"Write the thread's first message.",
 		);
 		let cardId: string | null = null;
@@ -425,6 +485,35 @@ export class BoardThreadsService {
 				409,
 			);
 		const number = await this.repository.nextNumber(workspaceId);
+		return this.withFiles(
+			caller,
+			input.files,
+			{ cardId, threadId: boardThreadId(number) },
+			(files) =>
+				this.start(caller, { number, cardId, subject, text, mentions, files }),
+		);
+	}
+
+	/** Keeps a new thread with its first message, and wakes the mentioned agents. */
+	private async start(
+		caller: ThreadCaller,
+		{
+			number,
+			cardId,
+			subject,
+			text,
+			mentions,
+			files,
+		}: {
+			number: number;
+			cardId: string | null;
+			subject: string;
+			text: string;
+			mentions: BoardMember[];
+			files: BoardFileRef[];
+		},
+	): Promise<BoardThread> {
+		const { workspaceId, actor } = caller;
 		const at = iso(this.now());
 		const message: BoardThreadMessage = {
 			seq: 1,
@@ -432,6 +521,7 @@ export class BoardThreadsService {
 			by: actor,
 			text,
 			mentions,
+			...(files.length ? { files } : {}),
 		};
 		const thread: StoredThread = {
 			workspaceId,
@@ -469,7 +559,7 @@ export class BoardThreadsService {
 				},
 			);
 			if (!there) {
-				await this.repository.deleteByCard(workspaceId, cardId);
+				await this.deleteByCard(workspaceId, cardId);
 				throw new ServiceError("No such card on this workspace's board.", 404);
 			}
 		}
@@ -488,12 +578,7 @@ export class BoardThreadsService {
 		id: string,
 		input: PostBoardThreadMessageRequest,
 	): Promise<BoardThread> {
-		const text = words(
-			input?.text,
-			L.messageLength,
-			"A message",
-			"Write a message.",
-		);
+		const text = this.message(input?.text, input?.files, "Write a message.");
 		const replyTo =
 			input.replyTo === undefined || input.replyTo === null
 				? undefined
@@ -504,7 +589,28 @@ export class BoardThreadsService {
 		)
 			throw new ServiceError("replyTo is the seq of a message in the thread.");
 		const mentions = await this.mentions(caller, input.mention);
-		await this.visible(caller, id);
+		const { id: threadId, cardId } = await this.visible(caller, id);
+		return this.withFiles(caller, input.files, { cardId, threadId }, (files) =>
+			this.append(caller, threadId, { text, mentions, replyTo, files }),
+		);
+	}
+
+	/** Adds one message to a thread. It tries again after a conflict. */
+	private async append(
+		caller: ThreadCaller,
+		id: string,
+		{
+			text,
+			mentions,
+			replyTo,
+			files,
+		}: {
+			text: string;
+			mentions: BoardMember[];
+			replyTo: number | undefined;
+			files: BoardFileRef[];
+		},
+	): Promise<BoardThread> {
 		for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
 			const thread = await this.load(caller.workspaceId, id);
 			if (thread.status !== "open")
@@ -531,6 +637,7 @@ export class BoardThreadsService {
 				text,
 				mentions,
 				...(replyTo === undefined ? {} : { replyTo }),
+				...(files.length ? { files } : {}),
 			};
 			thread.messages.push(message);
 			this.join(thread, [caller.actor], mentions, seq);
@@ -685,8 +792,10 @@ export class BoardThreadsService {
 		});
 	}
 
+	/** Deletes a card's threads, and the files on the card and in them. */
 	async deleteByCard(workspaceId: string, cardId: string) {
 		await this.repository.deleteByCard(workspaceId, cardId);
+		await this.files?.deleteByCard(workspaceId, cardId);
 	}
 
 	/** Whether a queued mention still says something true when it is sent. */

@@ -109,7 +109,7 @@ export default {
 			}
 			console.info("gateway.request", {
 				method: request.method,
-				// A video link's token is its only credential.
+				// The token of a video's or a file's link is its only credential.
 				path: redactDownloadUrl(new URL(request.url).pathname),
 				status: response.status,
 				durationMs: Date.now() - started,

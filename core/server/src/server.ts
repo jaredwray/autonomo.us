@@ -23,6 +23,11 @@ import { AccountStore } from "./auth/accounts.js";
 import { AgentTokenStore } from "./auth/agent-tokens.js";
 import { ApiTokenStore } from "./auth/tokens.js";
 import { BOARD_WORK_GRANTS, boardDirectory } from "./board/directory.js";
+import {
+	MemoryBoardFileRepository,
+	MongoBoardFileRepository,
+} from "./board/file-repository.js";
+import { BoardFilesService } from "./board/files.js";
 import { LoopCards } from "./board/loop-cards.js";
 import { boardToolSet } from "./board/mcp.js";
 import {
@@ -92,6 +97,10 @@ import { agentRoutes, oauthSignInRoutes } from "./routes/agents.js";
 import { apiTokenRoutes } from "./routes/api-tokens.js";
 import { authRoutes } from "./routes/auth.js";
 import { boardRoutes } from "./routes/board.js";
+import {
+	boardFileDownloadRoutes,
+	boardFileRoutes,
+} from "./routes/board-files.js";
 import { botRoutes } from "./routes/bots.js";
 import { budgetRoutes } from "./routes/budgets.js";
 import { chatRoutes } from "./routes/chat.js";
@@ -680,6 +689,15 @@ export function createServer(options: CreateServerOptions = {}) {
 		},
 	);
 	board.useThreads(threads);
+	const files = new BoardFilesService(
+		mongo
+			? new MongoBoardFileRepository(mongo)
+			: new MemoryBoardFileRepository(),
+		board,
+		threads,
+		{ now: options.boardNow },
+	);
+	threads.useFiles(files);
 	// A decision asked on a card is an organization case about the card.
 	const asker = ({ workspaceId, actor }: BoardCaller) => ({
 		workspaceId,
@@ -703,7 +721,7 @@ export function createServer(options: CreateServerOptions = {}) {
 	const toolSets = [
 		organizationToolSet(organization),
 		loopsToolSet(loops, assignments, loopsFeature),
-		boardToolSet(board, threads),
+		boardToolSet(board, threads, files),
 		synapseToolSet(synapse, {
 			features: knowledge,
 			// A capture that names a page reads it as `web_fetch` would.
@@ -739,8 +757,8 @@ export function createServer(options: CreateServerOptions = {}) {
 				? false
 				: {
 						redact: ["req.headers.authorization"],
-						// Fastify's own request fields, with a video link's token masked:
-						// the token is the only credential for that video.
+						// Fastify's own request fields, with the token of a video's or a
+						// file's link masked: the token is the only credential for it.
 						serializers: {
 							req: (raw) => {
 								// Fastify hands its own request, with `ip` and `host`.
@@ -897,6 +915,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				feature: loopsFeature,
 			});
 			scoped.register(boardRoutes, { board, threads });
+			scoped.register(boardFileRoutes, { files });
 			scoped.register(botRoutes, { bots, webRequests: botWebRequests });
 			scoped.register(webRoutes, {
 				store: proxies,
@@ -922,6 +941,8 @@ export function createServer(options: CreateServerOptions = {}) {
 	);
 	// A finished video's link: the token in it is the capability.
 	server.register(videoDownloadRoutes, { video });
+	// The link an agent is given to a file on the board works the same way.
+	server.register(boardFileDownloadRoutes, { files });
 	// How an MCP app signs in to an agent without a token to copy.
 	server.register(oauthRoutes, {
 		oauth,

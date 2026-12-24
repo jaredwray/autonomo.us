@@ -166,6 +166,18 @@ export {
 	parseBoardDiff,
 } from "./board-code.js";
 export {
+	BOARD_FILE_LIMITS,
+	type BoardFile,
+	type BoardFileContent,
+	type BoardFileKind,
+	type BoardFileRef,
+	type BoardFiles,
+	boardFileId,
+	boardFileName,
+	boardFileNumber,
+	boardMessageText,
+} from "./board-files.js";
+export {
 	BOT_LIMITS,
 	BOT_WEB_FOLLOW_UPS,
 	BOT_WEB_SCOPES,

@@ -1,3 +1,4 @@
+import { File as NodeFile } from "node:buffer";
 import type { BoardCard } from "@autonomo.us/common";
 import { createServer } from "@autonomo.us/server";
 import {
@@ -708,6 +709,108 @@ describe("threads and loop cards on the board", () => {
 		expect(window.location.hash).toBe(
 			boardCardHash(workspaceId, "B-1", "threads", "T-1"),
 		);
+	});
+
+	it("sends files dropped on a thread, which the agent then reads", async () => {
+		const { agent, card, call, show } = await boot();
+		const scout = await agent("Scout", TALKER);
+		await card("Read the research");
+		await call(scout.secret, "board_thread_open", {
+			card: "B-1",
+			subject: "Where is the research?",
+			text: "Can you share it?",
+		});
+		show("B-1");
+		const dialog = await screen.findByRole("dialog", { name: "Card B-1" });
+		const threads = await cardTab(dialog, "Threads");
+		fireEvent.click(
+			await within(threads).findByRole("link", {
+				name: "Where is the research?",
+			}),
+		);
+		const panel = await within(dialog).findByRole("region", {
+			name: "Thread T-1",
+		});
+		const messages = await within(panel).findByRole("list", {
+			name: "Messages",
+		});
+		// The browser handles a drag of text.
+		expect(
+			fireEvent.dragOver(messages, { dataTransfer: { types: ["text/plain"] } }),
+		).toBe(true);
+		// Node sends these, and it does not know the File of jsdom.
+		const files = [
+			new NodeFile(["# Findings"], "findings.md", { type: "text/markdown" }),
+			new NodeFile(["Left out"], "wrong.txt", { type: "text/plain" }),
+			new NodeFile([""], "empty.txt"),
+		];
+		const dataTransfer = { types: ["Files"], files, items: [] };
+		expect(fireEvent.dragOver(messages, { dataTransfer })).toBe(false);
+		await within(panel).findByText("Drop files to add them to your message");
+		fireEvent.drop(messages, { dataTransfer });
+		const adding = within(panel).getByRole("list", { name: "Files to add" });
+		await within(adding).findByText("This file is empty.");
+		await waitFor(() =>
+			expect(within(adding).queryByText("Uploading…")).toBeNull(),
+		);
+		fireEvent.click(
+			within(adding).getByRole("button", { name: "Remove wrong.txt" }),
+		);
+		// Send the file with no text.
+		fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
+		await within(messages).findByRole("button", {
+			name: "Download findings.md",
+		});
+		await waitFor(() =>
+			expect(within(panel).queryByText("empty.txt")).toBeNull(),
+		);
+
+		const thread = await call<{
+			messages: { files?: { id: string; name: string }[] }[];
+		}>(scout.secret, "board_thread_read", { thread: "T-1", after: 1 });
+		const sent = thread.messages[0].files ?? [];
+		expect(sent.map((file) => file.name)).toEqual(["findings.md"]);
+		const read = await call<{ text: string }>(scout.secret, "board_file_read", {
+			file: sent[0].id,
+		});
+		expect(read.text).toBe("# Findings");
+	});
+
+	it("adds files dropped on a card to it, and removes one", async () => {
+		const { agent, card, call, show } = await boot();
+		const scout = await agent("Scout");
+		await card("Read the research", {
+			assignee: { kind: "agent", id: scout.id },
+		});
+		show("B-1");
+		const dialog = await screen.findByRole("dialog", { name: "Card B-1" });
+		const threads = await cardTab(dialog, "Threads");
+		// After a drop on a different tab, the card shows the tab with the files.
+		fireEvent.drop(threads, {
+			dataTransfer: {
+				types: ["Files"],
+				files: [
+					new NodeFile(["one"], "one.md"),
+					new NodeFile(["two"], "two.md"),
+				],
+				items: [],
+			},
+		});
+		const list = await within(dialog).findByRole("list", {
+			name: "Files on B-1",
+		});
+		await within(list).findByRole("button", { name: "Download one.md" });
+		await within(list).findByRole("button", { name: "Download two.md" });
+		fireEvent.click(
+			within(list).getByRole("button", { name: "Remove one.md" }),
+		);
+		await waitFor(() => expect(within(list).queryByText("one.md")).toBeNull());
+		const read = await call<{ files: { name: string }[] }>(
+			scout.secret,
+			"board_read",
+			{ card: "B-1" },
+		);
+		expect(read.files.map((file) => file.name)).toEqual(["two.md"]);
 	});
 
 	it("says when agents wait for a person, and lets a person continue", async () => {

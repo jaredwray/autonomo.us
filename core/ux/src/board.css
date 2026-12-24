@@ -361,6 +361,32 @@
 .board-notify-option:has(input:disabled) { color: var(--text-muted); cursor: default; }
 .board-thread-new { margin-top: 8px; }
 
+/* The files on a card, in a message, and in an upload list. */
+.board-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
+/* This must be stronger than the rule that makes each message row a grid. */
+.board-files > li.board-file { display: flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface-1); }
+.board-files > li.board-file > svg { flex: none; width: 18px; height: 18px; color: var(--text-secondary); }
+.board-files > li.board-file.failed { border-color: var(--status-critical); }
+.board-file.failed .board-file-facts { color: var(--status-critical); }
+.board-file-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.board-file-name { max-width: min(320px, 100%); padding: 0; overflow: hidden; color: var(--text-primary); font: inherit; font-weight: 500; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.board-file-facts { color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.board-file-facts a { color: inherit; }
+.board-file .icon-button { flex: none; margin-left: auto; padding: 4px; border-color: transparent; background: transparent; }
+.board-file .icon-button svg { width: 14px; height: 14px; }
+.board-file-picture { flex: none; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: 6px; background: color-mix(in srgb, var(--text-primary) 6%, transparent); color: var(--text-secondary); }
+.board-file-picture img { width: 100%; height: 100%; object-fit: cover; }
+.board-file-picture svg { width: 18px; height: 18px; }
+.board-files-problem { margin: 6px 0 0; color: var(--status-critical); font-size: 12px; }
+.board-files-problem:empty { display: none; }
+.board-card-files .board-files { flex-direction: column; }
+.board-files-empty { margin: 8px 0 0; padding: 18px; border: 1px dashed var(--hairline); border-radius: 10px; text-align: center; }
+.board-compose .board-files, .board-compose .board-files-problem { margin: 0 4px 8px; }
+.board-thread-new { position: relative; }
+.board-drop-hint { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--series-1); border-radius: 12px; background: color-mix(in srgb, var(--page) 82%, transparent); pointer-events: none; }
+.board-drop-hint span { display: inline-flex; align-items: center; gap: 9px; padding: 12px 18px; border-radius: 10px; background: var(--surface-1); box-shadow: 0 10px 30px -14px color-mix(in srgb, var(--text-primary) 50%, transparent); font-size: 14px; font-weight: 600; }
+.board-drop-hint svg { width: 18px; height: 18px; color: var(--series-1); }
+
 @keyframes board-rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes board-slide { from { opacity: 0; transform: translateX(var(--shift, 22px)); } }
 @keyframes board-push { from { opacity: 0; transform: translateX(44px); } }

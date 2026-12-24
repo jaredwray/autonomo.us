@@ -3,6 +3,7 @@ import {
 	type AskBoardCardDecisionRequest,
 	BOARD_CARD_KINDS,
 	BOARD_COLUMN_ORDER,
+	BOARD_FILE_LIMITS,
 	BOARD_LIMITS,
 	BOARD_THREAD_LIMITS,
 	type CreateBoardCardRequest,
@@ -67,9 +68,15 @@ const mention = {
 	maxItems: BOARD_THREAD_LIMITS.mentions * 2,
 	items: ref,
 };
+/** Ids of files that the sender added. */
+const files = {
+	type: "array",
+	maxItems: BOARD_FILE_LIMITS.perMessage,
+	items: { type: "string", maxLength: 12 },
+};
 
 /** The board is for people in the dashboard: no API token holds its actions. */
-const caller = (request: FastifyRequest): BoardCaller => {
+export const caller = (request: FastifyRequest): BoardCaller => {
 	const member = signedInMember(request);
 	const workspace = requestWorkspace(request);
 	return {
@@ -290,6 +297,7 @@ export async function boardRoutes(
 						text: text(BOARD_THREAD_LIMITS.messageLength * 2),
 						card: { type: "string", maxLength: 12 },
 						mention,
+						files,
 					},
 					["subject", "text"],
 				),
@@ -314,6 +322,7 @@ export async function boardRoutes(
 						text: text(BOARD_THREAD_LIMITS.messageLength * 2),
 						mention,
 						replyTo: { type: "integer", minimum: 1 },
+						files,
 					},
 					["text"],
 				),
