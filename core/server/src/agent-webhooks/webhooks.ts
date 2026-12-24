@@ -243,6 +243,8 @@ function resultError(result: PostResult): string | null {
 	}
 }
 
+/** The settings of a webhook that the log shows for a delivery. */
+type LogTarget = Pick<StoredAgentWebhook, "url" | "signatureStyle">;
 /** What became of one attempt, and what the log needs to say about it. */
 type Attempted = {
 	outcome: Outcome;
@@ -250,6 +252,8 @@ type Attempted = {
 	withheld: Map<AgentWakeEvent, AgentWebhookWithheld>;
 	/** The POST, when one went out. */
 	post: AgentWebhookAttempt | null;
+	/** Where it went, and how it was signed: the settings can change meanwhile. */
+	target: LogTarget;
 };
 
 /**
@@ -455,6 +459,7 @@ export class AgentWebhooks {
 		row: Pick<DeliveryRecord, "status" | "events"> &
 			Partial<Pick<DeliveryRecord, "kind" | "reason" | "nextAttemptAt">>,
 		attempt: AgentWebhookAttempt | null,
+		target: LogTarget = webhook,
 	): Promise<void> {
 		return this.logging(() =>
 			this.deliveryLog.record(
@@ -468,8 +473,8 @@ export class AgentWebhooks {
 					createdAt: delivery.createdAt,
 					updatedAt: this.at(),
 					// The path can carry a secret, so only the host is kept.
-					host: new URL(webhook.url).host,
-					signatureStyle: agentWebhookSignatureStyle(webhook.signatureStyle),
+					host: new URL(target.url).host,
+					signatureStyle: agentWebhookSignatureStyle(target.signatureStyle),
 					omitted: delivery.omitted,
 					...row,
 				},
@@ -849,7 +854,7 @@ export class AgentWebhooks {
 	private async recordAttempt(
 		webhook: StoredAgentWebhook,
 		delivery: StoredDelivery,
-		{ outcome, withheld, post }: Attempted,
+		{ outcome, withheld, post, target }: Attempted,
 	) {
 		// Nothing was sent, and the delivery is still due or was called off.
 		if (outcome.kind === "released") return;
@@ -880,6 +885,7 @@ export class AgentWebhooks {
 							: { status: "failed" }),
 			},
 			post,
+			target,
 		);
 	}
 
@@ -935,10 +941,12 @@ export class AgentWebhooks {
 		leaseId: string,
 	): Promise<Attempted> {
 		const withheld: Attempted["withheld"] = new Map();
+		let target: LogTarget = webhook;
 		const unsent = (outcome: Outcome): Attempted => ({
 			outcome,
 			withheld,
 			post: null,
+			target,
 		});
 		const own =
 			agent &&
@@ -979,7 +987,8 @@ export class AgentWebhooks {
 						this.options.repository.get(webhook.workspaceId, webhook.agentId),
 						this.options.agents.find(webhook.agentId),
 					]);
-					return now?.status === "active" &&
+					const ready =
+						now?.status === "active" &&
 						current?.status === "active" &&
 						current.leaseId === leaseId &&
 						(
@@ -989,8 +998,10 @@ export class AgentWebhooks {
 								),
 							)
 						).every((reason) => reason === null)
-						? current
-						: null;
+							? current
+							: null;
+					if (ready) target = ready;
+					return ready;
 				},
 			);
 			if (
@@ -1002,6 +1013,7 @@ export class AgentWebhooks {
 			const ended = (outcome: Outcome): Attempted => ({
 				outcome,
 				withheld,
+				target,
 				post: {
 					at: startedAt,
 					status: result.status,

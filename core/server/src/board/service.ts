@@ -76,7 +76,7 @@ export type BoardThreadHooks = {
 	): Promise<{ open: number; unread: number; perCard: Map<string, number> }>;
 	deleteByCard(
 		workspaceId: string,
-		cardId: string,
+		card: { id: string; assignee: BoardMember | null },
 		by: BoardActor,
 	): Promise<void>;
 };
@@ -1738,7 +1738,7 @@ export class BoardService {
 			);
 		if (!(await this.repository.delete(workspaceId, card.number)))
 			throw notFound();
-		await this.threads?.deleteByCard(workspaceId, card.id, actor);
+		await this.threads?.deleteByCard(workspaceId, card, actor);
 		await this.report(
 			{ ...card, updatedAt: iso(this.now()) },
 			["deleted"],

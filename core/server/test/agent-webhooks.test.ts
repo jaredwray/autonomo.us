@@ -39,6 +39,7 @@ type Answer = number | WebhookResponse;
 function receiver() {
 	const received: Received[] = [];
 	const answers: Answer[] = [];
+	let during: (() => Promise<unknown>) | undefined;
 	const transport: WebhookTransport = Object.assign(
 		async (request: WebhookRequest): Promise<WebhookResponse> => {
 			received.push({
@@ -47,6 +48,9 @@ function receiver() {
 				raw: request.body,
 				body: JSON.parse(request.body) as AgentWakePayload,
 			});
+			const work = during;
+			during = undefined;
+			await work?.();
 			const answer = answers.shift() ?? 200;
 			return typeof answer === "number"
 				? { status: answer, retryAfter: null }
@@ -59,6 +63,10 @@ function receiver() {
 		received,
 		/** Queues the statuses the next POSTs get. */
 		answer: (...next: Answer[]) => answers.push(...next),
+		/** Runs `work` while the next POST waits for its answer. */
+		during: (work: () => Promise<unknown>) => {
+			during = work;
+		},
 		for: (url: string) => received.filter((post) => post.url === url),
 	};
 }
@@ -708,6 +716,26 @@ describe("the delivery log", () => {
 		expect(await log()).toEqual([]);
 		await api.hook(scout.id, { url: "https://hooks.example.com/new" });
 		expect(await log()).toEqual([]);
+	});
+
+	it("names the host and signature a POST had, not those saved while it was out", async () => {
+		const api = await logged({}, { signatureStyle: "github" });
+		const { ok, hooks, settle, scout, log } = api;
+		hooks.during(() =>
+			ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
+				body: { url: "https://new.example.com/x", signatureStyle: "stripe" },
+			}),
+		);
+		await decide(api, scout.secret, "Moving house");
+		await settle();
+		expect(hooks.received[0].url).toContain("hooks.example.com");
+		expect(await log()).toMatchObject([
+			{
+				status: "delivered",
+				host: "hooks.example.com",
+				signatureStyle: "github",
+			},
+		]);
 	});
 
 	it("shows a delivery that waits for its retry, and one a pause called off", async () => {

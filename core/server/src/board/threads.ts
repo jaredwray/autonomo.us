@@ -280,21 +280,24 @@ export class BoardThreadsService {
 	 * Reports a change to the agents in the thread and the one that has its
 	 * card, mentioned or not, and to those that follow the whole board.
 	 * `mentions`: whom the change mentioned, who were told of that already.
+	 * `assignee`: who had the card, for a card that is not there to ask.
 	 */
 	private async report(
 		thread: StoredThreadSummary,
 		change: AgentWakeThreadChange,
 		by: BoardActor,
 		mentions: BoardMember[] = [],
+		assignee?: BoardMember | null,
 	) {
 		const { changed } = this.options;
 		if (!changed) return;
 		const { workspaceId, number, cardId } = thread;
-		const assignee = cardId
-			? await this.board.assigneeOf(workspaceId, cardId).catch(() => null)
-			: null;
+		const holder =
+			assignee === undefined && cardId
+				? await this.board.assigneeOf(workspaceId, cardId).catch(() => null)
+				: assignee;
 		const agents = new Set(
-			[...thread.participants, ...(assignee ? [assignee] : [])]
+			[...thread.participants, ...(holder ? [holder] : [])]
 				.filter((member) => member.kind === "agent")
 				.map((member) => member.id),
 		);
@@ -749,18 +752,27 @@ export class BoardThreadsService {
 	}
 
 	/** Deletes a card's threads with the card, which `by` deleted. */
-	async deleteByCard(workspaceId: string, cardId: string, by: BoardActor) {
+	async deleteByCard(
+		workspaceId: string,
+		card: { id: string; assignee: BoardMember | null },
+		by: BoardActor,
+	) {
 		// Only who is told depends on this: the threads go either way.
 		const threads = await this.repository
-			.list(workspaceId, { cardId })
+			.list(workspaceId, { cardId: card.id }, null)
 			.catch(() => []);
-		await this.repository.deleteByCard(workspaceId, cardId);
+		await this.repository.deleteByCard(workspaceId, card.id);
 		const updatedAt = iso(this.now());
-		await Promise.all(
-			threads.map((thread) =>
-				this.report({ ...thread, updatedAt }, "deleted", by),
-			),
-		);
+		// One at a time: each report changes the queues of the same webhooks, and
+		// many at once would give up on some of them.
+		for (const thread of threads)
+			await this.report(
+				{ ...thread, updatedAt },
+				"deleted",
+				by,
+				[],
+				card.assignee,
+			);
 	}
 
 	/** Whether a queued notice still says something true when it is sent. */

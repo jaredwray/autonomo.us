@@ -328,12 +328,17 @@ describe("board threads", () => {
 				`Scout thread.changed ${change} own`,
 			]);
 		}
-		// The threads go with their card. The agents in them hear of both.
+		// The threads go with their card. The agents in them hear of it, and so
+		// does the one that had the card, for a thread it was never in.
+		await openThread({ subject: "Aside", text: "x", card: own.id });
+		await woken();
 		await ok("DELETE", `${base}/cards/${own.id}`, {}, 204);
 		expect(await told()).toEqual([
 			"Captain card.changed board",
 			"Captain thread.changed deleted board",
+			"Captain thread.changed deleted board",
 			"Follower card.changed board",
+			"Scout thread.changed deleted own",
 			"Scout thread.changed deleted own",
 		]);
 		// A thread that does not concern it is not its news.
