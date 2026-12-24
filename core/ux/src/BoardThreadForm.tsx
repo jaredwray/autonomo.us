@@ -92,7 +92,7 @@ export function NewThreadForm({
 					onChange={(event) => setText(event.target.value)}
 					onPaste={uploads.paste}
 				/>
-				<UploadList uploads={uploads} />
+				<UploadList uploads={uploads} disabled={busy} />
 				<div>
 					<AttachButton disabled={busy} onFiles={uploads.add} />
 				</div>

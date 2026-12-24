@@ -69,7 +69,11 @@ export interface BoardFileRepository {
 	): Promise<boolean>;
 	/** The file a link opens at `now`, or null. */
 	byLink(token: string, now: Date): Promise<StoredFile | null>;
-	delete(workspaceId: string, number: number): Promise<void>;
+	/**
+	 * Deletes a file that is not in a message. Returns false if a message has
+	 * it, or if there is no such file.
+	 */
+	delete(workspaceId: string, number: number): Promise<boolean>;
 	/** Deletes a card's files and those of its threads. */
 	deleteByCard(workspaceId: string, cardId: string): Promise<void>;
 }
@@ -185,7 +189,9 @@ export class MemoryBoardFileRepository implements BoardFileRepository {
 		return null;
 	}
 	async delete(workspaceId: string, number: number) {
-		this.files.delete(key(workspaceId, number));
+		const id = key(workspaceId, number);
+		if (this.files.get(id)?.file.threadId !== null) return false;
+		return this.files.delete(id);
 	}
 	async deleteByCard(workspaceId: string, cardId: string) {
 		for (const file of this.in(workspaceId))
@@ -352,7 +358,11 @@ export class MongoBoardFileRepository implements BoardFileRepository {
 		);
 	}
 	async delete(workspaceId: string, number: number) {
-		await this.files().deleteOne(this.one(workspaceId, number));
+		const result = await this.files().deleteOne({
+			...this.one(workspaceId, number),
+			threadId: { $eq: null },
+		});
+		return result.deletedCount === 1;
 	}
 	async deleteByCard(workspaceId: string, cardId: string) {
 		await this.files().deleteMany({

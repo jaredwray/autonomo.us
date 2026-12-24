@@ -8,6 +8,8 @@ import {
 	type BoardThreads,
 } from "@autonomo.us/common";
 import { afterEach, describe, expect, it } from "vitest";
+import { MemoryBoardFileRepository } from "../src/board/file-repository.js";
+import { BoardFilesService, type FileCaller } from "../src/board/files.js";
 import { startChannels, type ToolResult } from "./channel-helpers.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -325,6 +327,49 @@ describe("board files", () => {
 			expect((await call("GET", `${base}/files/${id}/content`)).status).toBe(
 				404,
 			);
+	});
+
+	it("keeps a card within its limit when uploads come at the same time", async () => {
+		// Each upload waits here, after the first check, until all are here.
+		let waiting = 0;
+		let release = () => {};
+		const together = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const uploads = BOARD_FILE_LIMITS.perCard + 2;
+		class Overlapped extends MemoryBoardFileRepository {
+			async nextNumber(workspaceId: string) {
+				if (++waiting === uploads) release();
+				await together;
+				return super.nextNumber(workspaceId);
+			}
+		}
+		const files = new BoardFilesService(
+			new Overlapped(),
+			{ read: async () => ({ id: "B-1" }) as BoardCard },
+			{ canRead: async () => true },
+		);
+		const caller: FileCaller = {
+			workspaceId: "w1",
+			actor: { kind: "user", id: "u1", name: "Founder" },
+			admin: false,
+			readsAll: true,
+			cards: true,
+			talks: true,
+		};
+		const results = await Promise.allSettled(
+			Array.from({ length: uploads }, (_, n) =>
+				files.add(caller, { name: `${n}.txt`, card: "B-1" }, Buffer.from("a")),
+			),
+		);
+		const kept = (await files.ofCard(caller, "B-1")).files;
+		expect(kept.length).toBeLessThanOrEqual(BOARD_FILE_LIMITS.perCard);
+		// The card has the files that the server accepted, and no other file.
+		expect(kept.map((file) => file.id).sort()).toEqual(
+			results
+				.flatMap((r) => (r.status === "fulfilled" ? [r.value.id] : []))
+				.sort(),
+		);
 	});
 
 	it("refuses a file that is empty, too large, unnamed, or for no card", async () => {

@@ -157,6 +157,29 @@ export class BoardFilesService {
 		);
 	}
 
+	/** Refuses when `files` more files of `bytes` in total do not fit. */
+	private async room(
+		workspaceId: string,
+		cardId: string | null,
+		files: number,
+		bytes: number,
+	) {
+		if (
+			cardId &&
+			(await this.repository.countOnCard(workspaceId, cardId)) + files >
+				L.perCard
+		)
+			throw new ServiceError(
+				`A card has at most ${L.perCard} files. Remove some first.`,
+				409,
+			);
+		if ((await this.repository.bytes(workspaceId)) + bytes > L.workspaceBytes)
+			throw new ServiceError(
+				`This workspace's board keeps at most ${megabytes(L.workspaceBytes)} of files. Remove files from cards, or delete cards, first.`,
+				409,
+			);
+	}
+
 	/**
 	 * Keeps a file. With `card`, the file is on the card. Without it, the file
 	 * waits for a message.
@@ -175,22 +198,7 @@ export class BoardFilesService {
 		const cardId = input.card
 			? (await this.board.read(caller, input.card)).id
 			: null;
-		if (
-			cardId &&
-			(await this.repository.countOnCard(workspaceId, cardId)) >= L.perCard
-		)
-			throw new ServiceError(
-				`A card has at most ${L.perCard} files. Remove some first.`,
-				409,
-			);
-		if (
-			(await this.repository.bytes(workspaceId)) + data.length >
-			L.workspaceBytes
-		)
-			throw new ServiceError(
-				`This workspace's board keeps at most ${megabytes(L.workspaceBytes)} of files. Remove files from cards, or delete cards, first.`,
-				409,
-			);
+		await this.room(workspaceId, cardId, 1, data.length);
 		const number = await this.repository.nextNumber(workspaceId);
 		const file: StoredFile = {
 			workspaceId,
@@ -206,10 +214,15 @@ export class BoardFilesService {
 			...(cardId ? {} : { expiresAt: this.pendingUntil() }),
 		};
 		await this.repository.insert(file, data);
-		// A person can delete the card and its files before this insert.
-		if (cardId && !(await this.reads(caller, cardId))) {
+		try {
+			// Other uploads can add files between the first check and this insert.
+			await this.room(workspaceId, cardId, 0, 0);
+			// A person can delete the card and its files before this insert.
+			if (cardId && !(await this.reads(caller, cardId)))
+				throw new ServiceError("No such card on this workspace's board.", 404);
+		} catch (error) {
 			await this.repository.delete(workspaceId, number);
-			throw new ServiceError("No such card on this workspace's board.", 404);
+			throw error;
 		}
 		return fileOf(file);
 	}
@@ -383,17 +396,27 @@ export class BoardFilesService {
 	 */
 	async remove(caller: FileCaller, id: string) {
 		const file = await this.visible(caller, id);
-		if (file.threadId)
-			throw new ServiceError(
+		const sent = () =>
+			new ServiceError(
 				"This file was sent with a message. It is deleted with the thread's card.",
 				409,
 			);
+		if (file.threadId) throw sent();
 		if (!caller.admin && !same(file.by, caller.actor))
 			throw new ServiceError(
 				"The person who added a file, or a workspace admin, removes it.",
 				403,
 			);
-		await this.repository.delete(caller.workspaceId, file.number);
+		// A message can take the file after the read above.
+		if (
+			!(await this.repository.delete(caller.workspaceId, file.number)) &&
+			(await this.repository.get(
+				caller.workspaceId,
+				file.number,
+				new Date(this.now()),
+			))
+		)
+			throw sent();
 	}
 
 	async deleteByCard(workspaceId: string, cardId: string) {

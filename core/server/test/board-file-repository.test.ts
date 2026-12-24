@@ -99,12 +99,17 @@ describe.each(backends)("the file repository on %s", (_name, make, run) => {
 		expect([...taken].sort()).toEqual([0, 1]);
 		const [won, lost] = taken[0] ? ["one", "two"] : ["two", "one"];
 		await repository.release(workspace, lost, later(60));
+		// A delete that comes after the claim does not take the file away.
+		expect(await repository.delete(workspace, 1)).toBe(false);
 		expect(await repository.get(workspace, 1, now)).toMatchObject(place);
 		await repository.release(workspace, won, later(60));
 		expect(await repository.get(workspace, 1, now)).toEqual(
 			file(workspace, 1, waiting),
 		);
 		expect(await claim([1, 2], "three")).toBe(2);
+		await repository.insert(file(workspace, 4, waiting), data);
+		expect(await repository.delete(workspace, 4)).toBe(true);
+		expect(await claim([4], "late")).toBe(0);
 		// A claim does not take an expired file. A file in a message stays.
 		await repository.insert(file(workspace, 3, waiting), data);
 		expect(await claim([3], "four", founder, later(60))).toBe(0);

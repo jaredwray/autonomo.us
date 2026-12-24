@@ -275,7 +275,14 @@ export function useUploads({
 export type Uploads = ReturnType<typeof useUploads>;
 
 /** The files that a person adds: the status of each, and a remove button. */
-export function UploadList({ uploads }: { uploads: Uploads }) {
+export function UploadList({
+	uploads,
+	disabled,
+}: {
+	uploads: Uploads;
+	/** True while the message with these files is on its way. */
+	disabled?: boolean;
+}) {
 	return (
 		<>
 			{uploads.uploads.length > 0 && (
@@ -297,6 +304,7 @@ export function UploadList({ uploads }: { uploads: Uploads }) {
 								type="button"
 								className="icon-button"
 								aria-label={`Remove ${upload.name}`}
+								disabled={disabled}
 								onClick={() => uploads.remove(upload)}
 							>
 								<Icon name="close" />

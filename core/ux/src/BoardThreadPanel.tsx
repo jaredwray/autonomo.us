@@ -447,7 +447,7 @@ function ThreadComposer({
 						}
 					}}
 				/>
-				<UploadList uploads={uploads} />
+				<UploadList uploads={uploads} disabled={busy} />
 			</div>
 			<div className="board-compose-foot">
 				<AttachButton disabled={busy} onFiles={uploads.add} />
