@@ -415,16 +415,21 @@ function ThreadComposer({
 					id={`${id}-message`}
 					rows={3}
 					required
+					// The box clears after a send, so it takes no new text until then.
+					readOnly={busy}
+					enterKeyHint="send"
 					placeholder="Write a message…"
 					maxLength={BOARD_THREAD_LIMITS.messageLength}
 					value={text}
 					onChange={(event) => setText(event.target.value)}
 					onKeyDown={(event) => {
-						// Enter alone is a new line: a message is sent on purpose.
-						if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-							event.preventDefault();
-							event.currentTarget.form?.requestSubmit();
-						}
+						// Enter sends the message. Shift+Enter starts a new line.
+						if (event.key !== "Enter" || event.shiftKey) return;
+						// An input method uses Enter to accept its text. Safari reports
+						// that key after the composition ends, with key code 229.
+						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+						event.preventDefault();
+						event.currentTarget.form?.requestSubmit();
 					}}
 				/>
 			</div>

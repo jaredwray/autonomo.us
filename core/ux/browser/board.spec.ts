@@ -160,11 +160,22 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 			})
 			.toBe("0,0,900");
 		const message = inCard.getByLabel("Message", { exact: true });
-		await message.fill("The production line, under contingency.");
-		await message.press("ControlOrMeta+Enter");
-		await expect(
-			inCard.getByRole("list", { name: "Messages" }).getByRole("listitem"),
-		).toHaveCount(2);
+		// Shift+Enter starts a new line, and Enter sends the message.
+		await message.fill("The production line,");
+		await message.press("Shift+Enter");
+		await message.pressSequentially("under contingency.");
+		await expect(message).toHaveValue(
+			"The production line,\nunder contingency.",
+		);
+		await message.press("Enter");
+		const messages = inCard
+			.getByRole("list", { name: "Messages" })
+			.getByRole("listitem");
+		await expect(messages).toHaveCount(2);
+		await expect(messages.last()).toContainText(
+			"The production line,\nunder contingency.",
+			{ useInnerText: true },
+		);
 		await expect(message).toHaveValue("");
 		// Escape leaves the thread for its card, and the card for the board.
 		await page.keyboard.press("Escape");

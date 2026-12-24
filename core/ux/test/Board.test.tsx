@@ -1075,6 +1075,11 @@ describe("threads and decisions on every card", () => {
 		const message = within(thread).getByLabelText("Message");
 		await waitFor(() => expect(document.activeElement).toBe(message));
 		fireEvent.change(message, { target: { value: "The link flow." } });
+		// Enter that accepts an input method's text does not send the message.
+		for (const accept of [{ isComposing: true }, { keyCode: 229 }])
+			expect(fireEvent.keyDown(message, { key: "Enter", ...accept })).toBe(
+				true,
+			);
 		fireEvent.click(within(thread).getByRole("button", { name: "Send" }));
 		const sent = (await within(messages).findByText("The link flow.")).closest(
 			"li",
