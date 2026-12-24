@@ -468,7 +468,7 @@ export type BoardThreadMessage = {
 	at: string;
 	by: BoardActor;
 	text: string;
-	/** Who the message is for. Only these are woken. */
+	/** Who the message is for. */
 	mentions: BoardMember[];
 	/** The seq this answers, for display. */
 	replyTo?: number;

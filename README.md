@@ -586,9 +586,12 @@ To wake a [Claude Code routine](https://code.claude.com/docs/en/routines):
 
 What wakes the agent, chosen per webhook. Events come from across the app, in
 groups; the dashboard lists them by area, and the API names each group by its
-id. A new webhook starts with **Proposal decisions**. The rest report
-changes around it and are off until chosen, since each POST may start a paid
-run.
+id. A new webhook starts with the groups that ask the agent to act and the
+groups that report each change to its cards and threads: `organization`,
+`board`, `card-changes`, `threads`, `thread-changes`, and `proposals`. The
+other groups are off until chosen, since each POST may start a paid run. A
+webhook keeps the groups that it has. The agent's page names the default groups
+that a webhook does not have, and the grants that the agent does not have.
 
 | Area | Group (`events` id) | Event types | Sent when |
 | --- | --- | --- | --- |
@@ -598,7 +601,10 @@ run.
 | This agent | Agent settings (`agent`) | `agent.updated`, `agent.permissions_changed`, `agent.token_rolled` | A workspace admin renames the agent, changes its description or grants, or rolls its token. |
 | This agent | App sign-ins (`connections`) | `agent.app_connected`, `agent.app_disconnected` | An app signs in to the agent with OAuth, or is disconnected from it. |
 | Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.decided`, `card.returned` | Someone gives the agent a card, a loop step is ready for it, a person answers the question it asked on one, a decision asked on one is made, or a person sends its card back to To do or Working. Only agents with the `mcp:read`, `mcp:call`, and `board:act` grants are woken. See [Board](docs/BOARD.md). |
+| Workspace | Every change to its cards (`card-changes`) | `card.changed` | Someone else changes a card assigned to the agent, or deletes it. `changes` lists what changed: text, assignee, column, notes, decisions, pull request, or diff. An agent that loses a card hears only that. Needs the same grants as `board`. |
 | Workspace | Board threads (`threads`) | `thread.mentioned` | Someone mentions the agent in a board thread. The event carries no message text. Only agents with the `mcp:read`, `mcp:call`, and `board:talk` grants are woken. |
+| Workspace | Every change to its threads (`thread-changes`) | `thread.changed` | Someone else opens, writes in, resolves, reopens, continues, or deletes a thread. The agent is in the thread, or the thread is on its card. Needs the same grants as `threads`. |
+| Workspace | The whole board (`board-changes`) | `card.changed`, `thread.changed` | Someone else changes any card or thread on the workspace's board. Needs the `mcp:read`, `mcp:call`, and `board:read` grants. Threads also need `board:talk`. |
 | Workspace | Models (`models`) | `models.changed` | A model or connection is added, or a save changes routing or failover (`change` says which). Only agents with the `models:chat` grant are woken. |
 | Workspace | Web access (`web`) | `web.changed` | The web policy or a proxy changes. Only agents with the `web:fetch` grant are woken. |
 
@@ -606,13 +612,23 @@ An agent hears only what its own credential could read over MCP, or what
 happened to the agent itself: its workspace's shared Synapse and its own
 grants. Changes to notes, models, and web access therefore reach only
 an agent that holds both `mcp:read` and `mcp:call`, whatever its webhook
-chose. The grants are checked when the event happens and again when its POST
-is made up, so grants taken away in between take the waiting events with
+chose. The grants are checked when the event happens and again before each
+attempt to send it, so grants taken away in between take the waiting events with
 them; **Agent settings** and **App sign-ins** are about the agent and reach
 it with any grants, and proposal decisions are sent as they always were. It
 is never woken by its own doing, including a note in its own space. An import
 is one event however many notes it brings, and the notes Synapse writes for
 itself (category notes, links rewritten by a rename) are not reported.
+
+Two rules decide if an event goes to an agent. The gateway applies both rules
+before each attempt:
+
+1. **Grants (role).** The agent must have each grant that the group needs.
+2. **Relation (attribute).** The event must still be true for this agent. For
+   example, the card is still its card, or it did not read the message yet.
+
+One change gives an agent one event. If the change also asks the agent to act,
+as `card.assigned` does, the agent gets only that event.
 
 Each POST is a notice. It says what happened and where, with names and
 titles, and holds no message text or note body: the agent reads those over MCP
@@ -687,7 +703,7 @@ Delivery:
   opens it, with every event since, up to 50; any more are counted in
   `omitted`. A bulk approval of many proposals wakes the agent about once.
   When the 50 are full, an event that asks something of the agent takes the
-  place of the oldest note change.
+  place of the oldest change to a note, card, or thread.
 - **Retries.** An answer other than `2xx` is tried 5 times, after 10 seconds,
   1 minute, 5 minutes, and 30 minutes, with the same `webhook-id` and body.
   Events that arrive meanwhile go in the next POST. A `429` waits as its
@@ -704,6 +720,11 @@ Delivery:
   never shown again; the page lists only header names and the secret's first
   characters. Changes go in the agent's history with the host only, since a
   URL path can carry a secret. Revoking the agent deletes its webhook.
+- **Delivery log.** **Recent deliveries** on the agent's page shows the last 200
+  POSTs, tests included, for 30 days. Each has a status: `delivered`,
+  `retrying`, `failed`, or `dropped`. Each also lists its events, its attempts
+  with the answer of the receiver, and why an event was not sent. The log holds
+  no secret, and only the host of the URL. The log is deleted with the webhook.
 - **Controls.** **Pause** stops it and drops what waits; **Start** turns a
   paused or stopped webhook back on and clears its failures. **New secret**
   replaces the signing secret at once, in every signature style.
@@ -728,12 +749,14 @@ admins only, since the settings hold the receiver's credentials): `GET`
 signatureStyle? }`; returns the webhook and its secret), `PATCH` (`{ url?,
 events?, authKey?, headers?, enabled?, signatureStyle? }`; `null` removes the
 auth key or headers), `DELETE`,
-`POST /secret` (a new signing secret), and `POST /test` (one POST now, with
-the receiver's answer). `events` is a list of the group ids in the table
+`POST /secret` (a new signing secret), `POST /test` (one POST now, with
+the receiver's answer), and `GET /deliveries?limit=50` (the delivery log,
+latest first, at most 200). `events` is a list of the group ids in the table
 above, such as `["proposals", "board", "shared-notes"]`; when omitted it
-is `proposals`. `signatureStyle` is `standard`, `github`, or `stripe`; when
+is the default groups. `signatureStyle` is `standard`, `github`, or `stripe`; when
 omitted it is `standard`. A webhook made before a group
-existed keeps the groups it chose. Webhooks live in `gateway_agent_webhooks`;
+existed keeps the groups it chose. Webhooks live in `gateway_agent_webhooks`,
+and the delivery log in `gateway_agent_webhook_deliveries`;
 without MongoDB they last until restart.
 
 #### Events an agent subscribes to over MCP

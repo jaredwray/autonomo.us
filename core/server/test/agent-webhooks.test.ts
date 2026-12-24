@@ -3,12 +3,14 @@ import type {
 	AgentTokenSettings,
 	AgentWakePayload,
 	AgentWebhook,
+	AgentWebhookDeliveries,
 	AgentWebhookDetails,
 	AgentWebhookSecret,
 	AgentWebhookTestResult,
+	BoardCard,
 	BotDetails,
 } from "@autonomo.us/common";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	WebhookRequest,
 	WebhookResponse,
@@ -147,7 +149,14 @@ describe("agent webhook settings", () => {
 		expect(created.webhook).toMatchObject({
 			agentId: scout.id,
 			status: "active",
-			events: ["proposals"],
+			events: [
+				"organization",
+				"board",
+				"card-changes",
+				"threads",
+				"thread-changes",
+				"proposals",
+			],
 			hasAuthKey: true,
 			headerNames: ["anthropic-version"],
 			signatureStyle: "standard",
@@ -192,7 +201,7 @@ describe("agent webhook settings", () => {
 			.map((action) => action.detail);
 		expect(history).toEqual(
 			expect.arrayContaining([
-				"Webhook added: POSTs to api.anthropic.com on proposal decisions.",
+				"Webhook added: POSTs to api.anthropic.com on decisions, board cards, every change to its cards, board threads, every change to its threads, proposal decisions.",
 				"Webhook changed: wakes on board cards; auth key removed; paused.",
 				"Webhook signing secret replaced. The old one no longer verifies.",
 			]),
@@ -297,6 +306,7 @@ describe("agent webhook settings", () => {
 		const created = await hook(scout.id, {
 			url: "https://hooks.example.com/scout",
 			signatureStyle: "github",
+			events: ["proposals"],
 		});
 		expect(created.secret).toMatch(/^whsec_/);
 		expect(created.webhook.signatureStyle).toBe("github");
@@ -380,6 +390,12 @@ describe("agent webhook settings", () => {
 				})
 			).status,
 		).toBeGreaterThanOrEqual(401);
+		// The log is for the same people.
+		expect(
+			await refused("GET", `/v1/agents/${scout.id}/webhook/deliveries`, {
+				token: member.token,
+			}),
+		).toMatchObject({ status: 403 });
 		// An agent's own credential reaches no REST route.
 		expect(
 			await refused("GET", `/v1/agents/${scout.id}/webhook`, {
@@ -608,6 +624,187 @@ describe("delivery", () => {
 			status: "paused",
 			consecutiveFailures: 0,
 			lastError: null,
+		});
+	});
+});
+
+describe("the delivery log", () => {
+	/** A gateway whose agent has a webhook, and a way to read its log. */
+	async function logged(
+		timing = {},
+		body: object = {},
+		permissions?: string[],
+	) {
+		const api = await start(timing);
+		const scout = await api.agent("Scout", permissions);
+		await api.hook(scout.id, {
+			url: "https://hooks.example.com/secret-path",
+			authKey: "sk-secret-key",
+			...body,
+		});
+		const log = async (query = "") =>
+			(
+				await api.ok<AgentWebhookDeliveries>(
+					"GET",
+					`/v1/agents/${scout.id}/webhook/deliveries${query}`,
+				)
+			).deliveries;
+		return { ...api, scout, log };
+	}
+
+	it("lists each delivery with its events, status, and attempts, latest first", async () => {
+		const api = await logged({ retryDelaysMs: [30] });
+		const { ok, hooks, settle, scout, log } = api;
+		expect(await log()).toEqual([]);
+		hooks.answer(500);
+		await decide(api, scout.secret, "Second try");
+		await settle();
+		hooks.answer(500, 503);
+		await decide(api, scout.secret, "Never works");
+		await settle();
+		hooks.answer(401);
+		await ok("POST", `/v1/agents/${scout.id}/webhook/test`);
+
+		const rows = await log();
+		expect(rows).toMatchObject([
+			{
+				kind: "test",
+				status: "failed",
+				events: [{ type: "webhook.test" }],
+				attempts: [{ status: 401, error: "http_401" }],
+			},
+			{
+				kind: "events",
+				status: "failed",
+				attempts: [{ error: "http_500" }, { error: "http_503" }],
+			},
+			{
+				id: hooks.received[0].headers["webhook-id"],
+				kind: "events",
+				status: "delivered",
+				reason: null,
+				host: "hooks.example.com",
+				signatureStyle: "standard",
+				nextAttemptAt: null,
+				events: [
+					{
+						type: "proposal.decided",
+						summary:
+							'Founder approved your proposal to create "Second try" in the shared Synapse.',
+						withheld: null,
+					},
+				],
+				attempts: [
+					{ status: 500, error: "http_500" },
+					{ status: 200, error: null },
+				],
+			},
+		]);
+		expect(await log("?limit=1")).toHaveLength(1);
+		// The URL's path can carry a secret, as the auth key does.
+		expect(JSON.stringify(rows)).not.toMatch(/secret-path|sk-secret-key/);
+
+		await ok("DELETE", `/v1/agents/${scout.id}/webhook`, {}, 204);
+		expect(await log()).toEqual([]);
+		await api.hook(scout.id, { url: "https://hooks.example.com/new" });
+		expect(await log()).toEqual([]);
+	});
+
+	it("shows a delivery that waits for its retry, and one a pause called off", async () => {
+		const api = await logged({ retryDelaysMs: [60_000] });
+		const { ok, hooks, scout, log } = api;
+		hooks.answer(500);
+		await decide(api, scout.secret, "Later");
+		await vi.waitFor(async () =>
+			expect(await log()).toMatchObject([
+				{
+					status: "retrying",
+					nextAttemptAt: expect.any(String),
+					attempts: [{ error: "http_500" }],
+				},
+			]),
+		);
+		await ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
+			body: { enabled: false },
+		});
+		expect(await log()).toMatchObject([
+			{ status: "dropped", reason: "stopped", nextAttemptAt: null },
+		]);
+	});
+
+	it("checks the grants again before a retry, and says what it withheld", async () => {
+		const api = await logged(
+			{ retryDelaysMs: [800] },
+			{ events: ["shared-notes"] },
+		);
+		const { ok, hooks, settle, scout, log } = api;
+		hooks.answer(500);
+		await ok(
+			"POST",
+			"/v1/synapse/spaces/shared/notes",
+			{ body: { title: "Ada Lovelace", body: "First." } },
+			201,
+		);
+		await vi.waitFor(() => expect(hooks.received).toHaveLength(1));
+		await ok("PATCH", `/v1/agent-tokens/${scout.id}`, {
+			body: { name: "Scout", description: "", permissions: ["mcp:read"] },
+		});
+		await settle();
+		expect(hooks.received).toHaveLength(1);
+		expect(await log()).toMatchObject([
+			{
+				status: "dropped",
+				reason: "withheld",
+				events: [{ type: "synapse.note_created", withheld: "grant" }],
+				attempts: [{ error: "http_500" }],
+			},
+		]);
+	});
+
+	it("says when a grant was taken away, or news went stale, before the first POST", async () => {
+		const api = await logged({ gapMs: 500 }, {}, [
+			"mcp:read",
+			"mcp:call",
+			"board:act",
+		]);
+		const { ok, hooks, settle, scout, log, workspaceId } = api;
+		const base = `/v1/${workspaceId}/board/cards`;
+		const give = (title: string) =>
+			ok<BoardCard>(
+				"POST",
+				base,
+				{ body: { title, assignee: { kind: "agent", id: scout.id } } },
+				201,
+			);
+		const card = await give("Mine for a moment");
+		await ok("DELETE", `${base}/${card.id}`, {}, 204);
+		await settle();
+		expect(hooks.received).toHaveLength(1);
+		expect(await log()).toMatchObject([
+			{
+				status: "delivered",
+				events: [
+					{ type: "card.assigned", withheld: "stale" },
+					{ type: "card.changed", withheld: null },
+				],
+			},
+		]);
+
+		await give("Not for long");
+		await ok("PATCH", `/v1/agent-tokens/${scout.id}`, {
+			body: {
+				name: "Scout",
+				description: "",
+				permissions: ["mcp:read", "mcp:call"],
+			},
+		});
+		await settle();
+		expect(hooks.received).toHaveLength(1);
+		expect((await log("?limit=1"))[0]).toMatchObject({
+			status: "dropped",
+			reason: "withheld",
+			events: [{ type: "card.assigned", withheld: "grant" }],
+			attempts: [],
 		});
 	});
 });

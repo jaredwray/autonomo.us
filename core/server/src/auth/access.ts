@@ -238,6 +238,12 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 		"POST /v1/:workspace/agents/:agent/webhook/secret",
 		workspace("agents:manage"),
 	],
+	// What was sent and how the receiver answered. It names cards, threads,
+	// and the agent's own notes, so it is for the same admins.
+	[
+		"GET /v1/:workspace/agents/:agent/webhook/deliveries",
+		workspace("agents:manage"),
+	],
 	// A real POST, which may start a paid run at the receiver.
 	[
 		"POST /v1/:workspace/agents/:agent/webhook/test",

@@ -126,12 +126,14 @@ describe("MCP Events: events/list", () => {
 			worker.secret,
 			"events/list",
 		);
-		expect(all.events).toHaveLength(20);
+		expect(all.events).toHaveLength(22);
 		expect(all.events.map((event) => event.name)).toEqual(
 			expect.arrayContaining([
 				"decision.assigned",
 				"loop.assigned",
 				"card.assigned",
+				"card.changed",
+				"thread.changed",
 				"thread.mentioned",
 				"models.changed",
 				"web.changed",

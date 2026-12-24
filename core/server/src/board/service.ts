@@ -1,4 +1,5 @@
 import {
+	type AgentWakeCardChange,
 	type AgentWakeEvent,
 	type AnswerBoardCardRequest,
 	type AskBoardCardDecisionRequest,
@@ -40,6 +41,7 @@ import {
 	type UpdateBoardCardRequest,
 	type VerifyBoardCardRequest,
 } from "@autonomo.us/common";
+import type { BoardChange } from "../agent-webhooks/app-events.js";
 import type { AgentNotice } from "../agent-webhooks/webhooks.js";
 import { ServiceError } from "../service-error.js";
 import type { BoardDirectory } from "./directory.js";
@@ -59,7 +61,12 @@ export type BoardCaller = {
 export type CardWakeEvent = Extract<
 	AgentWakeEvent,
 	{
-		type: "card.assigned" | "card.answered" | "card.decided" | "card.returned";
+		type:
+			| "card.assigned"
+			| "card.answered"
+			| "card.decided"
+			| "card.returned"
+			| "card.changed";
 	}
 >;
 /** What the board needs of its threads: counts to show, and cleanup. */
@@ -67,7 +74,11 @@ export type BoardThreadHooks = {
 	counts(
 		caller: BoardCaller & { readsAll: boolean },
 	): Promise<{ open: number; unread: number; perCard: Map<string, number> }>;
-	deleteByCard(workspaceId: string, cardId: string): Promise<void>;
+	deleteByCard(
+		workspaceId: string,
+		cardId: string,
+		by: BoardActor,
+	): Promise<void>;
 };
 /**
  * What the board needs of the organization: the decisions asked from a card.
@@ -140,6 +151,8 @@ export type BoardServiceOptions = {
 		agentId: string,
 		notice: AgentNotice,
 	): Promise<void>;
+	/** Reports every change to a card. The card has already changed when it runs. */
+	changed?(workspaceId: string, change: BoardChange): Promise<void>;
 	/**
 	 * How telling an agent about the decisions made on its card went, by case
 	 * id. A case without a notice on record is left out.
@@ -288,10 +301,24 @@ function diffOf(value: unknown) {
 /** What a change did besides changing the card: the agents to wake. */
 type Wake = {
 	agentId: string;
-	type: CardWakeEvent["type"];
+	type: Exclude<CardWakeEvent["type"], "card.changed">;
 	/** `card.decided`: the case that was decided. */
 	caseId?: string;
 };
+
+/** What a card was before a change, as far as reporting the change needs it. */
+type Before = Pick<StoredCard, "title" | "assignee" | "diff"> & {
+	/** Activity entries it ever had. */
+	entries: number;
+};
+const entriesOf = (card: StoredCard) =>
+	card.activityOmitted + card.activity.length;
+const beforeOf = (card: StoredCard): Before => ({
+	title: card.title,
+	assignee: card.assignee && { ...card.assignee },
+	diff: card.diff,
+	entries: entriesOf(card),
+});
 
 export class BoardService {
 	private readonly now: () => number;
@@ -440,18 +467,96 @@ export class BoardService {
 			const card = await this.load(workspaceId, id);
 			if (expected !== null && card.revision !== expected) throw conflict();
 			const before = card.revision;
+			const was = beforeOf(card);
 			const wakes = await apply(card);
 			if (!wakes) return this.counted(workspaceId, cardOf(card, viewer));
 			card.revision = before + 1;
 			card.updatedAt = iso(this.now());
 			card.preview = boardPreview(card.brief);
 			if (await this.repository.save(card, before)) {
-				await this.wake(card, wakes);
+				await this.tell(card, wakes, was);
 				return this.counted(workspaceId, cardOf(card, viewer));
 			}
 			if (expected !== null) break;
 		}
 		throw conflict();
+	}
+
+	/**
+	 * Tells agents of a saved change: first those it asks to act, then all it
+	 * concerns. `was`: the card before it, or null for a new card.
+	 */
+	private async tell(card: StoredCard, wakes: Wake[], was: Before | null) {
+		await this.wake(card, wakes);
+		const added = Math.min(
+			entriesOf(card) - (was?.entries ?? 0),
+			card.activity.length,
+		);
+		const entries = added > 0 ? card.activity.slice(-added) : [];
+		const changes = new Set<AgentWakeCardChange>(
+			entries.map((entry) => entry.type),
+		);
+		// A diff attached again replaces its entry, and adds none.
+		if (was && was.diff !== card.diff) changes.add("diff");
+		const by = card.activity.at(-1)?.by;
+		// Nothing people see changed, as when an agent renews its hold.
+		if (!changes.size || !by) return;
+		await this.report(
+			card,
+			[...changes],
+			by,
+			`${card.revision}`,
+			wakes,
+			was ?? undefined,
+		);
+	}
+
+	private async report(
+		card: StoredCard,
+		changes: AgentWakeCardChange[],
+		by: BoardActor,
+		keyed: string,
+		wakes: Wake[] = [],
+		was?: Before,
+	) {
+		const { changed } = this.options;
+		if (!changed) return;
+		const event = {
+			type: "card.changed" as const,
+			at: card.updatedAt,
+			cardId: card.id,
+			title: card.title,
+			column: card.column,
+			revision: card.revision,
+			changes,
+			by,
+		};
+		const own: Array<BoardChange["own"][number]> = [];
+		if (card.assignee?.kind === "agent") {
+			const { id } = card.assignee;
+			const wake = wakes.find((each) => each.agentId === id);
+			own.push({
+				agentId: id,
+				...(wake ? { asked: this.wakeKey(card, wake.type) } : {}),
+			});
+		}
+		// The agent that had the card hears that it lost it, and nothing that
+		// changed with that: it may not be able to read the card any more.
+		if (was?.assignee?.kind === "agent" && !same(was.assignee, card.assignee))
+			own.push({
+				agentId: was.assignee.id,
+				event: { ...event, title: was.title, changes: ["unassigned"] },
+			});
+		await changed(card.workspaceId, {
+			key: `card:changed:${card.workspaceId}:${card.number}:${keyed}`,
+			event,
+			own,
+		}).catch(() => {});
+	}
+
+	/** One notice per change to a card, however often it is reported. */
+	private wakeKey(card: StoredCard, type: Wake["type"]) {
+		return `card:${type}:${card.workspaceId}:${card.number}:${card.revision}`;
 	}
 
 	private async wake(card: StoredCard, wakes: Wake[]) {
@@ -461,8 +566,7 @@ export class BoardService {
 		await Promise.all(
 			wakes.map(({ agentId, type, caseId }) =>
 				notify(card.workspaceId, agentId, {
-					// One notice per change to a card, however often it is reported.
-					key: `card:${type}:${card.workspaceId}:${card.number}:${card.revision}`,
+					key: this.wakeKey(card, type),
 					event: {
 						type,
 						at: card.updatedAt,
@@ -875,8 +979,13 @@ export class BoardService {
 		if (assignee) this.log(card, actor, { type: "assigned", assignee });
 		if (!(await this.repository.insert(card)))
 			throw new Error(`Card ${card.id} was numbered twice.`);
-		if (assignee?.kind === "agent" && !same(assignee, actor))
-			await this.wake(card, [{ agentId: assignee.id, type: "card.assigned" }]);
+		await this.tell(
+			card,
+			assignee?.kind === "agent" && !same(assignee, actor)
+				? [{ agentId: assignee.id, type: "card.assigned" }]
+				: [],
+			null,
+		);
 		return cardOf(card);
 	}
 
@@ -1042,7 +1151,7 @@ export class BoardService {
 		);
 	}
 
-	/** An agent moves the card it is assigned. It wakes nobody. */
+	/** An agent moves the card it is assigned. That asks no agent to act. */
 	private agentMove(
 		card: StoredCard,
 		actor: BoardMember,
@@ -1535,7 +1644,7 @@ export class BoardService {
 						assignee: fresh.assignee,
 					});
 				if (await this.repository.insert(fresh)) {
-					await this.wake(fresh, this.loopWakes(null, fresh, state));
+					await this.tell(fresh, this.loopWakes(null, fresh, state), null);
 					return;
 				}
 				// Another gateway made it first: change that one.
@@ -1576,7 +1685,11 @@ export class BoardService {
 			card.updatedAt = iso(this.now());
 			card.preview = boardPreview(card.brief);
 			if (await this.repository.save(card, before.revision)) {
-				await this.wake(card, this.loopWakes(before, card, state));
+				await this.tell(
+					card,
+					this.loopWakes(before, card, state),
+					beforeOf(before),
+				);
 				return;
 			}
 		}
@@ -1625,7 +1738,24 @@ export class BoardService {
 			);
 		if (!(await this.repository.delete(workspaceId, card.number)))
 			throw notFound();
-		await this.threads?.deleteByCard(workspaceId, card.id);
+		await this.threads?.deleteByCard(workspaceId, card.id, actor);
+		await this.report(
+			{ ...card, updatedAt: iso(this.now()) },
+			["deleted"],
+			actor,
+			"deleted",
+		);
+	}
+
+	/** Who has a card, or null for a card nobody has or that is not there. */
+	async assigneeOf(
+		workspaceId: string,
+		id: string,
+	): Promise<BoardMember | null> {
+		const number = boardCardNumber(id);
+		const card =
+			number === null ? null : await this.repository.get(workspaceId, number);
+		return card?.assignee ?? null;
 	}
 
 	/** Whether a queued notice still says something true when it is sent. */
@@ -1637,8 +1767,15 @@ export class BoardService {
 		const number = boardCardNumber(event.cardId);
 		const card =
 			number === null ? null : await this.repository.get(workspaceId, number);
-		if (!card || !same(card.assignee, { kind: "agent", id: agentId }))
-			return false;
+		const own = same(card?.assignee, { kind: "agent", id: agentId });
+		if (event.type === "card.changed") {
+			if (event.changes.includes("deleted")) return !card;
+			if (!card) return false;
+			// Whoever follows the whole board may read any card.
+			if (event.scope === "board") return true;
+			return event.changes.includes("unassigned") ? !own : own;
+		}
+		if (!card || !own) return false;
 		if (event.type === "card.answered")
 			return card.column === "working" && card.question === null;
 		// How a decision went is news until the card is done, whoever holds it.

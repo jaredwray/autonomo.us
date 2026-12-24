@@ -37,7 +37,9 @@ Every `events/*` method works for both. Only the error numbering differs, so a d
 | --- | --- | --- |
 | `loop.assigned` | `loops:act` | `loopId` |
 | `card.assigned`, `card.answered`, `card.decided`, `card.returned` | `board:act` | `cardId` |
+| `card.changed` | `board:act` for its own cards, `board:read` for all cards | `cardId`, `scope`: `own` or `board` |
 | `thread.mentioned` | `board:talk` | `threadId` |
+| `thread.changed` | `board:talk` for its own threads, with `board:read` for all threads | `threadId`, `cardId`, `scope`: `own` or `board` |
 | `decision.assigned` | `organization:decide` | `caseId` |
 | `decision.outcome` | none | `caseId` |
 | `proposal.decided` | none | none |
@@ -59,6 +61,8 @@ These are the events an agent's webhook reports, with the same rules: an agent i
 ```
 
 `eventId` is the same for one occurrence however it arrives, so a client that polls and has a webhook subscription can deduplicate.
+
+A change that asks the agent to act, such as `card.assigned`, is also offered as `card.changed`. A client subscribes to each type apart, so it can receive both. The webhook in the dashboard sends only the first.
 
 Each event is checked twice: when the client subscribes (do the agent's grants cover this type?) and when it is about to be handed over (do the grants still cover it, and does it still hold: is the card still the agent's, the mention still unread?). An event that no longer holds is left out silently.
 

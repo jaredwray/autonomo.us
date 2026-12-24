@@ -1,5 +1,6 @@
 import {
 	type AgentWakePayload,
+	type AgentWebhookEventGroup,
 	BOARD_THREAD_LIMITS,
 	type Board,
 	type BoardCard,
@@ -50,11 +51,14 @@ async function start() {
 		await settleBackgroundWork(gateway.server);
 		return posts.splice(0);
 	};
-	const listen = (agentId: string) =>
+	const listen = (
+		agentId: string,
+		events: AgentWebhookEventGroup[] = ["threads"],
+	) =>
 		gateway.ok(
 			"POST",
 			`/v1/agents/${agentId}/webhook`,
-			{ body: { url: "https://hooks.example.com/wake", events: ["threads"] } },
+			{ body: { url: "https://hooks.example.com/wake", events } },
 			201,
 		);
 	const card = (body: object) =>
@@ -244,6 +248,97 @@ describe("board threads", () => {
 		});
 		await tool(scout.secret, "board_thread_read", { thread: "T-1" });
 		expect(await woken()).toEqual([]);
+	});
+
+	it("tells an agent of every change to its threads, mentioned or not", async () => {
+		const { agent, tool, listen, woken, card, openThread, say, ok, base } =
+			await start();
+		const scout = await agent("Scout", WORKER);
+		const captain = await agent("Captain", READER);
+		const follower = await agent("Follower", [
+			"mcp:read",
+			"mcp:call",
+			"board:read",
+		]);
+		await listen(scout.id, ["threads", "thread-changes"]);
+		await listen(captain.id, ["board-changes"]);
+		// Reading the board does not cover its threads.
+		await listen(follower.id, ["board-changes"]);
+		const own = await card({
+			title: "Scout's",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		await woken();
+		/** Who was told what since last asked, in a fixed order. */
+		const told = async () => {
+			const posts = await woken();
+			expect(JSON.stringify(posts)).not.toContain("swordfish");
+			return posts
+				.flatMap((post) =>
+					post.data.events.map((event) =>
+						[
+							post.data.agent.name,
+							event.type,
+							..."change scope"
+								.split(" ")
+								.flatMap((key) =>
+									key in event
+										? [(event as unknown as Record<string, string>)[key]]
+										: [],
+								),
+						].join(" "),
+					),
+				)
+				.sort();
+		};
+
+		// A thread on its card concerns it before it is in the thread.
+		await openThread({ subject: "Plan", text: "swordfish", card: own.id });
+		expect(await told()).toEqual([
+			"Captain thread.changed opened board",
+			"Scout thread.changed opened own",
+		]);
+		// A mention says more than the change does, and is sent instead of it.
+		await say("T-1", {
+			text: "Scout?",
+			mention: [{ kind: "agent", id: scout.id }],
+		});
+		expect(await told()).toEqual([
+			"Captain thread.changed message board",
+			"Scout thread.mentioned",
+		]);
+		await say("T-1", { text: "Anyone?" });
+		expect(await told()).toEqual([
+			"Captain thread.changed message board",
+			"Scout thread.changed message own",
+		]);
+		// Its own message is no news to it.
+		await tool(scout.secret, "board_thread_post", {
+			thread: "T-1",
+			text: "Here.",
+		});
+		expect(await told()).toEqual(["Captain thread.changed message board"]);
+		for (const [action, change] of [
+			["resolve", "resolved"],
+			["reopen", "reopened"],
+		]) {
+			await ok("POST", `${base}/threads/T-1/${action}`, { body: {} });
+			expect(await told()).toEqual([
+				`Captain thread.changed ${change} board`,
+				`Scout thread.changed ${change} own`,
+			]);
+		}
+		// The threads go with their card. The agents in them hear of both.
+		await ok("DELETE", `${base}/cards/${own.id}`, {}, 204);
+		expect(await told()).toEqual([
+			"Captain card.changed board",
+			"Captain thread.changed deleted board",
+			"Follower card.changed board",
+			"Scout thread.changed deleted own",
+		]);
+		// A thread that does not concern it is not its news.
+		await openThread({ subject: "Elsewhere", text: "x" });
+		expect(await told()).toEqual(["Captain thread.changed opened board"]);
 	});
 
 	it("leaves messages an agent has not read unread when it posts", async () => {

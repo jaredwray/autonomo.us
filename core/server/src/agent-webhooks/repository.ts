@@ -25,6 +25,8 @@ export type StoredDelivery = {
 	omitted: number;
 	/** The agent's name when the delivery was made up, so every attempt sends the same body. */
 	agentName?: string;
+	/** Queued events left out for the agent's grants, which the log names. */
+	withheld?: AgentWakeEvent[];
 	/** Attempts started so far, a crashed one included. */
 	attempts: number;
 };
