@@ -441,7 +441,7 @@ function ThreadComposer({
 					maxLength={BOARD_THREAD_LIMITS.messageLength}
 					value={text}
 					onChange={(event) => setText(event.target.value)}
-					onPaste={uploads.paste}
+					onPaste={busy ? undefined : uploads.paste}
 					onKeyDown={(event) => {
 						// Enter sends the message. Shift+Enter starts a new line.
 						if (event.key !== "Enter" || event.shiftKey) return;
@@ -449,6 +449,9 @@ function ThreadComposer({
 						// that key after the composition ends, with key code 229.
 						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 						event.preventDefault();
+						// Enter does what the Send button does, so it also waits for a
+						// send or an upload. A key that the person holds sends one time.
+						if (event.repeat || busy || uploads.sending) return;
 						event.currentTarget.form?.requestSubmit();
 					}}
 				/>

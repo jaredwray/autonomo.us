@@ -749,6 +749,13 @@ describe("threads and loop cards on the board", () => {
 		await within(panel).findByText("Drop files to add them to your message");
 		fireEvent.drop(messages, { dataTransfer });
 		const adding = within(panel).getByRole("list", { name: "Files to add" });
+		// Enter during an upload waits, as Send does: it does not ask for text.
+		expect(within(adding).getAllByText("Uploading…")).toHaveLength(2);
+		const box = within(panel).getByLabelText("Message");
+		const refused = vi.fn();
+		box.addEventListener("invalid", refused);
+		expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+		expect(refused).not.toHaveBeenCalled();
 		await within(adding).findByText("This file is empty.");
 		await waitFor(() =>
 			expect(within(adding).queryByText("Uploading…")).toBeNull(),
@@ -758,6 +765,11 @@ describe("threads and loop cards on the board", () => {
 		);
 		// Send the file with no text.
 		fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
+		// A send clears the files, so a paste during it adds none.
+		fireEvent.paste(box, {
+			clipboardData: { files: [new NodeFile(["Late"], "late.txt")] },
+		});
+		expect(within(panel).queryByText("late.txt")).toBeNull();
 		await within(messages).findByRole("button", {
 			name: "Download findings.md",
 		});
@@ -1183,6 +1195,14 @@ describe("threads and decisions on every card", () => {
 			expect(fireEvent.keyDown(message, { key: "Enter", ...accept })).toBe(
 				true,
 			);
+		// A held Enter adds no line and sends nothing: Send stays ready.
+		expect(fireEvent.keyDown(message, { key: "Enter", repeat: true })).toBe(
+			false,
+		);
+		expect(
+			within(thread).getByRole<HTMLButtonElement>("button", { name: "Send" })
+				.disabled,
+		).toBe(false);
 		fireEvent.click(within(thread).getByRole("button", { name: "Send" }));
 		const sent = (await within(messages).findByText("The link flow.")).closest(
 			"li",
