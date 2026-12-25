@@ -459,6 +459,7 @@ describe("the board for agents over MCP", () => {
 			"board_ask_decision",
 			"board_create",
 			"board_code",
+			"board_file_read",
 			"board_inbox",
 			"board_thread_list",
 			"board_thread_read",

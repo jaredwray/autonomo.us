@@ -110,6 +110,18 @@ export type McpToolDefinition = {
 	inputSchema: JsonSchema;
 };
 export type McpArgs = Record<string, unknown>;
+/** An image as a tool result carries it: base64 with its media type. */
+export type McpImage = { type: "image"; data: string; mimeType: string };
+/**
+ * A tool result that carries more than its JSON: `data` is the structured
+ * result, and `images` follow its text.
+ */
+export class McpContent {
+	constructor(
+		readonly data: unknown,
+		readonly images: McpImage[],
+	) {}
+}
 /**
  * What a call may take: a signal that ends it (the MCP request closing, or a
  * bot's run budget) and a deadline. Tools that wait on the network use it.
@@ -370,17 +382,22 @@ export async function mcpRoutes(
 				`Invalid arguments for ${definition.name}: ${problem}`,
 			);
 		try {
-			const result = await set.handlers[definition.name](
+			const returned = await set.handlers[definition.name](
 				agent,
 				(args ?? {}) as McpArgs,
 				context,
 			);
+			const { data: result, images } =
+				returned instanceof McpContent
+					? returned
+					: { data: returned, images: [] };
 			return {
 				content: [
 					{
 						type: "text",
 						text: set.text?.(definition.name, result) ?? JSON.stringify(result),
 					},
+					...images,
 				],
 				structuredContent: result,
 			};

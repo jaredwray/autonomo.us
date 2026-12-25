@@ -6,6 +6,13 @@ import {
 } from "@autonomo.us/common";
 import { useEffect, useRef, useState } from "react";
 import { openBoardThread } from "./api.js";
+import {
+	AttachButton,
+	DropHint,
+	UploadList,
+	useFileDrop,
+	useUploads,
+} from "./BoardFiles.js";
 import { NotifyPicker } from "./BoardThreadPanel.js";
 
 const errorText = (cause: unknown, fallback: string) =>
@@ -29,6 +36,8 @@ export function NewThreadForm({
 	const [mention, setMention] = useState<BoardAssigneeRef[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	const uploads = useUploads();
+	const drop = useFileDrop(uploads.add, !busy);
 	const input = useRef<HTMLInputElement>(null);
 	useEffect(() => {
 		input.current?.focus();
@@ -38,9 +47,10 @@ export function NewThreadForm({
 		<form
 			className="board-form board-thread-new"
 			aria-label={`New thread on ${card}`}
+			{...drop.handlers}
 			onSubmit={async (event) => {
 				event.preventDefault();
-				if (busy) return;
+				if (busy || uploads.sending) return;
 				setBusy(true);
 				setError("");
 				try {
@@ -49,6 +59,7 @@ export function NewThreadForm({
 							subject,
 							text,
 							card,
+							...(uploads.ids.length ? { files: uploads.ids } : {}),
 							...(mention.length ? { mention } : {}),
 						}),
 					);
@@ -58,6 +69,7 @@ export function NewThreadForm({
 				}
 			}}
 		>
+			{drop.over && <DropHint>Drop files to add them to the message</DropHint>}
 			<div className="form-field">
 				<label htmlFor={`${prefix}-subject`}>Subject</label>
 				<input
@@ -74,11 +86,16 @@ export function NewThreadForm({
 				<textarea
 					id={`${prefix}-text`}
 					rows={3}
-					required
+					required={uploads.ids.length === 0}
 					maxLength={BOARD_THREAD_LIMITS.messageLength}
 					value={text}
 					onChange={(event) => setText(event.target.value)}
+					onPaste={uploads.paste}
 				/>
+				<UploadList uploads={uploads} disabled={busy} />
+				<div>
+					<AttachButton disabled={busy} onFiles={uploads.add} />
+				</div>
 			</div>
 			<NotifyPicker
 				id={`${prefix}-notify`}
@@ -101,7 +118,11 @@ export function NewThreadForm({
 				>
 					Cancel
 				</button>
-				<button type="submit" className="button primary" disabled={busy}>
+				<button
+					type="submit"
+					className="button primary"
+					disabled={busy || uploads.sending}
+				>
 					Start thread
 				</button>
 			</div>

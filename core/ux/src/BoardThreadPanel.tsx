@@ -3,6 +3,7 @@ import {
 	type BoardAssignee,
 	type BoardAssigneeRef,
 	type BoardThread,
+	boardMessageText,
 } from "@autonomo.us/common";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -11,6 +12,15 @@ import {
 	markBoardThreadRead,
 	postBoardThreadMessage,
 } from "./api.js";
+import {
+	AttachButton,
+	DropHint,
+	MessageFiles,
+	UploadList,
+	type Uploads,
+	useFileDrop,
+	useUploads,
+} from "./BoardFiles.js";
 import { Avatar, AvatarStack, assigneeValue } from "./BoardWho.js";
 import { boardCardHash, boardHash } from "./board-route.js";
 import { ago, dateTime, plural } from "./dashboard-format.js";
@@ -246,13 +256,16 @@ function ThreadMessages({
 										Replying to {answered?.by.name ?? "a message"}
 										{answered && (
 											<span className="board-reply-quote">
-												{quoted(answered.text)}
+												{quoted(boardMessageText(answered))}
 											</span>
 										)}
 									</span>
 								</p>
 							)}
-							<p className="board-activity-text">{message.text}</p>
+							{message.text && (
+								<p className="board-activity-text">{message.text}</p>
+							)}
+							{message.files && <MessageFiles files={message.files} />}
 							{message.mentions.length > 0 && (
 								<p className="field-hint">
 									Notified {message.mentions.map((m) => m.name).join(", ")}
@@ -306,8 +319,8 @@ function ThreadPaused({ id, busy, run }: PieceProps) {
 type PieceProps = { id: string; busy: boolean; run: RunChange };
 
 /**
- * Writing to an open thread: the message, the one it answers, whom to
- * notify, and resolving it. A resolved thread offers reopening instead.
+ * Writing to an open thread: the message, its files, the one it answers, whom
+ * to notify, and resolving it. A resolved thread offers reopening instead.
  */
 function ThreadComposer({
 	id,
@@ -315,12 +328,14 @@ function ThreadComposer({
 	assignees,
 	busy,
 	run,
+	uploads,
 	replyTo,
 	onReplyTo,
 	onSent,
 }: PieceProps & {
 	thread: BoardThread;
 	assignees: BoardAssignee[];
+	uploads: Uploads;
 	replyTo: number | null;
 	onReplyTo(seq: number | null): void;
 	onSent?(): void;
@@ -374,11 +389,13 @@ function ThreadComposer({
 			className="board-note board-compose"
 			onSubmit={async (event) => {
 				event.preventDefault();
+				if (uploads.sending) return;
 				if (
 					await run(
 						() =>
 							postBoardThreadMessage(id, {
 								text,
+								...(uploads.ids.length ? { files: uploads.ids } : {}),
 								...(mention.length ? { mention } : {}),
 								...(replyTo ? { replyTo } : {}),
 							}),
@@ -386,6 +403,7 @@ function ThreadComposer({
 					)
 				) {
 					setText("");
+					uploads.clear();
 					setMention([]);
 					setSent((count) => count + 1);
 					onReplyTo(null);
@@ -414,11 +432,13 @@ function ThreadComposer({
 					ref={input}
 					id={`${id}-message`}
 					rows={3}
-					required
-					placeholder="Write a message…"
+					// A message with files can have no text.
+					required={uploads.ids.length === 0}
+					placeholder="Write a message, or drop files…"
 					maxLength={BOARD_THREAD_LIMITS.messageLength}
 					value={text}
 					onChange={(event) => setText(event.target.value)}
+					onPaste={uploads.paste}
 					onKeyDown={(event) => {
 						// Enter alone is a new line: a message is sent on purpose.
 						if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -427,8 +447,10 @@ function ThreadComposer({
 						}
 					}}
 				/>
+				<UploadList uploads={uploads} disabled={busy} />
 			</div>
 			<div className="board-compose-foot">
+				<AttachButton disabled={busy} onFiles={uploads.add} />
 				{/* A sent message starts the next one over, its picker closed. */}
 				<NotifyPicker
 					key={sent}
@@ -452,7 +474,11 @@ function ThreadComposer({
 					>
 						Resolve
 					</button>
-					<button type="submit" className="button primary" disabled={busy}>
+					<button
+						type="submit"
+						className="button primary"
+						disabled={busy || uploads.sending}
+					>
 						Send
 					</button>
 				</div>
@@ -498,6 +524,9 @@ export function CardThread({
 		onChanged,
 	);
 	const [replyTo, setReplyTo] = useState<number | null>(null);
+	const uploads = useUploads();
+	// A drop anywhere on the thread adds the files to the new message.
+	const drop = useFileDrop(uploads.add, thread?.status === "open" && !busy);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	/** Whether the reader is at the latest message, so a new one is followed. */
@@ -553,7 +582,12 @@ export function CardThread({
 	const now = Date.now();
 	const back = boardCardHash(workspace, card, "threads");
 	return (
-		<section className="board-thread-view" aria-label={`Thread ${id}`}>
+		<section
+			className="board-thread-view"
+			aria-label={`Thread ${id}`}
+			{...drop.handlers}
+		>
+			{drop.over && <DropHint>Drop files to add them to your message</DropHint>}
 			<header className="board-card-bar">
 				<a
 					className="board-card-back"
@@ -645,6 +679,7 @@ export function CardThread({
 								assignees={assignees}
 								busy={busy}
 								run={run}
+								uploads={uploads}
 								replyTo={replyTo}
 								onReplyTo={setReplyTo}
 								onSent={() => {

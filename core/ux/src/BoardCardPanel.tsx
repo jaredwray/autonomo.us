@@ -26,6 +26,7 @@ import {
 	deleteBoardCard,
 	fetchBoardCard,
 	fetchBoardCardDecisions,
+	fetchBoardCardFiles,
 	fetchBoardThreads,
 	loopsRequest,
 	moveBoardCard,
@@ -40,6 +41,7 @@ import {
 	StepTrack,
 	useCardList,
 } from "./BoardCardLinks.js";
+import { CardFiles, DropHint, useFileDrop, useUploads } from "./BoardFiles.js";
 import { TagInput } from "./BoardTags.js";
 import { CardThread } from "./BoardThreadPanel.js";
 import {
@@ -456,6 +458,7 @@ export function BoardCardPanel({
 	tagsInUse,
 	refreshMs,
 	canDelete,
+	admin,
 	onAssignees,
 	onChanged,
 	onThreadsChanged,
@@ -484,6 +487,8 @@ export function BoardCardPanel({
 	tagsInUse: string[];
 	/** Whether the person looking may delete this card. */
 	canDelete(card: BoardCard): boolean;
+	/** Whether this person is a workspace admin. */
+	admin: boolean;
 	onChanged(card: BoardCard): void;
 	onDeleted(id: string): void;
 	onClose(): void;
@@ -563,6 +568,17 @@ export function BoardCardPanel({
 			fetchBoardCardDecisions(id, signal).then((result) => result.decisions),
 		[id],
 	);
+	const readFiles = useCallback(
+		(signal?: AbortSignal) =>
+			fetchBoardCardFiles(id, signal).then((result) => result.files),
+		[id],
+	);
+	const [files, reloadFiles] = useCardList(
+		readFiles,
+		refreshMs,
+		listed === null ? null : 0,
+	);
+	const uploads = useUploads({ card: id, onAdded: () => void reloadFiles() });
 	const [threads, reloadThreads] = useCardList(
 		readThreads,
 		refreshMs,
@@ -575,8 +591,10 @@ export function BoardCardPanel({
 	);
 	const threadsChanged = useCallback(() => {
 		void reloadThreads();
+		// A new message can have files.
+		void reloadFiles();
 		onThreadsChanged();
-	}, [reloadThreads, onThreadsChanged]);
+	}, [reloadThreads, reloadFiles, onThreadsChanged]);
 
 	// It rises into place once, as it opens. After that a tab's contents move
 	// toward the tab that was chosen, and coming back from a thread the card
@@ -656,6 +674,12 @@ export function BoardCardPanel({
 	const go = (next: CardTab) => {
 		window.location.hash = boardCardHash(workspace, id, next);
 	};
+	// A drop anywhere on the card adds the files to it. Then show the tab that
+	// lists them.
+	const drop = useFileDrop((dropped, folders) => {
+		uploads.add(dropped, folders);
+		if (tab !== "overview") go("overview");
+	}, Boolean(card));
 	const now = Date.now();
 	// The board shows a waiting card in Working, so the Column field cannot
 	// send it there: this does, and wakes its agent, without an answer.
@@ -776,7 +800,11 @@ export function BoardCardPanel({
 					<div
 						className={`board-card-view${entering ? " entering" : ""}${returning ? " returning" : ""}`}
 						hidden={Boolean(threadId)}
+						{...drop.handlers}
 					>
+						{drop.over && (
+							<DropHint>{`Drop files to add them to ${id}`}</DropHint>
+						)}
 						<header className={`board-card-bar${scrolled ? " scrolled" : ""}`}>
 							<button
 								type="button"
@@ -1061,6 +1089,17 @@ export function BoardCardPanel({
 															)}
 														</section>
 													)}
+													<CardFiles
+														workspace={workspace}
+														card={id}
+														files={files}
+														uploads={uploads}
+														canRemove={(file) =>
+															admin ||
+															(file.by.kind === "user" && file.by.id === userId)
+														}
+														onRemoved={reloadFiles}
+													/>
 												</div>
 												<aside className="board-rail" aria-label="Card details">
 													<section

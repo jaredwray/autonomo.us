@@ -2,6 +2,7 @@ import type { SetupInventory } from "@autonomo.us/common";
 import { MongoClient } from "mongodb";
 import { AGENT_WEBHOOK_DELIVERIES_COLLECTION } from "./agent-webhooks/delivery-log.js";
 import { AGENT_WEBHOOKS_COLLECTION } from "./agent-webhooks/repository.js";
+import { BOARD_FILES_COLLECTION } from "./board/file-repository.js";
 import {
 	BOARD_CARDS_COLLECTION,
 	BOARD_COUNTERS_COLLECTION,
@@ -92,6 +93,7 @@ export const GATEWAY_COLLECTIONS = [
 	BOARD_COUNTERS_COLLECTION,
 	BOARD_THREADS_COLLECTION,
 	BOARD_THREAD_READS_COLLECTION,
+	BOARD_FILES_COLLECTION,
 	"gateway_instance",
 	SYNAPSE_NOTES_COLLECTION,
 	SYNAPSE_SPACES_COLLECTION,

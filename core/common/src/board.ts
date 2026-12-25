@@ -1,3 +1,5 @@
+import type { BoardFileRef } from "./board-files.js";
+
 /**
  * The board: a workspace's cards of work in five fixed columns. People make
  * cards and give them to people or agents; an agent takes a card, works on
@@ -472,6 +474,8 @@ export type BoardThreadMessage = {
 	mentions: BoardMember[];
 	/** The seq this answers, for display. */
 	replyTo?: number;
+	/** The files sent with it. Left out when there are none. */
+	files?: BoardFileRef[];
 };
 export type BoardThreadParticipant = BoardMember & {
 	/** The latest seq that mentioned them; 0 when none has. */
@@ -518,11 +522,16 @@ export type OpenBoardThreadRequest = {
 	/** The card it is about; left out for a thread on the board. */
 	card?: string;
 	mention?: BoardAssigneeRef[];
+	/** Ids of files the caller added, to send with the first message. */
+	files?: string[];
 };
 export type PostBoardThreadMessageRequest = {
+	/** May be empty when the message carries files. */
 	text: string;
 	mention?: BoardAssigneeRef[];
 	replyTo?: number;
+	/** Ids of files the caller added, to send with the message. */
+	files?: string[];
 };
 export type ResolveBoardThreadRequest = { note?: string };
 export type ReadBoardThreadRequest = { seq: number };
