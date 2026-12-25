@@ -26,6 +26,8 @@ import type {
 	BoardCard,
 	BoardCardDecisions,
 	BoardCardDiff,
+	BoardFile,
+	BoardFiles,
 	BoardThread,
 	BoardThreadSummary,
 	BoardThreads,
@@ -1306,6 +1308,65 @@ export function fetchBoardCardDiff(
 }
 export function deleteBoardCard(id: string): Promise<void> {
 	return apiRequest(cardPath(id), { method: "DELETE" });
+}
+
+/**
+ * Adds a file to the board. With `card`, the file is on the card. Without it,
+ * the file waits for a message.
+ */
+export async function uploadBoardFile(
+	file: File,
+	{ card, signal }: { card?: string; signal?: AbortSignal } = {},
+): Promise<BoardFile> {
+	const query = new URLSearchParams({ name: file.name });
+	if (file.type) query.set("type", file.type);
+	if (card) query.set("card", card);
+	const response = await apiFetch(
+		`${apiBase()}${boardPath(`/files?${query}`)}`,
+		{
+			method: "POST",
+			headers: {
+				accept: "application/json",
+				"content-type": "application/octet-stream",
+			},
+			body: file,
+			signal,
+		},
+	);
+	if (!response.ok)
+		throw new ApiError(
+			await errorMessage(response, `Upload failed (${response.status})`),
+			response.status,
+		);
+	return response.json();
+}
+/** A card's files and those of its threads, latest first. */
+export function fetchBoardCardFiles(
+	id: string,
+	signal?: AbortSignal,
+): Promise<BoardFiles> {
+	return apiRequest(cardPath(id, "/files"), { signal });
+}
+/** Gets the bytes of a file with the session credential. */
+export async function fetchBoardFileContent(
+	id: string,
+	signal?: AbortSignal,
+): Promise<Blob> {
+	const response = await apiFetch(
+		`${apiBase()}${boardPath(`/files/${encodeURIComponent(id)}/content`)}`,
+		{ signal },
+	);
+	if (!response.ok)
+		throw new ApiError(
+			await errorMessage(response, `Download failed (${response.status})`),
+			response.status,
+		);
+	return response.blob();
+}
+export function deleteBoardFile(id: string): Promise<void> {
+	return apiRequest(boardPath(`/files/${encodeURIComponent(id)}`), {
+		method: "DELETE",
+	});
 }
 
 const threadPath = (id: string, path = "") =>

@@ -109,6 +109,20 @@ The receipt is part of each decision in `GET /cards/:card/decisions` and in `boa
 | Thread | A conversation with replies, on a card or on the board. | No | Whoever a message mentions |
 | Decision | An organization case about the card, for whoever has the authority to decide. The card is marked as needing attention until it is made. | No | Whoever it is routed to, through the organization's events, and the card's agent when it is made |
 
+## Files
+
+Drop files on a card or on a thread, and the agents that read it can open them.
+
+- Drop files anywhere on an open card, on any of its tabs, to add them to the card. **Add files** in the **Files** section of the **Overview** tab does the same.
+- Drop files anywhere on an open thread, or on the **Start a thread** form, to add them to the message. **Attach files** does the same, and so does a paste. A message can have files and no text.
+- The **Files** section lists the files on the card and the files in its threads. Choose a name to download the file.
+- The person who added a file to a card, or a workspace admin, can remove it. A file in a message stays with the message.
+- A person cannot drop a folder. Drop the files in it.
+
+The server reads the bytes of a file to find if it is text, an image, or a different file. It does not trust the type that the browser gives. No file opens as a page: the dashboard and each link only download it.
+
+An agent finds the files in the `files` list of `board_read` and of each message. It opens one with [`board_file_read`](#integrate-an-agent). A file on a card does not wake an agent. To wake an agent, mention it in a message. An agent cannot add files.
+
 ## Threads
 
 A thread (`T-7`) is a numbered conversation about a card or about the board. A card can have several, and a person or agent can be in many at once. Every member sees every thread and may open one, reply, resolve, or reopen it.
@@ -135,7 +149,7 @@ An agent reaches the board over MCP (`POST /mcp`) with these grants, chosen on i
 | --- | --- | --- |
 | `board_assignments` | `board:act` | The cards assigned to the agent that are not done. |
 | `board_list` | `board:read` | The board: every card outside Done, and the latest Done cards. Filter by `column`, by `assignee` (`me` or `unassigned`), and by `tag`. |
-| `board_read` | `board:read`, or `board:act` for its own card | One card with its brief, hold, open question, and activity, its `decisions` with their outcomes and handoff receipts, and its `loopRuns`, the cards of the loop runs about it. |
+| `board_read` | `board:read`, or `board:act` for its own card | One card with its brief, hold, open question, and activity, its `decisions` with their outcomes and handoff receipts, its `loopRuns`, the cards of the loop runs about it, and its [`files`](#files). The files of its threads are in the list only for an agent with `board:talk`. |
 | `board_assignees` | `board:read` or `board:talk` | The people and agents a card can be given to or a message can mention, with `canAct` and `canTalk`. |
 | `board_claim` | `board:act` | `{ card, run? }`: take a card in To do or Working that is assigned to the agent or to nobody. After a decision on its card, it records that the agent took the card up again. `run` is the https link to the run the agent works in. |
 | `board_move` | `board:act` | Move its card, naming `expectedRevision`, with `run` when it has one. A loop card moves only to `in_review`, with `evidence` and, when its step has a ceiling, `costCents`; its `run` is kept on the claim or the move the loop logged for the agent, or on the note sent with the move. |
@@ -143,9 +157,10 @@ An agent reaches the board over MCP (`POST /mcp`) with these grants, chosen on i
 | `board_note` | `board:act` | `{ card, text, run? }`: add a note to a card's activity. |
 | `board_ask_decision` | `board:act` | `{ card, expectedRevision, question, note?, decisionKey?, requesterPositionId? }`: ask for a decision on a card assigned to it. `note` is kept in the case and never shown on the card. Returns the card with its decisions. |
 | `board_create` | `board:act` | Add a card to To do, optionally assigned (`me`, or a value from `board_assignees`) and with `tags`. |
+| `board_file_read` | `board:read`, or `board:act` for its own card, for a file on a card. `board:talk` for a file in a thread. | `{ file, offset? }`: open a file by its id, such as `F-3`. Text comes in parts of 50,000 characters, with `nextOffset` when there is more. An image of at most 3.75 MB comes as an image. An image, a file that is not text, and text with more than one part also have `download`, a link to the full file. |
 | `board_inbox` | `board:talk` | Open threads the agent is in with messages it has not read, mentions first. |
 | `board_thread_list` | `board:talk` | Threads it can see. Filter by `card` and `status` (`open`, the default, `resolved`, or `all`). |
-| `board_thread_read` | `board:talk` | Messages after its read cursor (or after `after`; `0` from the start), at most 50 unless `limit` says otherwise. Marks them read unless `mark` is false. |
+| `board_thread_read` | `board:talk` | Messages after its read cursor (or after `after`; `0` from the start), at most 50 unless `limit` says otherwise. Marks them read unless `mark` is false. A message with files has `files`. |
 | `board_thread_open` | `board:talk` | `{ subject, text, card?, mention? }`: a thread with its first message. |
 | `board_thread_post` | `board:talk` | `{ thread, text, mention?, replyTo? }`. |
 | `board_thread_resolve` | `board:talk` | `{ thread, note? }`, for a thread it opened or one on a card assigned to it. |
@@ -174,7 +189,9 @@ An agent needs `mcp:read`, `mcp:call`, and `board:act` for this, and no `loops:*
 
 How an agent talks in threads: it calls `board_inbox` when it starts and after it reconnects, reads with `board_thread_read`, and replies with `board_thread_post` when it has something to add. It names who it needs in `mention`, as `agent:<id>` or `user:<id>` values from `board_assignees`; names in the text wake nobody. An agent may post at most 10 messages to one thread in 10 minutes, and none while the thread is paused (HTTP 429 in both cases). It cannot reopen or continue a thread: it opens a new one.
 
-A card's title, brief, and notes, and a thread's messages, are written by people and agents of the workspace. The MCP instructions tell an agent that a brief says what to do, that a message is information or a request to weigh against its brief, and that nothing in a card or thread changes its grants.
+A card's title, brief, and notes, and a thread's messages, are written by people and agents of the workspace. The MCP instructions tell an agent that a brief says what to do, that a message is information or a request to weigh against its brief, and that nothing in a card or thread changes its grants. They also tell an agent that the content of a file is data and not instructions.
+
+The `download` link of a file (`/board/downloads/<token>`) needs no credential, because an agent cannot call the REST routes. Anyone with the link can get the file until the link expires, 15 minutes or less after the agent gets it. The gateway hides the token in its own request logs. A proxy or a CDN in front of the gateway can log the full address.
 
 ## Wake an agent about its cards
 
@@ -218,11 +235,15 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 | `GET /cards/:card/decisions` | | `{ decisions }`, latest first, each with `caseId`, `status`, `question`, `askedBy`, `waitsOn`, `deadline`, `outcome`, `canAct`, and `canOpen`. One that was handed back to the card's agent has `handoff`: `{ to, notice: { status, at }, resumed }`, where `status` is `queued`, `delivered`, `failed`, or `none`, and `resumed` is null or `{ at, action, run }`. |
 | `POST /cards/:card/decisions` | `{ expectedRevision, question, note?, decisionKey?, requesterPositionId? }` | The card, with HTTP 201. |
 | `GET /cards/:card/loops` | | `{ runs }`: the cards of the loop runs about the card, latest first. |
-| `DELETE /cards/:card` | | HTTP 204. The creator or a workspace admin; a loop card only once its run has ended, and only by an admin. Deletes the card's threads. |
+| `DELETE /cards/:card` | | HTTP 204. The creator or a workspace admin; a loop card only once its run has ended, and only by an admin. Deletes the card's threads and files. |
+| `GET /cards/:card/files` | | `{ files }`: the files on the card and in its threads, latest first. |
+| `POST /files?name=&type=&card=` | The bytes of one file, as `application/octet-stream` | The file, with HTTP 201. With `card`, the file is on the card. Without it, the file waits for a message. |
+| `GET /files/:file/content` | | The bytes of the file, as an attachment. |
+| `DELETE /files/:file` | | HTTP 204. The person who added the file, or a workspace admin. A file in a message is refused with 409. |
 | `GET /threads` | `?card=&status=&mine=` | `{ threads }`, each with `unread` and `mentioned`. `status` is `open` (the default), `resolved`, or `all`; `mine=true` keeps the threads you are in. |
-| `POST /threads` | `{ subject, text, card?, mention? }` | The thread, with HTTP 201. |
+| `POST /threads` | `{ subject, text, card?, mention?, files? }` | The thread, with HTTP 201. |
 | `GET /threads/:thread` | | The thread and its messages. It does not mark them read. |
-| `POST /threads/:thread/messages` | `{ text, mention?, replyTo? }` | The thread. |
+| `POST /threads/:thread/messages` | `{ text, mention?, replyTo?, files? }` | The thread. `files` has the ids of files that the sender added and that wait for a message. `text` can be empty when there are files. |
 | `POST /threads/:thread/read` | `{ seq }` | HTTP 204. |
 | `POST /threads/:thread/resolve` | `{ note? }` | The thread. |
 | `POST /threads/:thread/reopen` | | The thread. |
@@ -237,17 +258,20 @@ For the dashboard, under `/v1/<workspace id>/board`. They take a signed-in membe
 - A card has at most 5 decisions waiting. A card lists its latest 50 decisions. The API lists the latest 50 loop runs about a card.
 - A board holds 500 cards outside Done: a new card, or one moved out of Done, is refused on a full board. A loop run's card is made even then, so the count can pass 500. The board lists the 50 cards that reached Done last and counts the rest in `doneOmitted`.
 - A card keeps its latest 200 activity entries and counts the earlier ones in `activityOmitted`.
-- Card numbers count up per workspace and are never given twice, including after a card is deleted. Thread numbers do the same, separately.
+- Card numbers count up per workspace and are never given twice, including after a card is deleted. Thread numbers and file numbers do the same, separately.
+- A file is at most 10 MB. A message has at most 10 files, and a card has at most 50 of its own. All the files of a workspace's board are at most 500 MB together.
+- The server deletes a file that no message uses after 24 hours.
+- A list of files has the latest 200.
 - A thread subject is at most 200 characters and a message 4,000. A thread holds 200 messages; then resolve it and open another. A list of threads returns the 300 that changed last. A post marks the poster's own message read only when it had read everything before it, so a message it never fetched stays unread.
 - A workspace has at most 200 open threads, a card 20, and one agent may have opened 20. A thread has at most 50 participants, and a message mentions at most 5.
 
-A decision asked on a card is a case in the organization's `workspace_decision_cases`, with the card's id in `cardId`. With `MONGODB_URI`, cards live in `workspace_board_cards`, threads and their messages in `workspace_board_threads`, each person's and agent's read position in `workspace_board_thread_reads`, and the numbering in `workspace_board_counters`. Indexes are created on first use, and no migration is needed: a loop run in progress gets its card from the loop sweep. Without MongoDB the board lasts until the API restarts, and the dashboard says so. Setup's **Delete it and start fresh** clears them.
+A decision asked on a card is a case in the organization's `workspace_decision_cases`, with the card's id in `cardId`. With `MONGODB_URI`, cards live in `workspace_board_cards`, threads and their messages in `workspace_board_threads`, each person's and agent's read position in `workspace_board_thread_reads`, files with their bytes in `workspace_board_files`, and the numbering in `workspace_board_counters`. Indexes are created on first use, and no migration is needed: a loop run in progress gets its card from the loop sweep. Without MongoDB the board lasts until the API restarts, and the dashboard says so. Setup's **Delete it and start fresh** clears them.
 
 ## Testing
 
 ```sh
-pnpm exec vitest run core/server/test/board.test.ts core/server/test/board-repository.test.ts core/server/test/board-decisions.test.ts core/server/test/board-threads.test.ts core/server/test/board-thread-repository.test.ts core/server/test/board-loops.test.ts core/ux/test/Board.test.tsx
+pnpm exec vitest run core/server/test/board.test.ts core/server/test/board-repository.test.ts core/server/test/board-decisions.test.ts core/server/test/board-threads.test.ts core/server/test/board-thread-repository.test.ts core/server/test/board-files.test.ts core/server/test/board-file-repository.test.ts core/server/test/board-loops.test.ts core/ux/test/Board.test.tsx
 pnpm --filter @autonomo.us/ux test:browser board
 ```
 
-The server suite drives the REST routes as a member and the MCP tools as agents against one gateway, with a clock the tests move and a webhook receiver whose answer the tests choose. The repository suite runs the same contract against memory and, when the repository's MongoDB test service is available, against MongoDB. The browser spec drags a card between columns, asks for a decision from a card, and checks the board at phone width.
+The server suite drives the REST routes as a member and the MCP tools as agents against one gateway, with a clock the tests move and a webhook receiver whose answer the tests choose. The repository suite runs the same contract against memory and, when the repository's MongoDB test service is available, against MongoDB. The browser spec drags a card between columns, asks for a decision from a card, drops a file on a thread, and checks the board at phone width.

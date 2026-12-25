@@ -40,6 +40,9 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 		// Vite serves the actual dashboard. Forward its same-origin API requests to the fixture gateway.
 		await page.route("**/v1/**", async (route) => {
 			const url = new URL(route.request().url());
+			// A route cannot read the body of a file, so the browser sends it.
+			if (url.pathname.endsWith("/board/files"))
+				return route.continue({ url: api + url.pathname + url.search });
 			const response = await route.fetch({
 				url: api + url.pathname + url.search,
 			});
@@ -168,15 +171,35 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 			"The production line,\nunder contingency.",
 		);
 		await message.press("Enter");
-		const messages = inCard
-			.getByRole("list", { name: "Messages" })
-			.getByRole("listitem");
-		await expect(messages).toHaveCount(2);
-		await expect(messages.last()).toContainText(
+		const messages = inCard.getByRole("list", { name: "Messages" });
+		const items = messages.getByRole("listitem");
+		await expect(items).toHaveCount(2);
+		await expect(items.last()).toContainText(
 			"The production line,\nunder contingency.",
 			{ useInnerText: true },
 		);
 		await expect(message).toHaveValue("");
+
+		// A drop anywhere on the thread adds the file to the next message.
+		const dragged = await page.evaluateHandle(() => {
+			const data = new DataTransfer();
+			data.items.add(
+				new File(["# Budget lines"], "budget.md", { type: "text/markdown" }),
+			);
+			return data;
+		});
+		await messages.dispatchEvent("dragover", { dataTransfer: dragged });
+		await expect(
+			inCard.getByText("Drop files to add them to your message"),
+		).toBeVisible();
+		await messages.dispatchEvent("drop", { dataTransfer: dragged });
+		await expect(
+			inCard.getByRole("list", { name: "Files to add" }),
+		).toContainText("14 B");
+		await inCard.getByRole("button", { name: "Send" }).click();
+		const saving = page.waitForEvent("download");
+		await messages.getByRole("button", { name: "Download budget.md" }).click();
+		expect((await saving).suggestedFilename()).toBe("budget.md");
 		// Escape leaves the thread for its card, and the card for the board.
 		await page.keyboard.press("Escape");
 		await expect(inCard).toBeHidden();

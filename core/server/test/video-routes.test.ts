@@ -401,6 +401,9 @@ describe("video over the REST API", () => {
 		expect(redactDownloadUrl(`/video/downloads/${"a".repeat(43)}?x=1`)).toBe(
 			"/video/downloads/[token]?x=1",
 		);
+		expect(redactDownloadUrl(`/board/downloads/${"a".repeat(43)}`)).toBe(
+			"/board/downloads/[token]",
+		);
 		expect(redactDownloadUrl("/v1/abc/video/jobs")).toBe("/v1/abc/video/jobs");
 	});
 

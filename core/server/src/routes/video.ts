@@ -391,9 +391,9 @@ export async function videoRoutes(
 	);
 }
 
-/** A request URL with a video link's token masked, for logs. */
+/** A request URL with the token of a video's or a board file's link masked, for logs. */
 export function redactDownloadUrl(url: string): string {
-	return url.replace(/^(\/video\/downloads\/)[^/?#]+/, "$1[token]");
+	return url.replace(/^(\/(?:video|board)\/downloads\/)[^/?#]+/, "$1[token]");
 }
 
 /**

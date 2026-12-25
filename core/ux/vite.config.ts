@@ -11,6 +11,8 @@ export default defineConfig({
 			"/health": apiTarget,
 			// A finished video's link is the gateway's own, outside /v1.
 			"/video/downloads": apiTarget,
+			// The link to a board file does too.
+			"/board/downloads": apiTarget,
 		},
 	},
 });
