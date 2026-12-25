@@ -1189,12 +1189,23 @@ describe("threads and decisions on every card", () => {
 		);
 		const message = within(thread).getByLabelText("Message");
 		await waitFor(() => expect(document.activeElement).toBe(message));
+		// Enter in an empty box does nothing: it does not ask for text.
+		const refused = vi.fn();
+		message.addEventListener("invalid", refused);
+		fireEvent.keyDown(message, { key: "Enter" });
+		expect(refused).not.toHaveBeenCalled();
 		fireEvent.change(message, { target: { value: "The link flow." } });
 		// Enter that accepts an input method's text does not send the message.
 		for (const accept of [{ isComposing: true }, { keyCode: 229 }])
 			expect(fireEvent.keyDown(message, { key: "Enter", ...accept })).toBe(
 				true,
 			);
+		// On a touch keyboard, Enter starts a new line.
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: query === "(hover: none) and (pointer: coarse)",
+		}));
+		expect(fireEvent.keyDown(message, { key: "Enter" })).toBe(true);
+		vi.unstubAllGlobals();
 		// A held Enter adds no line and sends nothing: Send stays ready.
 		expect(fireEvent.keyDown(message, { key: "Enter", repeat: true })).toBe(
 			false,
@@ -1204,9 +1215,19 @@ describe("threads and decisions on every card", () => {
 				.disabled,
 		).toBe(false);
 		fireEvent.click(within(thread).getByRole("button", { name: "Send" }));
+		// The next message can start during the send, and the send keeps it.
+		expect(message).toHaveProperty("value", "");
+		fireEvent.change(message, { target: { value: "Next." } });
 		const sent = (await within(messages).findByText("The link flow.")).closest(
 			"li",
 		) as HTMLElement;
+		await waitFor(() =>
+			expect(
+				within(thread).getByRole<HTMLButtonElement>("button", { name: "Send" })
+					.disabled,
+			).toBe(false),
+		);
+		expect(message).toHaveProperty("value", "Next.");
 		expect(within(sent).getByText(/^Replying to Scout/)).toBeTruthy();
 
 		// The way back names the card, and returns to the row that was opened.

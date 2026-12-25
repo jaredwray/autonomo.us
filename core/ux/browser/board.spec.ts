@@ -170,6 +170,13 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 		await expect(message).toHaveValue(
 			"The production line,\nunder contingency.",
 		);
+		// A send that fails gives the message back.
+		await page.route("**/messages", (route) => route.abort(), { times: 1 });
+		await message.press("Enter");
+		await expect(inCard.getByRole("alert")).toBeVisible();
+		await expect(message).toHaveValue(
+			"The production line,\nunder contingency.",
+		);
 		await message.press("Enter");
 		const messages = inCard.getByRole("list", { name: "Messages" });
 		const items = messages.getByRole("listitem");
