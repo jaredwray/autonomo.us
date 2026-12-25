@@ -150,6 +150,25 @@ describe.each(contracts)("%s agent webhook repository", (_name, make) => {
 		await repository.close();
 	});
 
+	it("keeps every change when many meet on one webhook", async () => {
+		const repository = make();
+		const workspace = randomUUID();
+		const stored = webhook(workspace);
+		await repository.insert(stored);
+		await Promise.all(
+			Array.from({ length: 50 }, () =>
+				mutateWebhook(repository, workspace, stored.agentId, (current) => ({
+					...current,
+					omitted: current.omitted + 1,
+				})),
+			),
+		);
+		expect(await repository.get(workspace, stored.agentId)).toMatchObject({
+			omitted: 50,
+		});
+		await repository.close();
+	});
+
 	it("finds active webhooks by agent and those with a POST due", async () => {
 		const repository = make();
 		const workspace = randomUUID();

@@ -917,7 +917,8 @@ describe("board notices to an agent's webhook", () => {
 	});
 
 	it("tells an agent of every change someone else makes to its card", async () => {
-		const { agent, tool, create, act, ok, base, listen, woken } = await start();
+		const { agent, tool, create, act, ok, base, listen, woken, origin, owner } =
+			await start();
 		const scout = await agent("Scout", WORKER);
 		const captain = await agent("Captain", READER);
 		await listen(scout.id, ["board", "card-changes"]);
@@ -974,6 +975,24 @@ describe("board notices to an agent's webhook", () => {
 			{ body: { diff: DIFF_2 } },
 		));
 		expect(await told()).toEqual([["diff"]]);
+
+		// A file on the card changes no revision, and is news all the same.
+		const sent = await fetch(
+			`${origin}${base}/files?name=spec.txt&card=${card.id}`,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${owner.token}`,
+					"content-type": "application/octet-stream",
+				},
+				body: "swordfish",
+			},
+		);
+		expect(sent.status).toBe(201);
+		const file = (await sent.json()) as { id: string };
+		expect(await told()).toEqual([["files"]]);
+		await ok("DELETE", `${base}/files/${file.id}`, {}, 204);
+		expect(await told()).toEqual([["files"]]);
 
 		// What the agent does itself is no news to it.
 		await tool(scout.secret, "board_note", { card: card.id, text: "Done." });

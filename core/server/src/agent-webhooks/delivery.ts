@@ -140,6 +140,7 @@ const cardChange = (
 		decided: "decision made",
 		linked: "pull request link changed",
 		diff: "diff changed",
+		files: "files changed",
 		deleted: "deleted",
 	})[change];
 

@@ -1747,6 +1747,31 @@ export class BoardService {
 		);
 	}
 
+	/**
+	 * Someone put a file on a card, or removed one from it. The card keeps its
+	 * revision, so `keyed` names the file and what was done to it. A failure
+	 * here does not undo the change to the file.
+	 */
+	async filesChanged(
+		workspaceId: string,
+		id: string,
+		by: BoardActor,
+		keyed: string,
+	): Promise<void> {
+		const number = boardCardNumber(id);
+		const card =
+			number === null
+				? null
+				: await this.repository.get(workspaceId, number).catch(() => null);
+		if (!card) return;
+		await this.report(
+			{ ...card, updatedAt: iso(this.now()) },
+			["files"],
+			by,
+			keyed,
+		);
+	}
+
 	/** Who has a card, or null for a card nobody has or that is not there. */
 	async assigneeOf(
 		workspaceId: string,

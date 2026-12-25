@@ -112,7 +112,7 @@ export class BoardFilesService {
 	private readonly now: () => number;
 	constructor(
 		private readonly repository: BoardFileRepository,
-		private readonly board: Pick<BoardService, "read">,
+		private readonly board: Pick<BoardService, "read" | "filesChanged">,
 		private readonly threads: Pick<BoardThreadsService, "canRead">,
 		options: { now?: () => number } = {},
 	) {
@@ -224,6 +224,13 @@ export class BoardFilesService {
 			await this.repository.delete(workspaceId, number);
 			throw error;
 		}
+		if (cardId)
+			await this.board.filesChanged(
+				workspaceId,
+				cardId,
+				actor,
+				`file:${file.id}:added`,
+			);
 		return fileOf(file);
 	}
 
@@ -408,8 +415,12 @@ export class BoardFilesService {
 				403,
 			);
 		// A message can take the file after the read above.
+		const removed = await this.repository.delete(
+			caller.workspaceId,
+			file.number,
+		);
 		if (
-			!(await this.repository.delete(caller.workspaceId, file.number)) &&
+			!removed &&
 			(await this.repository.get(
 				caller.workspaceId,
 				file.number,
@@ -417,6 +428,13 @@ export class BoardFilesService {
 			))
 		)
 			throw sent();
+		if (removed && file.cardId)
+			await this.board.filesChanged(
+				caller.workspaceId,
+				file.cardId,
+				caller.actor,
+				`file:${file.id}:removed`,
+			);
 	}
 
 	async deleteByCard(workspaceId: string, cardId: string) {

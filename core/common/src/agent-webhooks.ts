@@ -56,7 +56,7 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 	"card-changes": {
 		area: "workspace",
 		label: "Every change to its cards",
-		hint: "Someone else changes a card assigned to this agent in any way: its text, column, assignee, notes, decisions, pull request, or diff, or deletes it. Only an agent with the Board: Work cards grant is woken.",
+		hint: "Someone else changes a card assigned to this agent in any way: its text, column, assignee, notes, decisions, pull request, diff, or files, or deletes it. Only an agent with the Board: Work cards grant is woken.",
 		types: ["card.changed"],
 		grants: [...MCP_GRANTS, "board:act"],
 	},
@@ -658,8 +658,11 @@ export type AgentWakeSpace = "shared" | "global" | "agent";
  * to it, or it is in the thread. `board`: it follows the whole board.
  */
 export type AgentWakeScope = "own" | "board";
-/** What was done to a card: the entries its activity gained, or its deletion. */
-export type AgentWakeCardChange = BoardActivity["type"] | "deleted";
+/**
+ * What was done to a card: the entries its activity gained, its deletion, or
+ * `files`, when someone put a file on the card or removed one from it.
+ */
+export type AgentWakeCardChange = BoardActivity["type"] | "deleted" | "files";
 /** What was done to a thread. `continued`: a person let agents post again. */
 export type AgentWakeThreadChange =
 	| "opened"
