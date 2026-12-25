@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import type {
 	AgentWakeActor,
 	AgentWakeEvent,
+	AgentWakeScope,
 	AgentWakeSpace,
 } from "@autonomo.us/common";
 import type { SynapseChange } from "../synapse/synapse.js";
 import { mayHear } from "./state.js";
 import type {
+	AgentNotice,
 	AgentNoticeFor,
 	AgentWebhooks,
 	WebhookAgent,
@@ -26,6 +28,25 @@ export type AgentSettings = {
 	description: string;
 	permissions: readonly string[];
 };
+/**
+ * A change to a card or a thread, as the board reports it: what those who
+ * follow the whole board are told, and the agents it concerns directly.
+ */
+export type BoardChange = {
+	event: BoardChangeEvent;
+	key: string;
+	own: ReadonlyArray<{
+		agentId: string;
+		/** What this agent is told instead of `event`. */
+		event?: BoardChangeEvent;
+		/** The key of the notice that already asked it to act on this change. */
+		asked?: string;
+	}>;
+};
+export type BoardChangeEvent = Unscoped<
+	Extract<AgentWakeEvent, { type: "card.changed" | "thread.changed" }>
+>;
+type Unscoped<T> = T extends unknown ? Omit<T, "scope"> : never;
 /** An event without its time, which `AppEvents` adds. */
 type Timeless<T> = T extends unknown ? Omit<T, "at"> : never;
 type Draft = Timeless<AgentWakeEvent>;
@@ -144,6 +165,55 @@ export class AppEvents {
 					: change.space.slice(`${SHARED}-`.length),
 				"shared-notes",
 				notice("shared"),
+			);
+		});
+	}
+
+	// The board.
+
+	/**
+	 * Someone changed a card or a thread. The agents it concerns hear of it as
+	 * their own, and every agent that follows the whole board hears of it too,
+	 * each once: both notices have one key. Who did it is not told.
+	 */
+	onBoardChanged(
+		workspaceId: string,
+		{ event, key, own }: BoardChange,
+	): Promise<void> {
+		const { webhooks } = this.options;
+		const asked = new Map(own.map((agent) => [agent.agentId, agent.asked]));
+		const notice = (
+			agentId: string,
+			scope: AgentWakeScope,
+			told: BoardChangeEvent,
+		): AgentNotice | null => {
+			if (sameActor(told.by, agentId)) return null;
+			const unless = asked.get(agentId);
+			return {
+				event: { ...told, scope } as AgentWakeEvent,
+				key,
+				...(unless ? { unless } : {}),
+			};
+		};
+		return this.quietly(async () => {
+			// First, so that an agent told both ways hears that it is its own.
+			await Promise.all(
+				own.map((agent) =>
+					this.quietly(() =>
+						webhooks.notify(
+							workspaceId,
+							[agent.agentId],
+							this.readers((agentId) =>
+								notice(agentId, "own", agent.event ?? event),
+							),
+						),
+					),
+				),
+			);
+			await webhooks.broadcast(
+				workspaceId,
+				"board-changes",
+				this.readers((agentId) => notice(agentId, "board", event)),
 			);
 		});
 	}

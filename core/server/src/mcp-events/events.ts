@@ -854,12 +854,14 @@ export class McpEvents {
 		const recorded = feed.events.find((entry) => entry.eventId === id);
 		if (!recorded) return;
 		if (added) this.wake(agentId);
+		// Filters apply to the event as it was recorded, which is what is sent:
+		// a second report under the same key can word it otherwise.
 		const entry = pending(feed.epoch, recorded.seq, id, recorded.event, now);
 		let queued = false;
 		for (const row of await this.options.repository.agent(agentId)) {
 			if (
 				row.expiresAt <= now ||
-				!matches(row.name, row.arguments, notice.event)
+				!matches(row.name, row.arguments, recorded.event)
 			)
 				continue;
 			const updated = await mutate(

@@ -126,12 +126,14 @@ describe("MCP Events: events/list", () => {
 			worker.secret,
 			"events/list",
 		);
-		expect(all.events).toHaveLength(20);
+		expect(all.events).toHaveLength(22);
 		expect(all.events.map((event) => event.name)).toEqual(
 			expect.arrayContaining([
 				"decision.assigned",
 				"loop.assigned",
 				"card.assigned",
+				"card.changed",
+				"thread.changed",
 				"thread.mentioned",
 				"models.changed",
 				"web.changed",
@@ -442,6 +444,37 @@ describe("MCP Events: events/subscribe", () => {
 		mode: "webhook",
 		url: "https://receiver.example.com/events",
 		secret,
+	});
+
+	it("filters a board change by the scope it is sent with", async () => {
+		const gateway = await startEvents(cleanups);
+		const { result, ok, callbacks, workspaceId } = gateway;
+		const scout = await gateway.agent("Scout", [
+			"mcp:read",
+			"mcp:call",
+			"board:read",
+			"board:act",
+		]);
+		await result<Subscribed>(scout.secret, "events/subscribe", {
+			name: "card.changed",
+			arguments: { scope: "board" },
+			delivery: delivery(),
+		});
+		const make = (title: string, assignee: object | null) =>
+			ok(
+				"POST",
+				`/v1/${workspaceId}/board/cards`,
+				{ body: { title, assignee } },
+				201,
+			);
+		// Its own card is told to it once, as its own, and never as the board's.
+		await make("Scout's own", { kind: "agent", id: scout.id });
+		await make("Someone's", null);
+		await settleBackgroundWork(gateway.server);
+		await waitFor(() => expect(callbacks.received.length).toBeGreaterThan(0));
+		expect(callbacks.received.map((post) => post.body.data)).toEqual([
+			expect.objectContaining({ scope: "board", title: "Someone's" }),
+		]);
 	});
 
 	it("verifies the receiver, then POSTs each event to it, signed", async () => {

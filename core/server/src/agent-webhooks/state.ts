@@ -7,6 +7,7 @@ import {
 	type AgentWebhookEventGroup,
 	agentWakeEventGroup,
 	agentWebhookSignatureStyle,
+	missingAgentWebhookGrants,
 	orderedAgentWebhookGroups,
 } from "@autonomo.us/common";
 import type {
@@ -116,26 +117,13 @@ export function wants(
 	);
 }
 
-/** What an agent needs to read anything over MCP: to list tools, and to call one. */
-const MCP_GRANTS = ["mcp:read", "mcp:call"] as const;
 /**
- * The grants an agent must hold to be sent a group's events, so that a
- * webhook never tells it more than its own credential could read. The three
- * groups that came first, and what happens to the agent itself, need none.
+ * Whether an agent holding `permissions` may be sent this event, so that a
+ * webhook never tells it more than its own credential could read. The grants
+ * of each group are in `AGENT_WEBHOOK_EVENT_GROUPS`. What else must hold,
+ * such as a card still being the agent's, is asked of the service that owns
+ * it before each POST.
  */
-const GROUP_GRANTS: Partial<Record<AgentWebhookEventGroup, readonly string[]>> =
-	{
-		organization: MCP_GRANTS,
-		loops: [...MCP_GRANTS, "loops:act"],
-		board: [...MCP_GRANTS, "board:act"],
-		threads: [...MCP_GRANTS, "board:talk"],
-		"shared-notes": MCP_GRANTS,
-		"own-notes": MCP_GRANTS,
-		models: [...MCP_GRANTS, "models:chat"],
-		web: [...MCP_GRANTS, "web:fetch"],
-	};
-
-/** Whether an agent holding `permissions` may be sent this event. */
 export function mayHear(
 	event: AgentWakeEvent,
 	permissions: readonly string[],
@@ -145,29 +133,36 @@ export function mayHear(
 		!permissions.includes("organization:decide")
 	)
 		return false;
+	// Reading the whole board does not cover its threads.
+	if (event.type === "thread.changed" && !permissions.includes("board:talk"))
+		return false;
 	const group = agentWakeEventGroup(event);
-	return (group ? (GROUP_GRANTS[group] ?? []) : []).every((grant) =>
-		permissions.includes(grant),
-	);
+	return !group || missingAgentWebhookGrants(group, permissions).length === 0;
 }
 
 /**
- * Events that come in bulk and say little each: note changes. A full queue
- * drops the oldest of them to keep an event that asks something of the agent.
+ * Events that come in bulk and say little each: changes to notes, cards, and
+ * threads. A full queue drops the oldest of them to keep an event that asks
+ * something of the agent.
  */
 const isBulk = (event: AgentWakeEvent) =>
+	event.type === "card.changed" ||
+	event.type === "thread.changed" ||
 	event.type === "synapse.note_created" ||
 	event.type === "synapse.note_updated" ||
 	event.type === "synapse.note_deleted";
 
 const iso = (ms: number) => new Date(ms).toISOString();
+/** A delivery's `webhook-id`. */
+export const newDeliveryId = () => `msg_${randomUUID().replaceAll("-", "")}`;
 
 /**
  * Adds an event to the next POST, or null when the webhook is not active, did
  * not choose the event's group, or already has this event. The first event
  * sets when the POST is due; later ones join it. A full queue makes room for
  * an event that asks something of the agent by dropping its oldest bulk
- * event, and otherwise counts the new event as omitted.
+ * event, and otherwise counts the new event as omitted. `unless`: the key of
+ * an event that says the same and more; when it was queued, this one is not.
  */
 export function enqueued(
 	webhook: StoredAgentWebhook,
@@ -175,10 +170,12 @@ export function enqueued(
 	key: string,
 	now: number,
 	timing: WebhookTiming,
+	unless?: string,
 ): StoredAgentWebhook | null {
 	if (
 		!wants(webhook, agentWakeEventGroup(event)) ||
-		webhook.recentKeys.includes(key)
+		webhook.recentKeys.includes(key) ||
+		(unless !== undefined && webhook.recentKeys.includes(unless))
 	)
 		return null;
 	let queue = webhook.queue;
@@ -255,6 +252,10 @@ export type Claim = {
 	webhook: StoredAgentWebhook;
 	/** The delivery to send, or null when the claim only tidied up. */
 	delivery: StoredDelivery | null;
+	/** Every queued event, when the agent's grants let it hear none of them. */
+	withheld?: AgentWakeEvent[];
+	/** A delivery given up on here: its last attempt started and never ended. */
+	abandoned?: StoredDelivery;
 };
 
 /**
@@ -295,33 +296,41 @@ function taken(
 		leaseUntil: null,
 	};
 	// The last allowed attempt was started and never finished: a crash.
+	const left: Pick<Claim, "abandoned"> = {};
 	if (
 		current.delivery &&
 		current.delivery.attempts > timing.retryDelaysMs.length
-	)
+	) {
+		left.abandoned = current.delivery;
 		current = gaveUp(
 			{ ...current, lastError: "interrupted", lastFailureAt: at },
 			now,
 			timing,
 		);
-	if (current.status !== "active") return { webhook: current, delivery: null };
+	}
+	if (current.status !== "active")
+		return { webhook: current, delivery: null, ...left };
 	let delivery = current.delivery;
 	if (!delivery) {
 		// Grants taken away since an event was queued take the event with them.
-		const events = permissions
-			? current.queue.filter((event) => mayHear(event, permissions))
-			: current.queue;
+		const hears = (event: AgentWakeEvent) =>
+			!permissions || mayHear(event, permissions);
+		const events = current.queue.filter(hears);
+		const withheld = current.queue.filter((event) => !hears(event));
 		if (!events.length)
 			return {
 				webhook: { ...current, queue: [], omitted: 0, dueAt: null },
 				delivery: null,
+				...(withheld.length ? { withheld } : {}),
+				...left,
 			};
 		delivery = {
-			id: `msg_${randomUUID().replaceAll("-", "")}`,
+			id: newDeliveryId(),
 			createdAt: at,
 			events,
 			omitted: current.omitted,
 			...(agentName === undefined ? {} : { agentName }),
+			...(withheld.length ? { withheld } : {}),
 			attempts: 0,
 		};
 		current = { ...current, queue: [], omitted: 0 };
@@ -331,6 +340,7 @@ function taken(
 	return {
 		webhook: { ...current, delivery, leaseId, leaseUntil, dueAt: leaseUntil },
 		delivery,
+		...left,
 	};
 }
 

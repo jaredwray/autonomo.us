@@ -1,5 +1,6 @@
 import {
 	type AgentWakeEvent,
+	type AgentWakeThreadChange,
 	BOARD_THREAD_LIMITS,
 	type BoardActor,
 	type BoardAssigneeRef,
@@ -17,6 +18,7 @@ import {
 	type OpenBoardThreadRequest,
 	type PostBoardThreadMessageRequest,
 } from "@autonomo.us/common";
+import type { BoardChange } from "../agent-webhooks/app-events.js";
 import type { AgentNotice } from "../agent-webhooks/webhooks.js";
 import { ServiceError } from "../service-error.js";
 import type { BoardDirectory } from "./directory.js";
@@ -46,7 +48,7 @@ export type ThreadFileHooks = {
 };
 export type ThreadWakeEvent = Extract<
 	AgentWakeEvent,
-	{ type: "thread.mentioned" }
+	{ type: "thread.mentioned" | "thread.changed" }
 >;
 export type BoardThreadsOptions = {
 	/** Wakes a mentioned agent. The thread has already changed when it runs. */
@@ -55,6 +57,8 @@ export type BoardThreadsOptions = {
 		agentId: string,
 		notice: AgentNotice,
 	): Promise<void>;
+	/** Reports every change to a thread. The thread has already changed when it runs. */
+	changed?(workspaceId: string, change: BoardChange): Promise<void>;
 	now?: () => number;
 };
 export type ThreadListFilter = {
@@ -128,7 +132,10 @@ export class BoardThreadsService {
 	private files?: ThreadFileHooks;
 	constructor(
 		private readonly repository: BoardThreadRepository,
-		private readonly board: Pick<BoardService, "read" | "assignments">,
+		private readonly board: Pick<
+			BoardService,
+			"read" | "assignments" | "assigneeOf"
+		>,
 		private readonly directory: BoardDirectory,
 		private readonly options: BoardThreadsOptions = {},
 	) {
@@ -330,6 +337,60 @@ export class BoardThreadsService {
 		return { ...summary, messages };
 	}
 
+	/**
+	 * Reports a change to the agents in the thread and the one that has its
+	 * card, mentioned or not, and to those that follow the whole board.
+	 * `mentions`: whom the change mentioned, who were told of that already.
+	 * `assignee`: who had the card, for a card that is not there to ask.
+	 */
+	private async report(
+		thread: StoredThreadSummary,
+		change: AgentWakeThreadChange,
+		by: BoardActor,
+		mentions: BoardMember[] = [],
+		assignee?: BoardMember | null,
+	) {
+		const { changed } = this.options;
+		if (!changed) return;
+		const { workspaceId, number, cardId } = thread;
+		const holder =
+			assignee === undefined && cardId
+				? await this.board.assigneeOf(workspaceId, cardId).catch(() => null)
+				: assignee;
+		const agents = new Set(
+			[...thread.participants, ...(holder ? [holder] : [])]
+				.filter((member) => member.kind === "agent")
+				.map((member) => member.id),
+		);
+		await changed(workspaceId, {
+			key: `thread:changed:${workspaceId}:${number}:${change === "deleted" ? change : thread.revision}`,
+			event: {
+				type: "thread.changed",
+				at: thread.updatedAt,
+				threadId: thread.id,
+				cardId,
+				subject: thread.subject,
+				change,
+				seq: thread.messageCount,
+				by,
+			},
+			own: [...agents].map((agentId) => ({
+				agentId,
+				...(mentions.some((m) => m.kind === "agent" && m.id === agentId)
+					? { asked: this.mentionKey(thread, thread.messageCount, agentId) }
+					: {}),
+			})),
+		}).catch(() => {});
+	}
+
+	private mentionKey(
+		thread: StoredThreadSummary,
+		seq: number,
+		agentId: string,
+	) {
+		return `thread:${thread.workspaceId}:${thread.number}:${seq}:${agentId}`;
+	}
+
 	private async notify(thread: StoredThread, message: BoardThreadMessage) {
 		const notify = this.options.notify;
 		if (!notify) return;
@@ -338,7 +399,7 @@ export class BoardThreadsService {
 				.filter((m) => m.kind === "agent" && !same(m, message.by))
 				.map((m) =>
 					notify(thread.workspaceId, m.id, {
-						key: `thread:${thread.workspaceId}:${thread.number}:${message.seq}:${m.id}`,
+						key: this.mentionKey(thread, message.seq, m.id),
 						event: {
 							type: "thread.mentioned",
 							at: message.at,
@@ -559,12 +620,13 @@ export class BoardThreadsService {
 				},
 			);
 			if (!there) {
-				await this.deleteByCard(workspaceId, cardId);
+				await this.drop(workspaceId, cardId);
 				throw new ServiceError("No such card on this workspace's board.", 404);
 			}
 		}
 		await this.repository.markRead(workspaceId, actorKey(actor), number, 1);
 		await this.notify(thread, message);
+		await this.report(thread, "opened", actor, mentions);
 		return this.withMessages(caller, thread, thread.messages);
 	}
 
@@ -662,6 +724,7 @@ export class BoardThreadsService {
 						seq,
 					);
 				await this.notify(thread, message);
+				await this.report(thread, "message", caller.actor, mentions);
 				return this.withMessages(caller, thread, [message]);
 			}
 		}
@@ -719,6 +782,7 @@ export class BoardThreadsService {
 	private async change(
 		caller: ThreadCaller,
 		id: string,
+		kind: AgentWakeThreadChange,
 		apply: (thread: StoredThread) => boolean,
 	): Promise<BoardThread> {
 		await this.visible(caller, id);
@@ -730,8 +794,10 @@ export class BoardThreadsService {
 			thread.updatedAt = iso(this.now());
 			thread.revision = before + 1;
 			settle(thread);
-			if (await this.repository.save(thread, before))
+			if (await this.repository.save(thread, before)) {
+				await this.report(thread, kind, caller.actor);
 				return this.withMessages(caller, thread, thread.messages);
+			}
 		}
 		throw conflict();
 	}
@@ -746,7 +812,7 @@ export class BoardThreadsService {
 			caller.actor.kind === "agent"
 				? new Set((await this.board.assignments(caller)).cards.map((c) => c.id))
 				: null;
-		return this.change(caller, id, (thread) => {
+		return this.change(caller, id, "resolved", (thread) => {
 			if (
 				caller.actor.kind === "agent" &&
 				!same(thread.createdBy, caller.actor) &&
@@ -772,7 +838,7 @@ export class BoardThreadsService {
 	async reopen(caller: ThreadCaller, id: string) {
 		if (caller.actor.kind !== "user")
 			throw new ServiceError("A person reopens a thread.", 403);
-		return this.change(caller, id, (thread) => {
+		return this.change(caller, id, "reopened", (thread) => {
 			if (thread.status === "open")
 				throw new ServiceError("This thread is open.", 409);
 			thread.status = "open";
@@ -785,20 +851,47 @@ export class BoardThreadsService {
 	async continue(caller: ThreadCaller, id: string) {
 		if (caller.actor.kind !== "user")
 			throw new ServiceError("A person continues a thread.", 403);
-		return this.change(caller, id, (thread) => {
+		return this.change(caller, id, "continued", (thread) => {
 			if (thread.continuedSeq === thread.messageCount) return false;
 			thread.continuedSeq = thread.messageCount;
 			return true;
 		});
 	}
 
+	/**
+	 * Deletes a card's threads, and the files on the card and in them, with the
+	 * card, which `by` deleted. Tells the agents it concerns of each thread.
+	 */
+	async deleteByCard(
+		workspaceId: string,
+		card: { id: string; assignee: BoardMember | null },
+		by: BoardActor,
+	) {
+		// Only who is told depends on this: the threads go either way.
+		const threads = await this.repository
+			.list(workspaceId, { cardId: card.id }, null)
+			.catch(() => []);
+		await this.drop(workspaceId, card.id);
+		const updatedAt = iso(this.now());
+		// One at a time: each report changes the queues of the same webhooks, and
+		// many at once would give up on some of them.
+		for (const thread of threads)
+			await this.report(
+				{ ...thread, updatedAt },
+				"deleted",
+				by,
+				[],
+				card.assignee,
+			);
+	}
+
 	/** Deletes a card's threads, and the files on the card and in them. */
-	async deleteByCard(workspaceId: string, cardId: string) {
+	private async drop(workspaceId: string, cardId: string) {
 		await this.repository.deleteByCard(workspaceId, cardId);
 		await this.files?.deleteByCard(workspaceId, cardId);
 	}
 
-	/** Whether a queued mention still says something true when it is sent. */
+	/** Whether a queued notice still says something true when it is sent. */
 	async mayNotify(
 		workspaceId: string,
 		agentId: string,
@@ -808,12 +901,27 @@ export class BoardThreadsService {
 		const thread =
 			number === null ? null : await this.repository.get(workspaceId, number);
 		const agent = { kind: "agent", id: agentId };
-		if (
-			!thread ||
-			thread.status !== "open" ||
-			!thread.participants.some((p) => same(p, agent))
-		)
-			return false;
+		if (event.type === "thread.changed" && event.change === "deleted")
+			return !thread;
+		if (!thread) return false;
+		const inThread = thread.participants.some((p) => same(p, agent));
+		if (event.type === "thread.mentioned") {
+			if (thread.status !== "open" || !inThread) return false;
+		} else {
+			// Whoever follows the whole board may read any thread.
+			if (
+				event.scope === "own" &&
+				!inThread &&
+				!(
+					thread.cardId &&
+					same(await this.board.assigneeOf(workspaceId, thread.cardId), agent)
+				)
+			)
+				return false;
+			if (event.change === "resolved") return thread.status === "resolved";
+			if (event.change === "reopened" || event.change === "continued")
+				return thread.status === "open";
+		}
 		const member = await this.directory.find(workspaceId, {
 			kind: "agent",
 			id: agentId,

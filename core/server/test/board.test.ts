@@ -1,5 +1,6 @@
 import {
 	type AgentWakePayload,
+	type AgentWebhookEventGroup,
 	BOARD_LIMITS,
 	type Board,
 	type BoardAssignees,
@@ -71,11 +72,14 @@ async function start() {
 		await settleBackgroundWork(gateway.server);
 		return posts.splice(0).flatMap((post) => post.data.events);
 	};
-	const listen = (agentId: string) =>
+	const listen = (
+		agentId: string,
+		events: AgentWebhookEventGroup[] = ["board"],
+	) =>
 		gateway.ok(
 			"POST",
 			`/v1/agents/${agentId}/webhook`,
-			{ body: { url: "https://hooks.example.com/wake", events: ["board"] } },
+			{ body: { url: "https://hooks.example.com/wake", events } },
 			201,
 		);
 	return {
@@ -910,6 +914,139 @@ describe("board notices to an agent's webhook", () => {
 			body: { expectedRevision: 2, column: "todo" },
 		});
 		expect(await woken()).toEqual([]);
+	});
+
+	it("tells an agent of every change someone else makes to its card", async () => {
+		const { agent, tool, create, act, ok, base, listen, woken, origin, owner } =
+			await start();
+		const scout = await agent("Scout", WORKER);
+		const captain = await agent("Captain", READER);
+		await listen(scout.id, ["board", "card-changes"]);
+		const card = await create({
+			title: "Fix the invite 500",
+			brief: "The passphrase is swordfish.",
+			kind: "code",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		// One change is one notice: the one that asks for something.
+		expect((await woken()).map((event) => event.type)).toEqual([
+			"card.assigned",
+		]);
+		let revision = card.revision;
+		const patch = async (body: object) => {
+			({ revision } = await ok<BoardCard>("PATCH", `${base}/cards/${card.id}`, {
+				body: { expectedRevision: revision, ...body },
+			}));
+		};
+		/** The changes the agent was told of, all of them about its own card. */
+		const told = async () => {
+			const events = await woken();
+			expect(JSON.stringify(events)).not.toContain("swordfish");
+			return events.map((event) => {
+				expect(event).toMatchObject({
+					type: "card.changed",
+					scope: "own",
+					cardId: card.id,
+					revision,
+				});
+				return event.type === "card.changed" ? event.changes : null;
+			});
+		};
+
+		await patch({ title: "Fix the invite error" });
+		expect(await told()).toEqual([["edited"]]);
+		({ revision } = await act(card.id, "notes", { text: "swordfish" }));
+		expect(await told()).toEqual([["note"]]);
+		({ revision } = await act(card.id, "move", {
+			expectedRevision: revision,
+			column: "in_review",
+		}));
+		expect(await told()).toEqual([["moved"]]);
+		({ revision } = await ok<BoardCard>(
+			"PUT",
+			`${base}/cards/${card.id}/code`,
+			{ body: { diff: DIFF } },
+		));
+		expect(await told()).toEqual([["diff"]]);
+		// A second diff replaces the entry of the first, and is news all the same.
+		({ revision } = await ok<BoardCard>(
+			"PUT",
+			`${base}/cards/${card.id}/code`,
+			{ body: { diff: DIFF_2 } },
+		));
+		expect(await told()).toEqual([["diff"]]);
+
+		// A file on the card changes no revision, and is news all the same.
+		const sent = await fetch(
+			`${origin}${base}/files?name=spec.txt&card=${card.id}`,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${owner.token}`,
+					"content-type": "application/octet-stream",
+				},
+				body: "swordfish",
+			},
+		);
+		expect(sent.status).toBe(201);
+		const file = (await sent.json()) as { id: string };
+		expect(await told()).toEqual([["files"]]);
+		await ok("DELETE", `${base}/files/${file.id}`, {}, 204);
+		expect(await told()).toEqual([["files"]]);
+
+		// What the agent does itself is no news to it.
+		await tool(scout.secret, "board_note", { card: card.id, text: "Done." });
+		expect(await woken()).toEqual([]);
+
+		// It hears that it lost the card, and nothing else about it.
+		({ revision } = await ok<BoardCard>("GET", `${base}/cards/${card.id}`));
+		await patch({
+			title: "Not for Scout",
+			assignee: { kind: "agent", id: captain.id },
+		});
+		expect(await woken()).toEqual([
+			expect.objectContaining({
+				type: "card.changed",
+				title: "Fix the invite error",
+				changes: ["unassigned"],
+			}),
+		]);
+		await act(card.id, "notes", { text: "For Captain only." });
+		expect(await woken()).toEqual([]);
+
+		const doomed = await create({
+			title: "Gone soon",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		await woken();
+		await ok("DELETE", `${base}/cards/${doomed.id}`, {}, 204);
+		expect(await woken()).toMatchObject([
+			{ type: "card.changed", cardId: doomed.id, changes: ["deleted"] },
+		]);
+	});
+
+	it("tells an agent that follows the whole board of any card, once per change", async () => {
+		const { agent, create, ok, base, listen, woken } = await start();
+		const captain = await agent("Captain", READER);
+		const scout = await agent("Scout", WORKER);
+		await listen(captain.id, ["card-changes", "board-changes"]);
+		// Choosing the group is not enough: Scout may not read the whole board,
+		// so each change below makes one event and not two.
+		await listen(scout.id, ["board-changes"]);
+		const card = await create({ title: "Anyone's" });
+		expect(await woken()).toMatchObject([
+			{ type: "card.changed", scope: "board", changes: ["created"] },
+		]);
+		await ok("PATCH", `${base}/cards/${card.id}`, {
+			body: {
+				expectedRevision: 1,
+				assignee: { kind: "agent", id: captain.id },
+			},
+		});
+		// It is Captain's own card and on the board: that is one notice.
+		expect(await woken()).toMatchObject([
+			{ type: "card.changed", scope: "own", changes: ["assigned"] },
+		]);
 	});
 });
 

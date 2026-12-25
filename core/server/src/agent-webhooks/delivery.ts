@@ -5,6 +5,7 @@ import {
 	type AgentWakeActor,
 	type AgentWakeEvent,
 	type AgentWakePayload,
+	type AgentWakeThreadChange,
 	type AgentWebhookHeader,
 	type AgentWebhookSignatureStyle,
 	agentWebhookSignatureStyle,
@@ -112,12 +113,45 @@ const MODELS_CHANGE = {
 	failover: "its failover",
 };
 
+const THREAD_CHANGE: Record<AgentWakeThreadChange, string> = {
+	opened: "opened",
+	message: "wrote in",
+	resolved: "resolved",
+	reopened: "reopened",
+	continued: "let agents post again in",
+	deleted: "deleted",
+};
+type CardChanged = Extract<AgentWakeEvent, { type: "card.changed" }>;
+const cardChange = (
+	change: CardChanged["changes"][number],
+	event: CardChanged,
+): string =>
+	({
+		created: "created",
+		edited: "edited",
+		assigned: "assigned",
+		unassigned: event.scope === "own" ? "no longer yours" : "unassigned",
+		claimed: "claimed",
+		moved: `moved to ${BOARD_COLUMNS[event.column]}`,
+		note: "new note",
+		question: "new question",
+		answer: "question answered",
+		decision: "decision asked",
+		decided: "decision made",
+		linked: "pull request link changed",
+		diff: "diff changed",
+		files: "files changed",
+		deleted: "deleted",
+	})[change];
+
 /** What to do about the events of one kind, said once below the list. */
 const NEXT = {
 	loops:
 		"Call board_assignments (or loops_assignments) to retrieve your current loop steps.",
 	board:
 		"Read each card above with board_read. Take a card with board_claim before you work on it, and give the link to this run as run when it has one: the card then shows that you took the work up, and where.",
+	changes:
+		"A change to a card asks nothing of you by itself. Read the card with board_read when the change bears on your work.",
 	threads:
 		"Read each thread above with board_thread_read. Reply with board_thread_post only when you have something to add.",
 	organization:
@@ -131,148 +165,118 @@ const NEXT = {
 	models: "Call models_list to see the models you can use now.",
 } as const;
 
+/** What happened, in one line: names and places, never message text or note bodies. */
+export function eventLine(event: AgentWakeEvent): string {
+	switch (event.type) {
+		case "loop.assigned":
+			return `A workflow step is ready in loop run ${line(event.runId)}.`;
+		case "card.assigned":
+			return `${who(event.by)} assigned you card ${line(event.cardId)}, "${line(event.title)}".`;
+		case "card.answered":
+			return `${who(event.by)} answered your question on card ${line(event.cardId)}, "${line(event.title)}".`;
+		case "card.decided":
+			return `${who(event.by)} decided what was asked on card ${line(event.cardId)}, "${line(event.title)}".`;
+		case "card.returned":
+			return `${who(event.by)} sent card ${line(event.cardId)}, "${line(event.title)}", back to ${BOARD_COLUMNS[event.column]}.`;
+		case "card.changed":
+			return `${who(event.by)} changed ${event.scope === "own" ? "your card" : "card"} ${line(event.cardId)}, "${line(event.title)}": ${event.changes.map((change) => cardChange(change, event)).join(", ")}.`;
+		case "thread.changed":
+			return `${who(event.by)} ${THREAD_CHANGE[event.change]} thread ${line(event.threadId)}, "${line(event.subject)}"${event.cardId ? ` on card ${line(event.cardId)}` : ""}.`;
+		case "thread.mentioned":
+			return `${who(event.by)} mentioned you in thread ${line(event.threadId)}, "${line(event.subject)}"${event.cardId ? ` on card ${line(event.cardId)}` : ""}.`;
+		case "decision.assigned":
+			return `Decision case ${event.caseId} is assigned to you.`;
+		case "decision.outcome":
+			return `Decision case ${event.caseId} received outcome ${event.outcomeId}.`;
+		case "proposal.decided":
+			return `${line(event.decidedBy)} ${event.status} your proposal to ${event.action} "${line(event.title)}" in the shared Synapse.`;
+		case "synapse.note_created":
+		case "synapse.note_updated":
+		case "synapse.note_deleted":
+			return event.previousTitle
+				? `${who(event.by)} renamed "${line(event.previousTitle)}" to "${line(event.title)}" in ${SPACE[event.space]}.`
+				: `${who(event.by)} ${NOTE_VERB[event.type]} "${line(event.title)}" in ${SPACE[event.space]}.`;
+		case "synapse.imported":
+			return `${who(event.by)} imported notes into ${SPACE[event.space]}: ${event.created} created, ${event.updated} changed.`;
+		case "agent.updated": {
+			const did = [
+				event.previousName && `renamed you from "${line(event.previousName)}"`,
+				event.changes.includes("description") && "changed your description",
+			].filter(Boolean);
+			return `${who(event.by)} ${did.join(" and ") || "changed your settings"}.`;
+		}
+		case "agent.permissions_changed": {
+			const parts = [
+				event.added.length &&
+					`added ${event.added.map((id) => line(id)).join(", ")}`,
+				event.removed.length &&
+					`removed ${event.removed.map((id) => line(id)).join(", ")}`,
+			].filter(Boolean);
+			return `${who(event.by)} changed your grants: ${parts.join("; ")}.`;
+		}
+		case "agent.token_rolled":
+			return `${who(event.by)} rolled your agent token. The token it replaced works until ${event.previousValidUntil}.`;
+		case "agent.app_connected":
+			return `The app ${line(event.app)} signed in to you${event.approvedBy ? `, approved by ${line(event.approvedBy)}` : ""}.`;
+		case "agent.app_disconnected":
+			return `The app ${line(event.app)} was disconnected from you${event.by ? ` by ${line(event.by)}` : ""}. ${line(event.reason, 200)}`;
+		case "models.changed":
+			return `${who(event.by)} changed the workspace's models: ${MODELS_CHANGE[event.change]}.`;
+		case "web.changed":
+			return `${who(event.by)} changed the workspace's web access: its ${event.change}.`;
+		case "webhook.test":
+			return `${line(event.requestedBy)} sent a test from the autonomo.us dashboard. Nothing happened, so there is nothing to do.`;
+	}
+}
+
+/** What to do about an event, as `NEXT` words it; null when nothing is. */
+function adviceFor(event: AgentWakeEvent): keyof typeof NEXT | null {
+	switch (event.type) {
+		case "loop.assigned":
+			return "loops";
+		case "card.assigned":
+		case "card.answered":
+		case "card.decided":
+		case "card.returned":
+			return "board";
+		case "card.changed":
+			return event.changes.includes("deleted") ? null : "changes";
+		case "thread.changed":
+			return event.change === "deleted" ? null : "threads";
+		case "thread.mentioned":
+			return "threads";
+		case "decision.assigned":
+		case "decision.outcome":
+			return "organization";
+		case "proposal.decided":
+			return "proposals";
+		case "synapse.note_created":
+		case "synapse.note_updated":
+		case "synapse.imported":
+			return "notes";
+		case "agent.permissions_changed":
+			return "agent";
+		case "models.changed":
+			return "models";
+		default:
+			return null;
+	}
+}
+
 /**
  * The payload's `text`: what happened and what to do next, in words. A
- * Claude Code routine passes only this field to its run. It holds names and
- * places, never message text or note bodies.
+ * Claude Code routine passes only this field to its run.
  */
 export function wakeText(
 	agentName: string,
 	events: readonly AgentWakeEvent[],
 	omitted: number,
 ): string {
-	const lines: string[] = [];
-	const next = new Set<keyof typeof NEXT>();
-	for (const event of events) {
-		switch (event.type) {
-			case "loop.assigned":
-				next.add("loops");
-				lines.push(
-					`- A workflow step is ready in loop run ${line(event.runId)}.`,
-				);
-				break;
-			case "card.assigned":
-				next.add("board");
-				lines.push(
-					`- ${who(event.by)} assigned you card ${line(event.cardId)}, "${line(event.title)}".`,
-				);
-				break;
-			case "card.answered":
-				next.add("board");
-				lines.push(
-					`- ${who(event.by)} answered your question on card ${line(event.cardId)}, "${line(event.title)}".`,
-				);
-				break;
-			case "card.decided":
-				next.add("board");
-				lines.push(
-					`- ${who(event.by)} decided what was asked on card ${line(event.cardId)}, "${line(event.title)}".`,
-				);
-				break;
-			case "card.returned":
-				next.add("board");
-				lines.push(
-					`- ${who(event.by)} sent card ${line(event.cardId)}, "${line(event.title)}", back to ${BOARD_COLUMNS[event.column]}.`,
-				);
-				break;
-			case "thread.mentioned":
-				next.add("threads");
-				lines.push(
-					`- ${who(event.by)} mentioned you in thread ${line(event.threadId)}, "${line(event.subject)}"${event.cardId ? ` on card ${line(event.cardId)}` : ""}.`,
-				);
-				break;
-			case "decision.assigned":
-				next.add("organization");
-				lines.push(`- Decision case ${event.caseId} is assigned to you.`);
-				break;
-			case "decision.outcome":
-				next.add("organization");
-				lines.push(
-					`- Decision case ${event.caseId} received outcome ${event.outcomeId}.`,
-				);
-				break;
-			case "proposal.decided":
-				next.add("proposals");
-				lines.push(
-					`- ${line(event.decidedBy)} ${event.status} your proposal to ${event.action} "${line(event.title)}" in the shared Synapse.`,
-				);
-				break;
-			case "synapse.note_created":
-			case "synapse.note_updated":
-			case "synapse.note_deleted":
-				if (event.type !== "synapse.note_deleted") next.add("notes");
-				lines.push(
-					event.previousTitle
-						? `- ${who(event.by)} renamed "${line(event.previousTitle)}" to "${line(event.title)}" in ${SPACE[event.space]}.`
-						: `- ${who(event.by)} ${NOTE_VERB[event.type]} "${line(event.title)}" in ${SPACE[event.space]}.`,
-				);
-				break;
-			case "synapse.imported":
-				next.add("notes");
-				lines.push(
-					`- ${who(event.by)} imported notes into ${SPACE[event.space]}: ${event.created} created, ${event.updated} changed.`,
-				);
-				break;
-			case "agent.updated": {
-				const did = [
-					event.previousName &&
-						`renamed you from "${line(event.previousName)}"`,
-					event.changes.includes("description") && "changed your description",
-				].filter(Boolean);
-				lines.push(
-					`- ${who(event.by)} ${did.join(" and ") || "changed your settings"}.`,
-				);
-				break;
-			}
-			case "agent.permissions_changed": {
-				next.add("agent");
-				const parts = [
-					event.added.length &&
-						`added ${event.added.map((id) => line(id)).join(", ")}`,
-					event.removed.length &&
-						`removed ${event.removed.map((id) => line(id)).join(", ")}`,
-				].filter(Boolean);
-				lines.push(
-					`- ${who(event.by)} changed your grants: ${parts.join("; ")}.`,
-				);
-				break;
-			}
-			case "agent.token_rolled":
-				lines.push(
-					`- ${who(event.by)} rolled your agent token. The token it replaced works until ${event.previousValidUntil}.`,
-				);
-				break;
-			case "agent.app_connected":
-				lines.push(
-					`- The app ${line(event.app)} signed in to you${event.approvedBy ? `, approved by ${line(event.approvedBy)}` : ""}.`,
-				);
-				break;
-			case "agent.app_disconnected":
-				lines.push(
-					`- The app ${line(event.app)} was disconnected from you${event.by ? ` by ${line(event.by)}` : ""}. ${line(event.reason, 200)}`,
-				);
-				break;
-			case "models.changed":
-				next.add("models");
-				lines.push(
-					`- ${who(event.by)} changed the workspace's models: ${MODELS_CHANGE[event.change]}.`,
-				);
-				break;
-			case "web.changed":
-				lines.push(
-					`- ${who(event.by)} changed the workspace's web access: its ${event.change}.`,
-				);
-				break;
-			case "webhook.test":
-				lines.push(
-					`- ${line(event.requestedBy)} sent a test from the autonomo.us dashboard. Nothing happened, so there is nothing to do.`,
-				);
-				break;
-		}
-	}
+	const lines = events.map((event) => `- ${eventLine(event)}`);
+	const next = new Set(events.map(adviceFor));
 	if (omitted)
 		lines.push(
-			`- ${omitted} more ${omitted === 1 ? "update" : "updates"} did not fit here; your proposals and Synapse show them.`,
+			`- ${omitted} more ${omitted === 1 ? "update" : "updates"} did not fit here; the board, your proposals, and Synapse show them.`,
 		);
 	const total = events.length + omitted;
 	// In the order of `NEXT`, whatever order the events came in.

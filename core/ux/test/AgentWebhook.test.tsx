@@ -141,9 +141,17 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 			}) as HTMLInputElement
 		).checked,
 	).toBe(true);
-	// The rest of the app is offered too, by area, and starts unchecked.
+	// So is every change to the agent's cards and threads. Scout lacks the
+	// grants to hear of them, and the form says which.
 	const box = (name: RegExp) =>
 		card().getByRole("checkbox", { name }) as HTMLInputElement;
+	expect(box(/^Every change to its cards/).checked).toBe(true);
+	expect(
+		card().getAllByText(
+			"Nothing is sent until the agent has: Board: Work cards.",
+		),
+	).toHaveLength(2);
+	// The rest of the app is offered too, by area, and starts unchecked.
 	for (const name of [/^Shared notes/, /^Agent settings/, /^Web access/])
 		expect(box(name).checked).toBe(false);
 	fireEvent.click(
@@ -195,6 +203,19 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	expect(
 		await card().findByText("Test failed: the receiver answered 401."),
 	).toBeDefined();
+	// The log shows both, latest first, with what the receiver answered.
+	const log = () =>
+		within(card().getByRole("region", { name: "Recent deliveries" }));
+	const rows = () => log().queryAllByRole("group");
+	await waitFor(() => expect(rows()).toHaveLength(2));
+	expect(rows()[0].textContent).toMatch(
+		/^FailedTestThe receiver answered 401\./,
+	);
+	expect(rows()[1].textContent).toMatch(
+		/^DeliveredTestThe receiver answered 200\./,
+	);
+	expect(rows()[0].textContent).toContain("Founder sent a test");
+	expect(rows()[0].textContent).toContain("api.anthropic.com");
 
 	fireEvent.click(card().getByRole("button", { name: "Pause" }));
 	await waitFor(() =>
@@ -210,7 +231,9 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	fireEvent.click(card().getByRole("checkbox", { name: /^Shared notes/ }));
 	fireEvent.click(card().getByRole("button", { name: "Save webhook" }));
 	await waitFor(() =>
-		expect(facts(card(), "Wakes on")).toBe("Proposal decisions, Shared notes"),
+		expect(facts(card(), "Wakes on")).toBe(
+			"Decisions, Board cards, Every change to its cards, Board threads, Every change to its threads, Proposal decisions, Shared notes",
+		),
 	);
 	// The saved headers and key were kept.
 	expect(facts(card(), "Headers")).toBe("anthropic-version");
@@ -218,7 +241,7 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	const history = within(screen.getByRole("region", { name: "History" }));
 	expect(
 		await history.findByText(
-			"Webhook changed: wakes on proposal decisions, shared notes.",
+			"Webhook changed: wakes on decisions, board cards, every change to its cards, board threads, every change to its threads, proposal decisions, shared notes.",
 		),
 	).toBeDefined();
 
@@ -230,6 +253,32 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	expect(
 		await screen.findByText("Deleted the webhook of Scout."),
 	).toBeDefined();
+});
+
+it("says what an existing webhook leaves out, and what the agent may not be sent", async () => {
+	const { agent, hook } = await boot();
+	await hook({
+		url: "https://hooks.example.com/x",
+		events: ["threads", "proposals"],
+	});
+	window.history.replaceState(null, "", `#/agents/${agent.id}`);
+	render(
+		<StrictMode>
+			<App />
+		</StrictMode>,
+	);
+	await screen.findByRole("region", { name: "Webhook" });
+	const card = () => within(screen.getByRole("region", { name: "Webhook" }));
+	expect(
+		await card().findByText(
+			/are not sent: Board threads \(needs Board: Talk in threads\)\./,
+		),
+	).toBeDefined();
+	// Only what Scout could be sent is offered: it has no board grant.
+	expect(
+		card().getByText(/^This webhook does not wake Scout on: Decisions\./),
+	).toBeDefined();
+	expect(await card().findByText(/^Nothing was sent yet/)).toBeDefined();
 });
 
 it("keeps saved headers when a routine webhook is edited", async () => {

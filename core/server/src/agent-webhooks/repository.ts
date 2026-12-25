@@ -25,6 +25,8 @@ export type StoredDelivery = {
 	omitted: number;
 	/** The agent's name when the delivery was made up, so every attempt sends the same body. */
 	agentName?: string;
+	/** Queued events left out for the agent's grants, which the log names. */
+	withheld?: AgentWakeEvent[];
 	/** Attempts started so far, a crashed one included. */
 	attempts: number;
 };
@@ -129,7 +131,19 @@ export interface AgentWebhookRepository {
 }
 
 /** Most compare-and-set retries before a change gives up. */
-const MAX_TRIES = 8;
+const MAX_TRIES = 40;
+/** Retries that start at once. Later ones wait a random time first. */
+const QUICK_TRIES = 4;
+const MAX_WAIT_MS = 100;
+
+/**
+ * Spreads out the changes that meet on one webhook, as when many cards change
+ * at the same time. Without it, some of them lose each try and are lost.
+ */
+const pause = (tries: number) =>
+	new Promise<void>((resolve) =>
+		setTimeout(resolve, Math.random() * Math.min(tries * 5, MAX_WAIT_MS)),
+	);
 
 /**
  * Reads a webhook, applies `change`, and writes the result if nobody wrote in
@@ -152,6 +166,7 @@ export async function mutateWebhook(
 		if (!next) return null;
 		const written = { ...next, version: current.version + 1 };
 		if (await repository.replace(written, current.version)) return written;
+		if (tries >= QUICK_TRIES) await pause(tries);
 		current = await repository.get(workspaceId, agentId);
 	}
 	throw new AgentWebhookError(

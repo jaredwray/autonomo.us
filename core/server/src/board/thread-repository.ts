@@ -59,11 +59,11 @@ export interface BoardThreadRepository {
 	get(workspaceId: string, number: number): Promise<StoredThread | null>;
 	/** Replaces the thread while it still has revision `expected`. */
 	save(thread: StoredThread, expected: number): Promise<boolean>;
-	/** Latest first, at most `limit`. */
+	/** Latest first, at most `limit`; null lists them all. */
 	list(
 		workspaceId: string,
 		filter: ThreadFilter,
-		limit?: number,
+		limit?: number | null,
 	): Promise<StoredThreadSummary[]>;
 	countOpen(
 		workspaceId: string,
@@ -143,13 +143,13 @@ export class MemoryBoardThreadRepository implements BoardThreadRepository {
 	async list(
 		workspaceId: string,
 		filter: ThreadFilter,
-		limit = BOARD_THREAD_LIMITS.listed,
+		limit: number | null = BOARD_THREAD_LIMITS.listed,
 	) {
 		return structuredClone(
 			this.in(workspaceId)
 				.filter((thread) => matches(thread, filter))
 				.sort(latest)
-				.slice(0, limit),
+				.slice(0, limit ?? undefined),
 		);
 	}
 	async countOpen(
@@ -271,7 +271,7 @@ export class MongoBoardThreadRepository implements BoardThreadRepository {
 	async list(
 		workspaceId: string,
 		filter: ThreadFilter,
-		limit = BOARD_THREAD_LIMITS.listed,
+		limit: number | null = BOARD_THREAD_LIMITS.listed,
 	) {
 		await this.ready();
 		return this.threads()
@@ -289,7 +289,7 @@ export class MongoBoardThreadRepository implements BoardThreadRepository {
 				{ projection: { _id: 0, messages: 0 } },
 			)
 			.sort({ updatedAt: -1, number: -1 })
-			.limit(limit)
+			.limit(limit ?? 0)
 			.toArray();
 	}
 	async countOpen(

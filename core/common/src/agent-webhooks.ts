@@ -9,7 +9,8 @@
  * a notice. It says what happened and where, and holds no message text or
  * note body: the agent reads those over MCP with its own credential.
  */
-import type { BoardColumn } from "./board.js";
+import type { AgentTokenPermission } from "./agent-tokens.js";
+import type { BoardActivity, BoardColumn } from "./board.js";
 import type { SynapseActor, SynapseProposalAction } from "./synapse.js";
 
 /** Where in the app an event comes from, as the dashboard heads each list. */
@@ -20,11 +21,15 @@ export const AGENT_WEBHOOK_AREAS = {
 } as const;
 export type AgentWebhookArea = keyof typeof AGENT_WEBHOOK_AREAS;
 
+/** What an agent needs to read anything over MCP: to list tools, and to call one. */
+const MCP_GRANTS = ["mcp:read", "mcp:call"] as const;
+
 /**
  * Everything that can wake an agent, across the app, in the order the
  * dashboard lists it. A webhook chooses groups; `types` are the events each
  * group sends. An agent only hears what its own credential could read over
- * MCP, or what happened to the agent itself.
+ * MCP, or what happened to the agent itself: `grants` are what it must hold
+ * to be sent the group, checked when an event is queued and before each POST.
  */
 export const AGENT_WEBHOOK_EVENT_GROUPS = {
 	organization: {
@@ -32,30 +37,56 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 		label: "Decisions",
 		hint: "A case needs this agent's review, or its own blocked work received an outcome. Retrieve the case to read it.",
 		types: ["decision.assigned", "decision.outcome"],
+		grants: MCP_GRANTS,
 	},
 	loops: {
 		area: "workspace",
 		label: "Loop assignments (legacy)",
 		hint: "A loop workflow step is ready for this agent to perform or verify. Sent only to an agent without the Board: Work cards grant: choose Board cards instead, where loop steps arrive as cards.",
 		types: ["loop.assigned"],
+		grants: [...MCP_GRANTS, "loops:act"],
 	},
 	board: {
 		area: "workspace",
 		label: "Board cards",
 		hint: "A card is assigned to this agent, a person answers its question, a decision asked on its card is made, or a person sends its card back for more work. Only an agent with the Board: Work cards grant is woken.",
 		types: ["card.assigned", "card.answered", "card.decided", "card.returned"],
+		grants: [...MCP_GRANTS, "board:act"],
+	},
+	"card-changes": {
+		area: "workspace",
+		label: "Every change to its cards",
+		hint: "Someone else changes a card assigned to this agent in any way: its text, column, assignee, notes, decisions, pull request, diff, or files, or deletes it. Only an agent with the Board: Work cards grant is woken.",
+		types: ["card.changed"],
+		grants: [...MCP_GRANTS, "board:act"],
 	},
 	threads: {
 		area: "workspace",
 		label: "Board threads",
 		hint: "Someone mentions this agent in a board thread. Only an agent with the Board: Talk in threads grant is woken.",
 		types: ["thread.mentioned"],
+		grants: [...MCP_GRANTS, "board:talk"],
+	},
+	"thread-changes": {
+		area: "workspace",
+		label: "Every change to its threads",
+		hint: "Someone else writes in, resolves, or reopens a board thread this agent is in, or one on a card assigned to it, with or without a mention. Only an agent with the Board: Talk in threads grant is woken.",
+		types: ["thread.changed"],
+		grants: [...MCP_GRANTS, "board:talk"],
+	},
+	"board-changes": {
+		area: "workspace",
+		label: "The whole board",
+		hint: "Someone else changes any card or thread on the workspace's board. A busy board sends many POSTs. Only an agent with the Board: Read grant is woken, and only one that also has Board: Talk in threads hears of threads.",
+		types: ["card.changed", "thread.changed"],
+		grants: [...MCP_GRANTS, "board:read"],
 	},
 	proposals: {
 		area: "synapse",
 		label: "Proposal decisions",
 		hint: "A workspace admin approves or rejects one of the agent's Synapse proposals.",
 		types: ["proposal.decided"],
+		grants: [],
 	},
 	"shared-notes": {
 		area: "synapse",
@@ -67,6 +98,7 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 			"synapse.note_deleted",
 			"synapse.imported",
 		],
+		grants: MCP_GRANTS,
 	},
 	"own-notes": {
 		area: "synapse",
@@ -78,30 +110,35 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 			"synapse.note_deleted",
 			"synapse.imported",
 		],
+		grants: MCP_GRANTS,
 	},
 	agent: {
 		area: "agent",
 		label: "Agent settings",
 		hint: "A workspace admin renames the agent, changes its description or grants, or rolls its token.",
 		types: ["agent.updated", "agent.permissions_changed", "agent.token_rolled"],
+		grants: [],
 	},
 	connections: {
 		area: "agent",
 		label: "App sign-ins",
 		hint: "An app signs in to the agent with OAuth, or is disconnected from it.",
 		types: ["agent.app_connected", "agent.app_disconnected"],
+		grants: [],
 	},
 	models: {
 		area: "workspace",
 		label: "Models",
 		hint: "The workspace's models, routing, or failover change. Only an agent with the Models: Chat grant is woken.",
 		types: ["models.changed"],
+		grants: [...MCP_GRANTS, "models:chat"],
 	},
 	web: {
 		area: "workspace",
 		label: "Web access",
 		hint: "The workspace's web policy or proxies change. Only an agent with the Web: Fetch grant is woken.",
 		types: ["web.changed"],
+		grants: [...MCP_GRANTS, "web:fetch"],
 	},
 } as const satisfies Record<
 	string,
@@ -110,6 +147,7 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 		label: string;
 		hint: string;
 		types: readonly AgentWakeEvent["type"][];
+		grants: readonly AgentTokenPermission[];
 	}
 >;
 export type AgentWebhookEventGroup = keyof typeof AGENT_WEBHOOK_EVENT_GROUPS;
@@ -126,12 +164,28 @@ export const AGENT_WEBHOOK_EVENTS = groupTexts("label");
 /** What each group sends, in a sentence. */
 export const AGENT_WEBHOOK_EVENT_HINTS = groupTexts("hint");
 /**
- * The groups a new webhook starts with: what asks the agent to act. The rest
- * report changes around it, and are chosen per webhook.
+ * The groups a new webhook starts with: what asks the agent to act, and every
+ * change to the cards and threads it is in. The rest report changes around
+ * it, and are chosen per webhook.
  */
 export const DEFAULT_AGENT_WEBHOOK_EVENTS: readonly AgentWebhookEventGroup[] = [
+	"organization",
+	"board",
+	"card-changes",
+	"threads",
+	"thread-changes",
 	"proposals",
 ];
+
+/** The grants an agent lacks to be sent a group's events; empty when it may be. */
+export function missingAgentWebhookGrants(
+	group: AgentWebhookEventGroup,
+	permissions: readonly string[],
+): AgentTokenPermission[] {
+	const grants: readonly AgentTokenPermission[] =
+		AGENT_WEBHOOK_EVENT_GROUPS[group].grants;
+	return grants.filter((grant) => !permissions.includes(grant));
+}
 
 /** The groups of one area, in the dashboard's order. */
 export function agentWebhookGroupsIn(
@@ -155,7 +209,7 @@ export function orderedAgentWebhookGroups(
 /**
  * The group a webhook must have chosen to be sent this event, or null for an
  * event no group sends (a test). A Synapse event belongs to the group of the
- * space it happened in.
+ * space it happened in, and a change on the board to the group of its scope.
  */
 export function agentWakeEventGroup(
 	event: AgentWakeEvent,
@@ -168,8 +222,12 @@ export function agentWakeEventGroup(
 		case "card.decided":
 		case "card.returned":
 			return "board";
+		case "card.changed":
+			return event.scope === "board" ? "board-changes" : "card-changes";
 		case "thread.mentioned":
 			return "threads";
+		case "thread.changed":
+			return event.scope === "board" ? "board-changes" : "thread-changes";
 		case "decision.assigned":
 		case "decision.outcome":
 			return "organization";
@@ -219,6 +277,10 @@ export const AGENT_WEBHOOK_LIMITS = {
 	timeoutSeconds: 10,
 	/** The longest `retry-after` a 429 can ask for; a longer one waits this long. */
 	maxRetryAfterSeconds: 3600,
+	/** Deliveries a webhook's log keeps; the oldest make room for new ones. */
+	deliveriesLogged: 200,
+	/** How long the log keeps a delivery. */
+	deliveryLogDays: 30,
 } as const;
 
 /** The header a Claude Code routine's `/fire` endpoint requires besides the token. */
@@ -486,7 +548,7 @@ export type AgentWebhookSecret = { webhook: AgentWebhook; secret: string };
 
 export type CreateAgentWebhookRequest = {
 	url: string;
-	/** Defaults to every group. */
+	/** Defaults to `DEFAULT_AGENT_WEBHOOK_EVENTS`. */
 	events?: AgentWebhookEventGroup[];
 	/** Sent as `Authorization: Bearer <authKey>` with each POST. */
 	authKey?: string;
@@ -517,6 +579,70 @@ export type AgentWebhookTestResult = {
 	durationMs: number;
 };
 
+/**
+ * Why an event of a delivery was not sent. `grant`: the agent lacks a grant
+ * the event needs. `stale`: it stopped being true before the POST, as for a
+ * message the agent has read or a card that is no longer its own.
+ */
+export type AgentWebhookWithheld = "grant" | "stale";
+/**
+ * How a delivery stands. `retrying`: the last attempt failed and another is
+ * due. `failed`: it was given up on. `dropped`: it was called off, for the
+ * delivery's `reason`.
+ */
+export type AgentWebhookDeliveryStatus =
+	| "delivered"
+	| "retrying"
+	| "failed"
+	| "dropped";
+/**
+ * Why a delivery was dropped. `withheld`: none of its events could be sent
+ * (see each event's `withheld`). `agent`: the agent was revoked or expired,
+ * or its workspace archived. `stopped`: the webhook was paused or stopped
+ * before another attempt.
+ */
+export type AgentWebhookDropReason = "withheld" | "agent" | "stopped";
+/** One POST of a delivery. */
+export type AgentWebhookAttempt = {
+	at: string;
+	/** The receiver's HTTP status, when it answered. */
+	status: number | null;
+	/** As `AgentWebhook.lastError`; null when the receiver accepted the POST. */
+	error: string | null;
+	durationMs: number;
+};
+/**
+ * One delivery in a webhook's log. It holds what happened and where, as the
+ * POST did, and never a secret, the auth key, a header's value, or the URL's
+ * path.
+ */
+export type AgentWebhookDelivery = {
+	/** The `webhook-id` header, the same on every attempt. */
+	id: string;
+	kind: "events" | "test";
+	status: AgentWebhookDeliveryStatus;
+	reason: AgentWebhookDropReason | null;
+	createdAt: string;
+	updatedAt: string;
+	/** The host it was sent to. */
+	host: string;
+	signatureStyle: AgentWebhookSignatureStyle;
+	events: Array<{
+		type: AgentWakeEvent["type"];
+		/** What happened, in the words of the payload's `text`. */
+		summary: string;
+		withheld: AgentWebhookWithheld | null;
+	}>;
+	/** Events that happened but did not fit in the POST. */
+	omitted: number;
+	/** The latest attempts, oldest first. */
+	attempts: AgentWebhookAttempt[];
+	/** `retrying`: when the next attempt is due. */
+	nextAttemptAt: string | null;
+};
+/** A webhook's log, latest delivery first. */
+export type AgentWebhookDeliveries = { deliveries: AgentWebhookDelivery[] };
+
 /** Who did something. `system`: the gateway itself. */
 export type AgentWakeActor = SynapseActor;
 
@@ -526,6 +652,25 @@ export type AgentWakeActor = SynapseActor;
  * `agent` the agent's own private space.
  */
 export type AgentWakeSpace = "shared" | "global" | "agent";
+
+/**
+ * Why an agent is told of a change on the board. `own`: the card is assigned
+ * to it, or it is in the thread. `board`: it follows the whole board.
+ */
+export type AgentWakeScope = "own" | "board";
+/**
+ * What was done to a card: the entries its activity gained, its deletion, or
+ * `files`, when someone put a file on the card or removed one from it.
+ */
+export type AgentWakeCardChange = BoardActivity["type"] | "deleted" | "files";
+/** What was done to a thread. `continued`: a person let agents post again. */
+export type AgentWakeThreadChange =
+	| "opened"
+	| "message"
+	| "resolved"
+	| "reopened"
+	| "continued"
+	| "deleted";
 
 /** One thing that happened, as a POST lists it. */
 export type AgentWakeEvent =
@@ -559,6 +704,36 @@ export type AgentWakeEvent =
 			by: AgentWakeActor;
 			/** `card.decided`: the organization case that was decided. */
 			caseId?: string;
+	  }
+	| {
+			/**
+			 * Someone else changed a card. It carries no brief and no note: the
+			 * agent reads those with `board_read`. An agent asked to act on the
+			 * same change by one of the events above is not sent this one too.
+			 */
+			type: "card.changed";
+			at: string;
+			scope: AgentWakeScope;
+			cardId: string;
+			title: string;
+			column: BoardColumn;
+			revision: number;
+			/** `unassigned`, to the agent that had the card: it no longer does. */
+			changes: AgentWakeCardChange[];
+			by: AgentWakeActor;
+	  }
+	| {
+			/** Someone else changed a board thread. It carries no message text. */
+			type: "thread.changed";
+			at: string;
+			scope: AgentWakeScope;
+			threadId: string;
+			cardId: string | null;
+			subject: string;
+			change: AgentWakeThreadChange;
+			/** The thread's latest message. */
+			seq: number;
+			by: AgentWakeActor;
 	  }
 	| {
 			/**

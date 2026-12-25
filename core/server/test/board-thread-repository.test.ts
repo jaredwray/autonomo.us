@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { BOARD_THREAD_LIMITS } from "@autonomo.us/common";
 import { MongoClient } from "mongodb";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
 	MongoBoardThreadRepository,
 	type StoredThread,
 } from "../src/board/thread-repository.js";
+import { BoardThreadsService } from "../src/board/threads.js";
 import { MongoConnection } from "../src/mongo.js";
 import { mongoAvailable, uniqueMongoUrl } from "./mongo-env.js";
 
@@ -118,6 +120,34 @@ describe.each(backends)("the thread repository on %s", (_name, make, run) => {
 		await repository.deleteByCard(workspace, "B-3");
 		expect(await repository.get(workspace, 1)).toBeNull();
 		expect(await repository.get(workspace, 2)).not.toBeNull();
+	});
+
+	test("lists up to a limit, and reports every thread that goes with its card", async () => {
+		const repository = make();
+		const workspace = randomUUID();
+		const total = BOARD_THREAD_LIMITS.listed + 1;
+		for (let number = 1; number <= total; number++)
+			await repository.insert(thread(workspace, number, { cardId: "B-3" }));
+		const count = async (limit?: number | null) =>
+			(await repository.list(workspace, { cardId: "B-3" }, limit)).length;
+		expect(await count()).toBe(BOARD_THREAD_LIMITS.listed);
+		expect(await count(2)).toBe(2);
+		expect(await count(null)).toBe(total);
+
+		const told = new Set<string>();
+		const threads = new BoardThreadsService(
+			repository,
+			{} as never,
+			{} as never,
+			{ changed: async (_workspace, change) => void told.add(change.key) },
+		);
+		await threads.deleteByCard(
+			workspace,
+			{ id: "B-3", assignee: null },
+			founder,
+		);
+		expect(told.size).toBe(total);
+		expect(await count(null)).toBe(0);
 	});
 
 	test("moves a read cursor forward only", async () => {

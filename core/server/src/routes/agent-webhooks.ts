@@ -3,6 +3,7 @@ import {
 	AGENT_WEBHOOK_LIMITS,
 	AGENT_WEBHOOK_SIGNATURE_STYLES,
 	type AgentWebhook,
+	type AgentWebhookDeliveries,
 	type AgentWebhookDetails,
 	type AgentWebhookEventGroup,
 	type AgentWebhookSecret,
@@ -238,6 +239,37 @@ export async function agentWebhookRoutes(
 				"Webhook signing secret replaced. The old one no longer verifies.",
 			);
 			return rotated;
+		},
+	);
+
+	server.get<{ Params: { agent: string }; Querystring: { limit: number } }>(
+		"/agents/:agent/webhook/deliveries",
+		{
+			schema: {
+				params,
+				querystring: {
+					type: "object",
+					additionalProperties: false,
+					properties: {
+						limit: {
+							type: "integer",
+							minimum: 1,
+							maximum: AGENT_WEBHOOK_LIMITS.deliveriesLogged,
+							default: 50,
+						},
+					},
+				},
+			},
+		},
+		async (request): Promise<AgentWebhookDeliveries> => {
+			const { workspace, agent } = await mcpAgent(request, false);
+			return {
+				deliveries: await webhooks.deliveries(
+					workspace.id,
+					agent.id,
+					request.query.limit,
+				),
+			};
 		},
 	);
 

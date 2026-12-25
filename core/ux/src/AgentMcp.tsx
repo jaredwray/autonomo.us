@@ -396,6 +396,7 @@ export function TokenAgent({
 				<AgentWebhookCard
 					agentId={token.id}
 					agentName={token.name}
+					permissions={token.permissions}
 					onChanged={onChanged}
 					onHoldChange={onHoldChange}
 				/>
@@ -825,6 +826,7 @@ export function OAuthAgent({
 				<AgentWebhookCard
 					agentId={token.id}
 					agentName={token.name}
+					permissions={token.permissions}
 					onChanged={onChanged}
 					onHoldChange={onHoldChange}
 				/>

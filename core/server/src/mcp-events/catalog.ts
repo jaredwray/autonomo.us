@@ -73,6 +73,18 @@ const cardPayload = payload({
 const cardFilter = {
 	cardId: filter("Only this card, such as B-12."),
 };
+const scope = {
+	type: "string",
+	enum: ["own", "board"],
+	description:
+		"own: the card is assigned to this agent, or it is in the thread. board: it reads the whole board.",
+};
+const scopeFilter = {
+	scope: filter(
+		"own: only cards assigned to this agent, or threads it is in. board: only the rest of the board, for an agent that reads all of it.",
+		["own", "board"],
+	),
+};
 const notePayload = payload({
 	space: { type: "string", enum: ["shared", "global", "agent"] },
 	title: string,
@@ -141,6 +153,20 @@ const TYPES: Record<
 		filters: cardFilter,
 		payload: cardPayload,
 	},
+	"card.changed": {
+		description:
+			"Someone else changed a card assigned to this agent or, for an agent that reads the whole board, any card. It carries no note or brief: read the card with board_read.",
+		filters: { ...cardFilter, ...scopeFilter },
+		payload: payload({
+			scope,
+			cardId: { type: "string", description: "As board_read takes it." },
+			title: string,
+			column: string,
+			revision: { type: "integer" },
+			changes: { type: "array", items: string },
+			by: actor,
+		}),
+	},
 	"thread.mentioned": {
 		description:
 			"Someone mentioned this agent in a board thread. It carries no message text: read the thread with board_thread_read.",
@@ -149,6 +175,34 @@ const TYPES: Record<
 			threadId: string,
 			cardId: nullableString,
 			subject: string,
+			seq: { type: "integer" },
+			by: actor,
+		}),
+	},
+	"thread.changed": {
+		description:
+			"Someone else wrote in, resolved, reopened, or deleted a thread this agent is in or that is on its card or, for an agent that reads the whole board, any thread. It carries no message text: read the thread with board_thread_read.",
+		filters: {
+			threadId: filter("Only this thread, such as T-7."),
+			cardId: filter("Only threads on this card, such as B-12."),
+			...scopeFilter,
+		},
+		payload: payload({
+			scope,
+			threadId: string,
+			cardId: nullableString,
+			subject: string,
+			change: {
+				type: "string",
+				enum: [
+					"opened",
+					"message",
+					"resolved",
+					"reopened",
+					"continued",
+					"deleted",
+				],
+			},
 			seq: { type: "integer" },
 			by: actor,
 		}),
@@ -279,17 +333,18 @@ export function isCatalogEvent(event: AgentWakeEvent): event is CatalogEvent {
 
 /**
  * A stand-in event of this type that passes the given filters, to ask
- * `mayHear` about a type before any event exists. Only a note's space
- * changes which grants apply.
+ * `mayHear` about a type before any event exists. Only a note's space and a
+ * board change's scope change which grants apply.
  */
-function sample(name: string, space: string): AgentWakeEvent {
-	return { type: name, space } as unknown as AgentWakeEvent;
+function sample(name: string, space: string, scope: string): AgentWakeEvent {
+	return { type: name, space, scope } as unknown as AgentWakeEvent;
 }
 
 /**
  * Whether an agent holding `permissions` could ever be sent this event type
  * with these filters. A note event is offered while either kind of space is
- * readable; each event is checked again when it is delivered.
+ * readable, and a board change while either scope is; each event is checked
+ * again when it is delivered.
  */
 export function mayHearType(
 	name: string,
@@ -297,7 +352,10 @@ export function mayHearType(
 	permissions: readonly string[],
 ): boolean {
 	const spaces = args.space ? [args.space] : ["shared", "agent"];
-	return spaces.some((space) => mayHear(sample(name, space), permissions));
+	const scopes = args.scope ? [args.scope] : ["own", "board"];
+	return spaces.some((space) =>
+		scopes.some((scope) => mayHear(sample(name, space, scope), permissions)),
+	);
 }
 
 /** Whether an event is one this subscription asked for. */

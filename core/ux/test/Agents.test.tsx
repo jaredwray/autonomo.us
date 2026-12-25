@@ -997,7 +997,6 @@ it("forgets an unsaved token value when the person goes elsewhere or signs out",
 		screen.getByRole("button", { name: "I’ve saved this token" }),
 	);
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-	// The dialog can close before the list loads.
 	fireEvent.click(await screen.findByRole("link", { name: "Temporary agent" }));
 	await screen.findByRole("region", { name: "Temporary agent" });
 	expect(screen.queryByLabelText("New agent token")).toBeNull();

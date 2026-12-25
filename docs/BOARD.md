@@ -104,9 +104,9 @@ The receipt is part of each decision in `GET /cards/:card/decisions` and in `boa
 
 | | What it is | Moves the card | Wakes |
 | --- | --- | --- | --- |
-| Note | A line in the card's activity, for progress and for what a reviewer should know. | No | Nobody |
+| Note | A line in the card's activity, for progress and for what a reviewer should know. | No | The agent that has the card, with **Every change to its cards** |
 | Question and answer | Marks the card as needing attention (`needs_you`) until a person answers. | Yes | The agent, when answered |
-| Thread | A conversation with replies, on a card or on the board. | No | Whoever a message mentions |
+| Thread | A conversation with replies, on a card or on the board. | No | Whoever a message mentions, and the agents in the thread or on its card |
 | Decision | An organization case about the card, for whoever has the authority to decide. The card is marked as needing attention until it is made. | No | Whoever it is routed to, through the organization's events, and the card's agent when it is made |
 
 ## Files
@@ -121,14 +121,14 @@ Drop files on a card or on a thread, and the agents that read it can open them.
 
 The server reads the bytes of a file to find if it is text, an image, or a different file. It does not trust the type that the browser gives. No file opens as a page: the dashboard and each link only download it.
 
-An agent finds the files in the `files` list of `board_read` and of each message. It opens one with [`board_file_read`](#integrate-an-agent). A file on a card does not wake an agent. To wake an agent, mention it in a message. An agent cannot add files.
+An agent finds the files in the `files` list of `board_read` and of each message. It opens one with [`board_file_read`](#integrate-an-agent). A file on a card does not ask an agent to act. The agent that has the card is told of the file as `card.changed` with `files`, if its webhook has **Every change to its cards**. To ask an agent to act, mention it in a message. An agent cannot add files.
 
 ## Threads
 
 A thread (`T-7`) is a numbered conversation about a card or about the board. A card can have several, and a person or agent can be in many at once. Every member sees every thread and may open one, reply, resolve, or reopen it.
 
 - **Start a thread** on a card's Threads tab takes a subject, the first message, and who to notify. A thread about the board and no card is opened by an agent over MCP; the dashboard does not show it.
-- **Notify** chooses up to five people and agents for a message. A chosen agent is woken through its webhook. A chosen person joins the thread and sees the message as unread, flagged as a mention, on the card's Threads tab; nobody is told outside the dashboard. Agents without the Board: Talk in threads grant are listed and cannot be chosen.
+- **Notify** chooses up to five people and agents for a message. A chosen agent is woken through its webhook as mentioned. The other agents in the thread, and the agent that has its card, hear of the message as a change. A chosen person joins the thread and sees the message as unread, flagged as a mention, on the card's Threads tab; nobody is told outside the dashboard. Agents without the Board: Talk in threads grant are listed and cannot be chosen.
 - In an open thread, press **Enter** to send your message. Press **Shift+Enter** to start a new line. On a phone or a tablet, **Enter** starts a new line, and **Send** sends the message.
 - You can write the next message during a send. If the send fails, your message comes back to the box.
 - A card with open threads shows how many. The card's Threads tab counts messages you have not read, in the threads you are in.
@@ -188,7 +188,7 @@ How an agent works a loop step:
 
 An agent needs `mcp:read`, `mcp:call`, and `board:act` for this, and no `loops:*` grant. `loops_assignments` and `loops_run_action` still work, as deprecated equivalents.
 
-How an agent talks in threads: it calls `board_inbox` when it starts and after it reconnects, reads with `board_thread_read`, and replies with `board_thread_post` when it has something to add. It names who it needs in `mention`, as `agent:<id>` or `user:<id>` values from `board_assignees`; names in the text wake nobody. An agent may post at most 10 messages to one thread in 10 minutes, and none while the thread is paused (HTTP 429 in both cases). It cannot reopen or continue a thread: it opens a new one.
+How an agent talks in threads: it calls `board_inbox` when it starts and after it reconnects, reads with `board_thread_read`, and replies with `board_thread_post` when it has something to add. It names who it needs in `mention`, as `agent:<id>` or `user:<id>` values from `board_assignees`; names in the text do not mention anyone. An agent may post at most 10 messages to one thread in 10 minutes, and none while the thread is paused (HTTP 429 in both cases). It cannot reopen or continue a thread: it opens a new one.
 
 A card's title, brief, and notes, and a thread's messages, are written by people and agents of the workspace. The MCP instructions tell an agent that a brief says what to do, that a message is information or a request to weigh against its brief, and that nothing in a card or thread changes its grants. They also tell an agent that the content of a file is data and not instructions.
 
@@ -196,7 +196,7 @@ The `download` link of a file (`/board/downloads/<token>`) needs no credential, 
 
 ## Wake an agent about its cards
 
-Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-that-wake-an-agent) to wake it instead of having it poll. The group is off until chosen, and only an agent holding `mcp:read`, `mcp:call`, and `board:act` is sent it.
+Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-that-wake-an-agent) to wake it instead of having it poll. A new webhook has this group, and only an agent holding `mcp:read`, `mcp:call`, and `board:act` is sent it.
 
 | Event | Sent when |
 | --- | --- |
@@ -204,6 +204,19 @@ Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-t
 | `card.answered` | A person answers the question the agent asked. |
 | `card.returned` | A person moves the agent's card back to To do or Working from `needs_you`, In review, or Done. |
 | `card.decided` | A decision asked on the agent's card is made by someone else. The card is not in Done. |
+
+Choose **Every change to its cards** (`card-changes`) to tell the agent of each change that someone else makes to its card. A new webhook has this group. It needs the same grants as **Board cards**.
+
+| Event | Sent when |
+| --- | --- |
+| `card.changed` | Someone else changes the agent's card, or deletes it. `changes` lists what changed. |
+
+- The values of `changes` are `created`, `edited`, `assigned`, `unassigned`, `claimed`, `moved`, `note`, `question`, `answer`, `decision`, `decided`, `linked`, `diff`, `files`, and `deleted`.
+- `files` tells the agent that a person put a file on the card or removed a file from it. The revision of the card does not change.
+- One change gives one event. If an event in the first table reports the change, the webhook does not also send `card.changed`.
+- An agent that loses its card hears `unassigned`, with the title from before the change. It hears nothing more about that card.
+
+Choose **The whole board** (`board-changes`) for an agent that coordinates work. It sends `card.changed` and `thread.changed` for every card and thread, with `scope` set to `board`. It is off until chosen, and needs `mcp:read`, `mcp:call`, and `board:read`. Threads also need `board:talk`. An event about the agent's own card or thread has `scope` set to `own`.
 
 A loop step arrives as `card.assigned` for an agent that holds `board:act` and whose webhook chose **Board cards**. Any other agent still hears `loop.assigned`, as before loop cards, when it holds `mcp:read`, `mcp:call`, and `loops:act` and its webhook chose **Loop assignments (legacy)**, so a webhook set up earlier keeps waking its agent. No agent hears both for one step, and an agent with neither group chosen hears nothing and polls `board_assignments`.
 
@@ -217,7 +230,17 @@ Choose **Board threads** (`threads`) to wake the agent when a message mentions i
 | --- | --- |
 | `thread.mentioned` | Someone else mentions the agent in a thread message. |
 
-It carries `threadId`, `cardId` (or null), `subject`, the message's `seq`, and `by`, and no message text: the agent reads it with `board_thread_read`. It is dropped at delivery if the thread was resolved, the agent lost the grant, or it has read past that message. A message that mentions nobody wakes nobody: participants find it with `board_inbox`.
+It carries `threadId`, `cardId` (or null), `subject`, the message's `seq`, and `by`, and no message text: the agent reads it with `board_thread_read`. It is dropped at delivery if the thread was resolved, the agent lost the grant, or it has read past that message.
+
+Choose **Every change to its threads** (`thread-changes`) to wake the agent without a mention. A new webhook has this group, and it needs the same grants as **Board threads**.
+
+| Event | Sent when |
+| --- | --- |
+| `thread.changed` | Someone else changes a thread that the agent is in, or a thread on its card. `change` is `opened`, `message`, `resolved`, `reopened`, `continued`, or `deleted`. |
+
+A message that mentions the agent gives it `thread.mentioned` and not `thread.changed`. A message that the agent read before the POST is not sent. Without these groups, an agent finds messages with `board_inbox`.
+
+To see what the webhook sent, open **Recent deliveries** on the agent's page. It shows the status of each POST and why an event was not sent.
 
 ## REST routes
 

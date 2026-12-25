@@ -9,6 +9,10 @@ import {
 	type WebhookTransport,
 } from "./agent-webhooks/delivery.js";
 import {
+	MemoryAgentWebhookLog,
+	MongoAgentWebhookLog,
+} from "./agent-webhooks/delivery-log.js";
+import {
 	MemoryAgentWebhookRepository,
 	MongoAgentWebhookRepository,
 } from "./agent-webhooks/repository.js";
@@ -377,6 +381,9 @@ export function createServer(options: CreateServerOptions = {}) {
 		mayDeliverCard: (w, id, event) => board.mayNotify(w, id, event),
 		mayDeliverThread: (w, id, event) => threads.mayNotify(w, id, event),
 		repository: agentWebhookRepository,
+		deliveryLog: mongo
+			? new MongoAgentWebhookLog(mongo)
+			: new MemoryAgentWebhookLog(),
 		agents: webhookAgents,
 		workspaces,
 		transport: webhookTransport,
@@ -467,8 +474,10 @@ export function createServer(options: CreateServerOptions = {}) {
 							case "card.answered":
 							case "card.decided":
 							case "card.returned":
+							case "card.changed":
 								return board.mayNotify(w, id, event);
 							case "thread.mentioned":
+							case "thread.changed":
 								return threads.mayNotify(w, id, event);
 							case "decision.assigned":
 							case "decision.outcome":
@@ -660,6 +669,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		boardPeople,
 		{
 			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
+			changed: (w, change) => appEvents.onBoardChanged(w, change),
 			// Whether the card's agent was told of a decision, by its case.
 			noticed: async (w, id, caseIds) => {
 				const receipts = await agentWebhooks.receipts(
@@ -685,6 +695,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		boardPeople,
 		{
 			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
+			changed: (w, change) => appEvents.onBoardChanged(w, change),
 			now: options.boardNow,
 		},
 	);
