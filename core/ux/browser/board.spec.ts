@@ -163,11 +163,28 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 			})
 			.toBe("0,0,900");
 		const message = inCard.getByLabel("Message", { exact: true });
-		await message.fill("The production line, under contingency.");
-		await message.press("ControlOrMeta+Enter");
-		await expect(
-			inCard.getByRole("list", { name: "Messages" }).getByRole("listitem"),
-		).toHaveCount(2);
+		// Shift+Enter starts a new line, and Enter sends the message.
+		await message.fill("The production line,");
+		await message.press("Shift+Enter");
+		await message.pressSequentially("under contingency.");
+		await expect(message).toHaveValue(
+			"The production line,\nunder contingency.",
+		);
+		// A send that fails gives the message back.
+		await page.route("**/messages", (route) => route.abort(), { times: 1 });
+		await message.press("Enter");
+		await expect(inCard.getByRole("alert")).toBeVisible();
+		await expect(message).toHaveValue(
+			"The production line,\nunder contingency.",
+		);
+		await message.press("Enter");
+		const messages = inCard.getByRole("list", { name: "Messages" });
+		const items = messages.getByRole("listitem");
+		await expect(items).toHaveCount(2);
+		await expect(items.last()).toContainText(
+			"The production line,\nunder contingency.",
+			{ useInnerText: true },
+		);
 		await expect(message).toHaveValue("");
 
 		// A drop anywhere on the thread adds the file to the next message.
@@ -178,7 +195,6 @@ test("a card is dragged between columns, opens over the whole screen, and fits a
 			);
 			return data;
 		});
-		const messages = inCard.getByRole("list", { name: "Messages" });
 		await messages.dispatchEvent("dragover", { dataTransfer: dragged });
 		await expect(
 			inCard.getByText("Drop files to add them to your message"),

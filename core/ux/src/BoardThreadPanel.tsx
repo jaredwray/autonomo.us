@@ -319,6 +319,13 @@ function ThreadPaused({ id, busy, run }: PieceProps) {
 type PieceProps = { id: string; busy: boolean; run: RunChange };
 
 /**
+ * A phone or a tablet, where Enter starts a new line because its keyboard has
+ * no Shift+Enter. The check is optional because jsdom has no matchMedia.
+ */
+const touchKeyboard = () =>
+	window.matchMedia?.("(hover: none) and (pointer: coarse)").matches ?? false;
+
+/**
  * Writing to an open thread: the message, its files, the one it answers, whom
  * to notify, and resolving it. A resolved thread offers reopening instead.
  */
@@ -389,7 +396,9 @@ function ThreadComposer({
 			className="board-note board-compose"
 			onSubmit={async (event) => {
 				event.preventDefault();
-				if (uploads.sending) return;
+				if (busy || uploads.sending) return;
+				// The box is ready for the next message during the send.
+				setText("");
 				if (
 					await run(
 						() =>
@@ -402,12 +411,14 @@ function ThreadComposer({
 						"Could not send the message.",
 					)
 				) {
-					setText("");
 					uploads.clear();
 					setMention([]);
 					setSent((count) => count + 1);
 					onReplyTo(null);
 					onSent?.();
+				} else {
+					// The message comes back, before the text that followed it.
+					setText((next) => (next ? `${text}\n${next}` : text));
 				}
 			}}
 		>
@@ -438,13 +449,23 @@ function ThreadComposer({
 					maxLength={BOARD_THREAD_LIMITS.messageLength}
 					value={text}
 					onChange={(event) => setText(event.target.value)}
-					onPaste={uploads.paste}
+					onPaste={busy ? undefined : uploads.paste}
 					onKeyDown={(event) => {
-						// Enter alone is a new line: a message is sent on purpose.
-						if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-							event.preventDefault();
-							event.currentTarget.form?.requestSubmit();
-						}
+						// Enter sends the message. Shift+Enter starts a new line, and so
+						// does Enter on a touch keyboard, where Send sends the message.
+						if (event.key !== "Enter" || event.shiftKey) return;
+						const command = event.metaKey || event.ctrlKey;
+						if (!command && touchKeyboard()) return;
+						// An input method uses Enter to accept its text. Safari reports
+						// that key after the composition ends, with key code 229.
+						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+						event.preventDefault();
+						// Enter does what the Send button does, so it also waits for a
+						// send or an upload. A key that the person holds sends one time.
+						if (event.repeat || busy || uploads.sending) return;
+						// An empty message has nothing to send.
+						if (!text.trim() && uploads.ids.length === 0) return;
+						event.currentTarget.form?.requestSubmit();
 					}}
 				/>
 				<UploadList uploads={uploads} disabled={busy} />
