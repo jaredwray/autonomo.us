@@ -34,7 +34,10 @@ export function Icon({
 		| "edit"
 		| "trash"
 		| "code"
-		| "pull";
+		| "pull"
+		| "attach"
+		| "file"
+		| "download";
 }) {
 	const paths = {
 		check: "m5 12 4 4 10-10",
@@ -51,6 +54,10 @@ export function Icon({
 		trash: "M5 7h14 M10 7V4h4v3 M7 7l1 13h8l1-13",
 		code: "m8 7-5 5 5 5 M16 7l5 5-5 5",
 		pull: "M6 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M18 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M6 9v6 M18 15V9a3 3 0 0 0-3-3h-3",
+		attach:
+			"M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.8 17a1.6 1.6 0 0 1-2.3-2.3L15 7.3",
+		file: "M6 3h8l5 5v13H6z M14 3v5h5",
+		download: "M12 4v11 M7 11l5 5 5-5 M5 20h14",
 		dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
 		models: "m12 3 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5",
 		proxies:

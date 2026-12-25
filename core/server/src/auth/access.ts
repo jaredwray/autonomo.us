@@ -276,6 +276,12 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	["GET /v1/:workspace/board/cards/:card/decisions", workspace("board:read")],
 	["POST /v1/:workspace/board/cards/:card/decisions", workspace("board:edit")],
 	["GET /v1/:workspace/board/cards/:card/loops", workspace("board:read")],
+	// Files on cards and in threads. Whoever added one, or a workspace admin,
+	// removes it (board/files.ts).
+	["GET /v1/:workspace/board/cards/:card/files", workspace("board:read")],
+	["POST /v1/:workspace/board/files", workspace("board:edit")],
+	["GET /v1/:workspace/board/files/:file/content", workspace("board:read")],
+	["DELETE /v1/:workspace/board/files/:file", workspace("board:edit")],
 	// Threads: people and agents talking on the board.
 	["GET /v1/:workspace/board/threads", workspace("board:read")],
 	["POST /v1/:workspace/board/threads", workspace("board:edit")],

@@ -632,6 +632,7 @@ export function BoardCards({
 							workspace.role === "admin" ||
 							(card.createdBy.kind === "user" && card.createdBy.id === user.id)
 						}
+						admin={workspace.role === "admin"}
 						onAssignees={onAssignees}
 						onChanged={onChanged}
 						onThreadsChanged={onThreadsChanged}

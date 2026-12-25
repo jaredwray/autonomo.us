@@ -28,6 +28,7 @@
 			"/mcp",
 			"/oauth/*",
 			"/video/downloads/*",
+			"/board/downloads/*",
 			"/.well-known/*",
 			"/health",
 			"/healthz"
