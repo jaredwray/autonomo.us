@@ -346,7 +346,10 @@ describe("board files", () => {
 		}
 		const files = new BoardFilesService(
 			new Overlapped(),
-			{ read: async () => ({ id: "B-1" }) as BoardCard },
+			{
+				read: async () => ({ id: "B-1" }) as BoardCard,
+				filesChanged: async () => {},
+			},
 			{ canRead: async () => true },
 		);
 		const caller: FileCaller = {

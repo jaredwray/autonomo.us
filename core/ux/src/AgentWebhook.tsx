@@ -1,4 +1,5 @@
 import {
+	AGENT_TOKEN_PERMISSIONS,
 	AGENT_WEBHOOK_AREAS,
 	AGENT_WEBHOOK_EVENT_HINTS,
 	AGENT_WEBHOOK_EVENTS,
@@ -17,10 +18,12 @@ import {
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
 	DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
 	isClaudeRoutineUrl,
+	missingAgentWebhookGrants,
 	orderedAgentWebhookGroups,
 	type UpdateAgentWebhookRequest,
 } from "@autonomo.us/common";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AgentWebhookLog, failureText } from "./AgentWebhookLog.js";
 import {
 	createAgentWebhook,
 	deleteAgentWebhook,
@@ -40,25 +43,14 @@ const STYLES = Object.keys(
 	AGENT_WEBHOOK_SIGNATURE_STYLES,
 ) as AgentWebhookSignatureStyle[];
 
-/** What a delivery failure code means. */
-export function failureText(code: string): string {
-	const status = /^http_(\d+)$/.exec(code);
-	if (status) return `the receiver answered ${status[1]}`;
-	switch (code) {
-		case "timeout":
-			return `no answer within ${AGENT_WEBHOOK_LIMITS.timeoutSeconds} seconds`;
-		case "network":
-			return "the receiver could not be reached";
-		case "blocked":
-			return "the host resolves to a private address";
-		case "redirect":
-			return "the receiver answered with a redirect, which is not followed";
-		case "interrupted":
-			return "the gateway stopped while sending";
-		default:
-			return code;
-	}
-}
+/** The grants an agent lacks to be sent a group, by name; empty when it may be. */
+const missingText = (
+	group: AgentWebhookEventGroup,
+	permissions: readonly string[],
+) =>
+	missingAgentWebhookGrants(group, permissions)
+		.map((grant) => AGENT_TOKEN_PERMISSIONS[grant])
+		.join(", ");
 
 function statusText(webhook: AgentWebhook): string {
 	if (webhook.status === "active") return "Active";
@@ -145,12 +137,15 @@ type HeaderRow = AgentWebhookHeader & { key: number };
 /** The settings form, to add a webhook or change one. */
 function WebhookForm({
 	agentId,
+	permissions,
 	webhook,
 	onSaved,
 	onCancel,
 	onBusyChange,
 }: {
 	agentId: string;
+	/** What the agent holds, to say which groups it cannot be sent. */
+	permissions: readonly string[];
 	/** The webhook to change; absent to add one. */
 	webhook?: AgentWebhook;
 	onSaved(result: { webhook: AgentWebhook; secret?: string }): void;
@@ -477,6 +472,13 @@ function WebhookForm({
 											<span className="field-hint">
 												{AGENT_WEBHOOK_EVENT_HINTS[group]}
 											</span>
+											{events.includes(group) &&
+												missingText(group, permissions) && (
+													<span className="field-hint agent-webhook-missing">
+														Nothing is sent until the agent has:{" "}
+														{missingText(group, permissions)}.
+													</span>
+												)}
 										</span>
 									</label>
 								))}
@@ -513,11 +515,14 @@ function WebhookForm({
 export function AgentWebhookCard({
 	agentId,
 	agentName,
+	permissions,
 	onChanged,
 	onHoldChange,
 }: {
 	agentId: string;
 	agentName: string;
+	/** What the agent holds: it is sent only what it could read. */
+	permissions: readonly string[];
 	/** Something was saved: the agent's history has a new line. */
 	onChanged(message: string): void;
 	/**
@@ -534,6 +539,7 @@ export function AgentWebhookCard({
 	const [busy, setBusy] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
+	const [changes, setChanges] = useState(0);
 	const hold = secret !== null || busy || saving;
 	useEffect(() => {
 		onHoldChange?.(hold);
@@ -583,8 +589,18 @@ export function AgentWebhookCard({
 		sequence.current++;
 		setWebhook(next);
 		setMode("view");
+		setChanges((count) => count + 1);
 		onChanged(message);
 	};
+	const unheard = (webhook?.events ?? []).filter((group) =>
+		missingText(group, permissions),
+	);
+	const unchosen = webhook
+		? DEFAULT_AGENT_WEBHOOK_EVENTS.filter(
+				(group) =>
+					!webhook.events.includes(group) && !missingText(group, permissions),
+			)
+		: [];
 	return (
 		<section className="card agents-card" aria-labelledby={heading}>
 			<h3 id={heading}>Webhook</h3>
@@ -609,6 +625,7 @@ export function AgentWebhookCard({
 			) : mode === "edit" ? (
 				<WebhookForm
 					agentId={agentId}
+					permissions={permissions}
 					webhook={webhook ?? undefined}
 					onCancel={() => setMode("view")}
 					onBusyChange={setSaving}
@@ -695,6 +712,26 @@ export function AgentWebhookCard({
 							</>
 						)}
 					</dl>
+					{unheard.length > 0 && (
+						<p className="analytics-notice">
+							{agentName} lacks the grants for some of what this webhook wakes
+							it on, so these are not sent:{" "}
+							{unheard
+								.map(
+									(group) =>
+										`${AGENT_WEBHOOK_EVENTS[group]} (needs ${missingText(group, permissions)})`,
+								)
+								.join("; ")}
+							.
+						</p>
+					)}
+					{unchosen.length > 0 && (
+						<p className="analytics-notice">
+							This webhook does not wake {agentName} on:{" "}
+							{unchosen.map((group) => AGENT_WEBHOOK_EVENTS[group]).join(", ")}.
+							To add them, choose <strong>Edit webhook</strong>.
+						</p>
+					)}
 					{result && (
 						<p
 							className={result.ok ? "analytics-notice" : "banner-error"}
@@ -756,6 +793,7 @@ export function AgentWebhookCard({
 									act(async () => {
 										setResult(null);
 										setResult(await testAgentWebhook(agentId));
+										setChanges((count) => count + 1);
 									}, "Could not send the test.")
 								}
 							>
@@ -806,6 +844,7 @@ export function AgentWebhookCard({
 							</button>
 						</div>
 					)}
+					<AgentWebhookLog agentId={agentId} changes={changes} />
 				</>
 			)}
 		</section>

@@ -1,5 +1,6 @@
 import type { SetupInventory } from "@autonomo.us/common";
 import { MongoClient } from "mongodb";
+import { AGENT_WEBHOOK_DELIVERIES_COLLECTION } from "./agent-webhooks/delivery-log.js";
 import { AGENT_WEBHOOKS_COLLECTION } from "./agent-webhooks/repository.js";
 import { BOARD_FILES_COLLECTION } from "./board/file-repository.js";
 import {
@@ -65,6 +66,7 @@ export const GATEWAY_COLLECTIONS = [
 	"gateway_agent_tokens",
 	// An agent's webhook holds the receiver's credentials: it goes with the agent.
 	AGENT_WEBHOOKS_COLLECTION,
+	AGENT_WEBHOOK_DELIVERIES_COLLECTION,
 	EVENTS_COLLECTION,
 	FEEDS_COLLECTION,
 	"gateway_providers",

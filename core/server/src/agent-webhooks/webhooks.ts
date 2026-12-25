@@ -5,15 +5,19 @@ import {
 	AGENT_WEBHOOK_SIGNATURE_STYLES,
 	type AgentWakeEvent,
 	type AgentWebhook,
+	type AgentWebhookAttempt,
+	type AgentWebhookDelivery,
 	type AgentWebhookEventGroup,
 	type AgentWebhookHeader,
 	type AgentWebhookSecret,
 	type AgentWebhookSignatureStyle,
 	type AgentWebhookTestResult,
+	type AgentWebhookWithheld,
 	agentWakeEventGroup,
 	agentWebhookAuthKeyProblem,
 	agentWebhookHeaderProblem,
 	agentWebhookHeaderValueProblem,
+	agentWebhookSignatureStyle,
 	agentWebhookUrlProblem,
 	type CreateAgentWebhookRequest,
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
@@ -31,6 +35,12 @@ import {
 	type WebhookTransport,
 	wakeBody,
 } from "./delivery.js";
+import {
+	type AgentWebhookLog,
+	type DeliveryRecord,
+	loggedEvent,
+	MemoryAgentWebhookLog,
+} from "./delivery-log.js";
 import { AgentWebhookError } from "./errors.js";
 import {
 	type AgentWebhookRepository,
@@ -40,11 +50,13 @@ import {
 	type StoredReceipt,
 } from "./repository.js";
 import {
+	type Claim,
 	claimed,
 	DEFAULT_TIMING,
 	enqueued,
 	finished,
 	mayHear,
+	newDeliveryId,
 	type Outcome,
 	publicWebhook,
 	switched,
@@ -64,9 +76,15 @@ export type WebhookAgent = {
 
 /**
  * An event for one agent, with the key that recognizes it when the same
- * thing is reported twice.
+ * thing is reported twice. `unless`: the key of a notice that says the same
+ * and more. A webhook that queued that one is not sent this one too; an MCP
+ * client, which subscribes to each event type apart, is offered both.
  */
-export type AgentNotice = { event: AgentWakeEvent; key: string };
+export type AgentNotice = {
+	event: AgentWakeEvent;
+	key: string;
+	unless?: string;
+};
 /** The event to queue for an agent, or null to leave that agent alone. */
 export type AgentNoticeFor = (
 	agentId: string,
@@ -106,7 +124,8 @@ export type AgentWebhooksOptions = {
 					| "card.assigned"
 					| "card.answered"
 					| "card.decided"
-					| "card.returned";
+					| "card.returned"
+					| "card.changed";
 			}
 		>,
 	): Promise<boolean>;
@@ -118,13 +137,18 @@ export type AgentWebhooksOptions = {
 			{ type: "decision.assigned" | "decision.outcome" }
 		>,
 	): Promise<boolean>;
-	/** Whether a mention in a board thread is still unread when its POST is made up. */
+	/** Whether a notice about a board thread still holds, such as a message still unread. */
 	mayDeliverThread?(
 		workspaceId: string,
 		agentId: string,
-		event: Extract<AgentWakeEvent, { type: "thread.mentioned" }>,
+		event: Extract<
+			AgentWakeEvent,
+			{ type: "thread.mentioned" | "thread.changed" }
+		>,
 	): Promise<boolean>;
 	repository: AgentWebhookRepository;
+	/** Where deliveries are logged; in memory when left out. */
+	deliveryLog?: AgentWebhookLog;
 	/** An agent by id, or null when it is unknown or revoked. */
 	agents: { find(agentId: string): Promise<WebhookAgent | null> };
 	workspaces: {
@@ -205,6 +229,33 @@ function checkedHeaders(
 }
 const notFound = () => new AgentWebhookError("This agent has no webhook.", 404);
 
+/** Why a POST was not accepted, as the log and a test name it; null when it was. */
+function resultError(result: PostResult): string | null {
+	switch (result.kind) {
+		case "ok":
+			return null;
+		case "failed":
+			return result.error;
+		case "cancelled":
+			return "cancelled";
+		default:
+			return `http_${result.status}`;
+	}
+}
+
+/** The settings of a webhook that the log shows for a delivery. */
+type LogTarget = Pick<StoredAgentWebhook, "url" | "signatureStyle">;
+/** What became of one attempt, and what the log needs to say about it. */
+type Attempted = {
+	outcome: Outcome;
+	/** Why an event of the delivery was left out of the POST. */
+	withheld: Map<AgentWakeEvent, AgentWebhookWithheld>;
+	/** The POST, when one went out. */
+	post: AgentWebhookAttempt | null;
+	/** Where it went, and how it was signed: the settings can change meanwhile. */
+	target: LogTarget;
+};
+
 /**
  * Agent webhooks: the settings workspace admins keep for each agent, the
  * events that wake an agent, and the signed POSTs that tell it. Events join
@@ -227,7 +278,9 @@ export class AgentWebhooks {
 	private readonly sending = new Set<AbortController>();
 	private closing = false;
 	private lastCatchUp = Number.NEGATIVE_INFINITY;
+	private readonly deliveryLog: AgentWebhookLog;
 	constructor(private readonly options: AgentWebhooksOptions) {
+		this.deliveryLog = options.deliveryLog ?? new MemoryAgentWebhookLog();
 		this.now = options.now ?? Date.now;
 		this.timing = { ...DEFAULT_TIMING, ...options.timing };
 		this.timeoutMs =
@@ -363,13 +416,77 @@ export class AgentWebhooks {
 		return { webhook: publicWebhook(updated), secret };
 	}
 
-	remove(workspaceId: string, agentId: string): Promise<boolean> {
-		return this.options.repository.delete(workspaceId, agentId);
+	/** Deletes the webhook, and its log with it. */
+	async remove(workspaceId: string, agentId: string): Promise<boolean> {
+		const removed = await this.options.repository.delete(workspaceId, agentId);
+		await this.logging(() => this.deliveryLog.clear(workspaceId, agentId));
+		return removed;
+	}
+
+	/** The webhook's latest deliveries, tests included, latest first. */
+	async deliveries(
+		workspaceId: string,
+		agentId: string,
+		limit: number,
+	): Promise<AgentWebhookDelivery[]> {
+		const [webhook, rows] = await Promise.all([
+			this.options.repository.get(workspaceId, agentId),
+			this.deliveryLog.list(workspaceId, agentId, limit),
+		]);
+		if (!webhook) return [];
+		return rows.map(({ workspaceId: _w, agentId: _a, ...row }) =>
+			// A pause, or a stop, drops the delivery that waited for its retry.
+			row.status === "retrying" && webhook.delivery?.id !== row.id
+				? { ...row, status: "dropped", reason: "stopped", nextAttemptAt: null }
+				: row,
+		);
+	}
+
+	/** The log never fails what it reports. */
+	private async logging(work: () => Promise<void>): Promise<void> {
+		try {
+			await work();
+		} catch (error) {
+			this.options.log?.("An agent webhook delivery could not be logged.", {
+				error,
+			});
+		}
+	}
+
+	private record(
+		webhook: StoredAgentWebhook,
+		delivery: Pick<StoredDelivery, "id" | "createdAt" | "omitted">,
+		row: Pick<DeliveryRecord, "status" | "events"> &
+			Partial<Pick<DeliveryRecord, "kind" | "reason" | "nextAttemptAt">>,
+		attempt: AgentWebhookAttempt | null,
+		target: LogTarget = webhook,
+	): Promise<void> {
+		return this.logging(() =>
+			this.deliveryLog.record(
+				{
+					id: delivery.id,
+					workspaceId: webhook.workspaceId,
+					agentId: webhook.agentId,
+					kind: "events",
+					reason: null,
+					nextAttemptAt: null,
+					createdAt: delivery.createdAt,
+					updatedAt: this.at(),
+					// The path can carry a secret, so only the host is kept.
+					host: new URL(target.url).host,
+					signatureStyle: agentWebhookSignatureStyle(target.signatureStyle),
+					omitted: delivery.omitted,
+					...row,
+				},
+				attempt,
+			),
+		);
 	}
 
 	/**
 	 * Sends one test POST now, whatever the webhook's status, and reports
-	 * how the receiver answered. It is not retried and changes nothing.
+	 * how the receiver answered. It is logged, not retried, and does not
+	 * change the webhook.
 	 */
 	async test(
 		workspaceId: string,
@@ -381,30 +498,34 @@ export class AgentWebhooks {
 		const agent = await this.options.agents.find(agentId);
 		const at = this.at();
 		const delivery = {
-			id: `msg_${randomUUID().replaceAll("-", "")}`,
+			id: newDeliveryId(),
 			createdAt: at,
 			events: [{ type: "webhook.test" as const, at, requestedBy }],
 			omitted: 0,
 		};
 		const started = this.now();
+		const sentAt = this.at();
 		const result = await this.send(
 			stored,
 			{ id: agentId, name: agent?.name ?? "this agent" },
 			delivery,
 		);
-		return {
-			ok: result.kind === "ok",
+		const attempt = {
 			status: result.status,
-			error:
-				result.kind === "ok"
-					? null
-					: result.kind === "failed"
-						? result.error
-						: result.kind === "cancelled"
-							? "cancelled"
-							: `http_${result.status}`,
+			error: resultError(result),
 			durationMs: Math.max(0, this.now() - started),
 		};
+		await this.record(
+			stored,
+			delivery,
+			{
+				kind: "test",
+				status: result.kind === "ok" ? "delivered" : "failed",
+				events: delivery.events.map((event) => loggedEvent(event)),
+			},
+			{ at: sentAt, ...attempt },
+		);
+		return { ok: result.kind === "ok", ...attempt };
 	}
 
 	// Events: what wakes which agent.
@@ -423,7 +544,7 @@ export class AgentWebhooks {
 					agentId,
 				]);
 				if (webhook && wants(webhook, agentWakeEventGroup(notice.event)))
-					await this.enqueue(webhook, notice.event, notice.key);
+					await this.enqueue(webhook, notice);
 			})(),
 			this.options.feed?.publish(workspaceId, agentId, notice),
 		]);
@@ -578,7 +699,7 @@ export class AgentWebhooks {
 			webhooks.map(async (webhook) => {
 				try {
 					const made = await notice(webhook.agentId);
-					if (made) await this.enqueue(webhook, made.event, made.key);
+					if (made) await this.enqueue(webhook, made);
 				} catch (error) {
 					this.options.log?.("An agent webhook event could not be queued.", {
 						error,
@@ -591,14 +712,14 @@ export class AgentWebhooks {
 
 	private async enqueue(
 		webhook: StoredAgentWebhook,
-		event: AgentWakeEvent,
-		key: string,
+		{ event, key, unless }: AgentNotice,
 	) {
 		const updated = await mutateWebhook(
 			this.options.repository,
 			webhook.workspaceId,
 			webhook.agentId,
-			(current) => enqueued(current, event, key, this.now(), this.timing),
+			(current) =>
+				enqueued(current, event, key, this.now(), this.timing, unless),
 			webhook,
 		);
 		if (updated) this.schedule(updated);
@@ -652,7 +773,7 @@ export class AgentWebhooks {
 		const { repository } = this.options;
 		const leaseId = randomUUID();
 		const agent = await this.options.agents.find(agentId);
-		const claim: { delivery: StoredDelivery | null } = { delivery: null };
+		const claim: { taken: Claim | null } = { taken: null };
 		const held = await mutateWebhook(
 			repository,
 			workspaceId,
@@ -666,11 +787,13 @@ export class AgentWebhooks {
 					agent?.name,
 					agent?.permissions,
 				);
-				claim.delivery = taken?.delivery ?? null;
+				claim.taken = taken;
 				return taken?.webhook ?? null;
 			},
 		);
-		if (!held || !claim.delivery) {
+		if (held && claim.taken) await this.recordClaim(held, claim.taken);
+		const delivery = held ? claim.taken?.delivery : null;
+		if (!held || !delivery) {
 			// Not due yet: a timer can fire a millisecond early, so look again.
 			// Whoever holds a lease schedules what follows it, and a sender
 			// that crashed leaves its delivery to the sweep.
@@ -679,14 +802,135 @@ export class AgentWebhooks {
 				this.schedule(current, 5);
 			return;
 		}
-		const outcome = await this.attempt(held, claim.delivery, agent, leaseId);
+		const attempted = await this.attempt(held, delivery, agent, leaseId);
+		const { outcome } = attempted;
 		const after = await mutateWebhook(
 			repository,
 			workspaceId,
 			agentId,
 			(current) => finished(current, leaseId, outcome, this.now(), this.timing),
 		);
-		if (after) this.schedule(after);
+		if (after) {
+			this.schedule(after);
+			await this.recordAttempt(after, delivery, attempted);
+		}
+	}
+
+	/** Logs what a claim gave up on, or found that the agent may not hear. */
+	private async recordClaim(
+		webhook: StoredAgentWebhook,
+		{ abandoned, withheld }: Claim,
+	) {
+		const at = this.at();
+		if (abandoned)
+			await this.record(
+				webhook,
+				abandoned,
+				{
+					status: "failed",
+					events: [
+						...abandoned.events.map((event) => loggedEvent(event)),
+						...(abandoned.withheld ?? []).map((event) =>
+							loggedEvent(event, "grant"),
+						),
+					],
+				},
+				{ at, status: null, error: "interrupted", durationMs: 0 },
+			);
+		if (withheld)
+			await this.record(
+				webhook,
+				{ id: newDeliveryId(), createdAt: at, omitted: 0 },
+				{
+					status: "dropped",
+					reason: "withheld",
+					events: withheld.map((event) => loggedEvent(event, "grant")),
+				},
+				null,
+			);
+	}
+
+	/** Logs how an attempt ended. `webhook` is as the attempt left it. */
+	private async recordAttempt(
+		webhook: StoredAgentWebhook,
+		delivery: StoredDelivery,
+		{ outcome, withheld, post, target }: Attempted,
+	) {
+		// Nothing was sent, and the delivery is still due or was called off.
+		if (outcome.kind === "released") return;
+		const retrying =
+			(outcome.kind === "failed" || outcome.kind === "throttled") &&
+			webhook.delivery?.id === delivery.id;
+		await this.record(
+			webhook,
+			delivery,
+			{
+				events: [
+					...delivery.events.map((event) =>
+						loggedEvent(event, withheld.get(event)),
+					),
+					...(delivery.withheld ?? []).map((event) =>
+						loggedEvent(event, "grant"),
+					),
+				],
+				...(outcome.kind === "ok"
+					? { status: "delivered" }
+					: outcome.kind === "revoked" || outcome.kind === "skipped"
+						? {
+								status: "dropped",
+								reason: withheld.size ? "withheld" : "agent",
+							}
+						: retrying
+							? { status: "retrying", nextAttemptAt: webhook.dueAt }
+							: { status: "failed" }),
+			},
+			post,
+			target,
+		);
+	}
+
+	/**
+	 * Why an event may not be sent to the agent now, or null when it may.
+	 * Every rule is applied here, for each attempt: first the grants the event
+	 * needs (`mayHear`), then whether it still holds for this agent, which the
+	 * service that owns the card, thread, case, or loop run answers. An event
+	 * whose service was not wired up is not sent.
+	 */
+	private async withheld(
+		{ workspaceId, agentId }: StoredAgentWebhook,
+		event: AgentWakeEvent,
+		permissions: readonly string[],
+	): Promise<AgentWebhookWithheld | null> {
+		if (!mayHear(event, permissions)) return "grant";
+		const { options } = this;
+		let holds: boolean | undefined;
+		switch (event.type) {
+			case "loop.assigned":
+				holds = await options.mayDeliverLoopAssignment?.(
+					workspaceId,
+					agentId,
+					event,
+				);
+				break;
+			case "card.assigned":
+			case "card.answered":
+			case "card.decided":
+			case "card.returned":
+			case "card.changed":
+				holds = await options.mayDeliverCard?.(workspaceId, agentId, event);
+				break;
+			case "thread.mentioned":
+			case "thread.changed":
+				holds = await options.mayDeliverThread?.(workspaceId, agentId, event);
+				break;
+			case "decision.assigned":
+			case "decision.outcome":
+				holds = await options.mayDeliverDecision?.(workspaceId, agentId, event);
+				break;
+			default:
+				holds = true;
+		}
+		return holds ? null : "stale";
 	}
 
 	/** Checks the agent may still be woken, then sends the delivery. */
@@ -695,76 +939,37 @@ export class AgentWebhooks {
 		delivery: StoredDelivery,
 		agent: WebhookAgent | null,
 		leaseId: string,
-	): Promise<Outcome> {
+	): Promise<Attempted> {
+		const withheld: Attempted["withheld"] = new Map();
+		let target: LogTarget = webhook;
+		const unsent = (outcome: Outcome): Attempted => ({
+			outcome,
+			withheld,
+			post: null,
+			target,
+		});
 		const own =
 			agent &&
 			(agent.workspaceId ??
 				(await this.options.workspaces.defaultWorkspaceId()));
 		if (!agent || agent.status === "revoked" || own !== webhook.workspaceId)
-			return { kind: "revoked" };
+			return unsent({ kind: "revoked" });
 		const workspace = await this.options.workspaces.get(webhook.workspaceId);
 		if (agent.status === "expired" || !workspace || workspace.archivedAt)
-			return { kind: "skipped" };
-		const mayDeliver = (
-			event: AgentWakeEvent,
-			permissions: readonly string[],
-		) => {
-			if (event.type === "loop.assigned") {
-				return (
-					mayHear(event, permissions) &&
-					(this.options.mayDeliverLoopAssignment?.(
-						webhook.workspaceId,
-						webhook.agentId,
-						event,
-					) ??
-						false)
-				);
-			}
-			if (
-				event.type === "card.assigned" ||
-				event.type === "card.answered" ||
-				event.type === "card.decided" ||
-				event.type === "card.returned"
-			)
-				return (
-					mayHear(event, permissions) &&
-					(this.options.mayDeliverCard?.(
-						webhook.workspaceId,
-						webhook.agentId,
-						event,
-					) ??
-						false)
-				);
-			if (event.type === "thread.mentioned")
-				return (
-					mayHear(event, permissions) &&
-					(this.options.mayDeliverThread?.(
-						webhook.workspaceId,
-						webhook.agentId,
-						event,
-					) ??
-						false)
-				);
-			if (
-				event.type !== "decision.assigned" &&
-				event.type !== "decision.outcome"
-			)
-				return true;
-			return (
-				mayHear(event, permissions) &&
-				(this.options.mayDeliverDecision?.(
-					webhook.workspaceId,
-					webhook.agentId,
-					event,
-				) ??
-					false)
-			);
-		};
-		const allowed = await Promise.all(
-			delivery.events.map((event) => mayDeliver(event, agent.permissions)),
+			return unsent({ kind: "skipped" });
+		const reasons = await Promise.all(
+			delivery.events.map((event) =>
+				this.withheld(webhook, event, agent.permissions),
+			),
 		);
-		const events = delivery.events.filter((_, i) => allowed[i]);
-		if (!events.length) return { kind: "skipped" };
+		const events = delivery.events.filter((event, index) => {
+			const reason = reasons[index];
+			if (reason) withheld.set(event, reason);
+			return !reason;
+		});
+		if (!events.length) return unsent({ kind: "skipped" });
+		const started = this.now();
+		const startedAt = this.at();
 		const controller = new AbortController();
 		this.sending.add(controller);
 		try {
@@ -782,32 +987,52 @@ export class AgentWebhooks {
 						this.options.repository.get(webhook.workspaceId, webhook.agentId),
 						this.options.agents.find(webhook.agentId),
 					]);
-					return now?.status === "active" &&
+					const ready =
+						now?.status === "active" &&
 						current?.status === "active" &&
 						current.leaseId === leaseId &&
 						(
 							await Promise.all(
-								events.map((event) => mayDeliver(event, now.permissions)),
+								events.map((event) =>
+									this.withheld(webhook, event, now.permissions),
+								),
 							)
-						).every(Boolean)
-						? current
-						: null;
+						).every((reason) => reason === null)
+							? current
+							: null;
+					if (ready) target = ready;
+					return ready;
 				},
 			);
-			if (this.closing && controller.signal.aborted)
-				return { kind: "released" };
-			switch (result.kind) {
+			if (
 				// Nothing went out; what follows depends on why (see `finished`).
-				case "cancelled":
-					return { kind: "released" };
+				result.kind === "cancelled" ||
+				(this.closing && controller.signal.aborted)
+			)
+				return unsent({ kind: "released" });
+			const ended = (outcome: Outcome): Attempted => ({
+				outcome,
+				withheld,
+				target,
+				post: {
+					at: startedAt,
+					status: result.status,
+					error: resultError(result),
+					durationMs: Math.max(0, this.now() - started),
+				},
+			});
+			switch (result.kind) {
 				case "ok":
-					return { kind: "ok", sent: events };
+					return ended({ kind: "ok", sent: events });
 				case "gone":
-					return { kind: "gone" };
+					return ended({ kind: "gone" });
 				case "throttled":
-					return { kind: "throttled", retryAfterMs: result.retryAfterMs };
+					return ended({
+						kind: "throttled",
+						retryAfterMs: result.retryAfterMs,
+					});
 				case "failed":
-					return { kind: "failed", error: result.error };
+					return ended({ kind: "failed", error: result.error });
 			}
 		} finally {
 			this.sending.delete(controller);

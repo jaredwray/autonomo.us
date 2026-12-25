@@ -9,6 +9,7 @@ import type {
 	AgentTokenSecret,
 	AgentTokenSettings,
 	AgentWebhook,
+	AgentWebhookDeliveries,
 	AgentWebhookDetails,
 	AgentWebhookSecret,
 	AgentWebhookTestResult,
@@ -1057,6 +1058,13 @@ export function disconnectAgentApp(
 /** An agent's webhook, or null; workspace admins only. */
 export function fetchAgentWebhook(id: string): Promise<AgentWebhookDetails> {
 	return apiRequest(agentPath(id, "/webhook"));
+}
+/** The webhook's latest deliveries, latest first, tests included. */
+export function fetchAgentWebhookDeliveries(
+	id: string,
+	limit: number,
+): Promise<AgentWebhookDeliveries> {
+	return apiRequest(agentPath(id, `/webhook/deliveries?limit=${limit}`));
 }
 /** The signing secret is in the answer, and only there. */
 export function createAgentWebhook(
