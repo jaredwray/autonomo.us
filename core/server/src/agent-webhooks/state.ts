@@ -512,6 +512,7 @@ export function publicWebhook(webhook: StoredAgentWebhook): AgentWebhook {
 		lastDeliveryAt: webhook.lastDeliveryAt,
 		lastFailureAt: webhook.lastFailureAt,
 		lastError: webhook.lastError,
+		managedByAgent: webhook.managedByAgent ?? false,
 		pendingEvents:
 			webhook.queue.length +
 			webhook.omitted +

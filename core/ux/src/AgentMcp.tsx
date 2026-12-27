@@ -8,9 +8,10 @@ import {
 	type AgentTokenPermission,
 	type AgentTokenSecret,
 	BOARD_AGENT_PERMISSIONS,
+	RECOMMENDED_AGENT_PERMISSIONS,
 } from "@autonomo.us/common";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AgentWebhookCard } from "./AgentWebhook.js";
+import { AgentReach } from "./AgentNotifications.js";
 import {
 	createAgentToken,
 	disconnectAgentApp,
@@ -57,6 +58,7 @@ const agentTokenSettings: TokenViewConfig<AgentTokenPermission> = {
 	permissionHint:
 		"MCP Read lists the available tools. MCP Call runs them, which is how an agent reads and writes its Synapse. Select both for a working agent. These grants give no REST API access.",
 	permissions: AGENT_TOKEN_PERMISSIONS,
+	defaultPermissions: RECOMMENDED_AGENT_PERMISSIONS,
 	permissionGroups: [
 		{ resource: "mcp", label: "MCP", choices: ["mcp:read", "mcp:call"] },
 		{
@@ -100,6 +102,12 @@ const agentTokenSettings: TokenViewConfig<AgentTokenPermission> = {
 			label: "Video",
 			choices: ["video:generate"],
 			hint: "Lets this agent start videos with video_generate on the workspace's video providers, within the workspace's daily and monthly limits, and follow its own.",
+		},
+		{
+			resource: "notifications",
+			label: "Notifications",
+			choices: ["notifications:manage"],
+			hint: "Lets this agent set, pause, and test its own webhook over MCP. A URL that the agent sets must answer a signed challenge. Each agent reads its notifications and its status without this grant.",
 		},
 	],
 	api: {
@@ -393,7 +401,7 @@ export function TokenAgent({
 				/>
 			</section>
 			{token.status !== "revoked" && (
-				<AgentWebhookCard
+				<AgentReach
 					agentId={token.id}
 					agentName={token.name}
 					permissions={token.permissions}
@@ -823,7 +831,7 @@ export function OAuthAgent({
 				)}
 			</section>
 			{active && (
-				<AgentWebhookCard
+				<AgentReach
 					agentId={token.id}
 					agentName={token.name}
 					permissions={token.permissions}

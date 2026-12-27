@@ -116,3 +116,34 @@ export function assigneeOptions(
 		)),
 	];
 }
+
+/**
+ * Whether an agent hears of changes to the card it is given, below the
+ * assignee dropdown. Nothing for a person, or where the gateway did not say.
+ */
+export function AssigneeHearing({
+	assignees,
+	assignee,
+}: {
+	assignees: BoardAssignee[];
+	assignee: BoardMember | null;
+}) {
+	const agent =
+		assignee?.kind === "agent" &&
+		assignees.find(
+			(option) => option.kind === "agent" && option.id === assignee.id,
+		);
+	if (!agent || !agent.wake) return null;
+	const { name } = agent;
+	return (
+		<span className="field-hint">
+			{agent.wake === "webhook"
+				? `The webhook of ${name} is sent each change to this card.`
+				: agent.wake === "listening"
+					? `An MCP client of ${name} listens for its events.`
+					: `Nothing wakes ${name} when this card changes: it finds changes when it next asks. Add a webhook in Admin, Agents.`}
+			{!agent.canTalk &&
+				` ${name} lacks Board: Talk in threads, so it does not hear messages in threads.`}
+		</span>
+	);
+}

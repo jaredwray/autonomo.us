@@ -1,4 +1,5 @@
 import {
+	type AgentWake,
 	type AgentWakeEvent,
 	WEB_LIMITS,
 	type WebFetchResult,
@@ -20,7 +21,11 @@ import {
 	MemoryAgentWebhookRepository,
 	MongoAgentWebhookRepository,
 } from "./agent-webhooks/repository.js";
-import { cardDecidedRef, type WebhookTiming } from "./agent-webhooks/state.js";
+import {
+	cardDecidedRef,
+	type WebhookTiming,
+	wants,
+} from "./agent-webhooks/state.js";
 import { AgentWebhooks } from "./agent-webhooks/webhooks.js";
 import {
 	registerApiAccess,
@@ -87,6 +92,7 @@ import {
 	MongoInboxRepository,
 } from "./notifications/inbox-repository.js";
 import { notificationsToolSet } from "./notifications/mcp.js";
+import { OwnWebhook } from "./notifications/own-webhook.js";
 import { notificationStatus } from "./notifications/status.js";
 import { type OAuthAgents, OAuthService } from "./oauth/oauth.js";
 import { publicOrigin } from "./oauth/origin.js";
@@ -493,11 +499,19 @@ export function createServer(options: CreateServerOptions = {}) {
 		: new MemoryOAuthRepository();
 	const oauth = new OAuthService(oauthRepository, oauthAgents);
 	const eventTransport = options.mcpEvents?.transport ?? webhookTransport;
+	const eventResolver =
+		options.mcpEvents?.resolver ??
+		options.agentWebhooks?.resolver ??
+		systemResolver;
+	// POSTs to a URL that a client or an agent names, which it proves first.
+	const callback = eventTransport.pinsAddress
+		? new Callback(eventTransport, eventResolver)
+		: undefined;
 	const eventRepository =
 		options.mcpEvents?.repository ??
 		(mongo ? new MongoEventRepository(mongo) : undefined);
 	const mcpEvents: McpEvents | undefined =
-		eventRepository && eventTransport.pinsAddress
+		eventRepository && callback
 			? new McpEvents({
 					repository: eventRepository,
 					feeds:
@@ -511,10 +525,7 @@ export function createServer(options: CreateServerOptions = {}) {
 						return agent?.status === "active" ? agent.permissions : null;
 					},
 					mayDeliver: stillHolds,
-					callback: new Callback(
-						eventTransport,
-						options.mcpEvents?.resolver ?? systemResolver,
-					),
+					callback,
 					authorized: async (subscription) => {
 						const agent = await agentTokens.find(subscription.agentId);
 						if (
@@ -688,7 +699,33 @@ export function createServer(options: CreateServerOptions = {}) {
 			});
 		return orgSweep;
 	};
-	const boardPeople = boardDirectory(workspaces, accounts, agentTokens);
+	const boardPeople = boardDirectory(
+		workspaces,
+		accounts,
+		agentTokens,
+		async (workspaceId, agentIds) => {
+			const [webhooks, listeners] = await Promise.all([
+				agentWebhookRepository.active(workspaceId, agentIds),
+				mcpEvents ? mcpEvents.listeners(workspaceId) : ([] as string[]),
+			]);
+			// A webhook that did not choose the changes says nothing of them.
+			const told = new Set(
+				webhooks
+					.filter((webhook) => wants(webhook, "card-changes"))
+					.map((webhook) => webhook.agentId),
+			);
+			return new Map(
+				agentIds.map((id): [string, AgentWake] => [
+					id,
+					told.has(id)
+						? "webhook"
+						: listeners.includes(id)
+							? "listening"
+							: "none",
+				]),
+			);
+		},
+	);
 	const board: BoardService = new BoardService(
 		mongo ? new MongoBoardRepository(mongo) : new MemoryBoardRepository(),
 		boardPeople,
@@ -754,10 +791,30 @@ export function createServer(options: CreateServerOptions = {}) {
 		(caller, id, runId, input) => loops.command(caller, id, runId, input),
 	);
 	board.useLoopSteps(loopCards);
+	const ownWebhook =
+		callback &&
+		new OwnWebhook({
+			webhooks: agentWebhooks,
+			verify: (id, url, secret) =>
+				callback.verify({ id, url, secret }, Date.now()),
+			note: (agent, detail) =>
+				agentTokens.note(
+					agent.workspace,
+					agent.actor.id,
+					"updated",
+					detail,
+					`${agent.actor.name} (agent)`,
+				),
+		});
 	/** How an agent hears of what concerns it, for its tool and the dashboard. */
 	const statusOf = (agent: InboxOwner) =>
 		notificationStatus(
-			{ webhooks: agentWebhooks, events: mcpEvents, inbox },
+			{
+				webhooks: agentWebhooks,
+				events: mcpEvents,
+				inbox,
+				selfService: !!ownWebhook,
+			},
 			agent,
 		);
 	const toolSets = [
@@ -767,7 +824,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			seen: (agent, about, before) =>
 				inbox.markRead(agent.actor.id, { ...about, before }),
 		}),
-		notificationsToolSet(inbox, statusOf),
+		notificationsToolSet(inbox, statusOf, ownWebhook),
 		synapseToolSet(synapse, {
 			features: knowledge,
 			// A capture that names a page reads it as `web_fetch` would.
@@ -924,6 +981,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				webhooks: agentWebhooks,
 				agentTokens,
 				bots,
+				status: statusOf,
 			});
 			scoped.register(memberRoutes, { accounts });
 			scoped.register(synapseRoutes, {

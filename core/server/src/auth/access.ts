@@ -230,6 +230,10 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	],
 	// The URL an agent's events are POSTed to. Its settings hold the
 	// receiver's credentials, so even reading them is for admins.
+	[
+		"GET /v1/:workspace/agents/:agent/notifications",
+		workspace("agents:manage"),
+	],
 	["GET /v1/:workspace/agents/:agent/webhook", workspace("agents:manage")],
 	["POST /v1/:workspace/agents/:agent/webhook", workspace("agents:manage")],
 	["PATCH /v1/:workspace/agents/:agent/webhook", workspace("agents:manage")],

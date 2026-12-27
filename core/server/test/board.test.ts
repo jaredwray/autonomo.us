@@ -256,10 +256,12 @@ describe("the board for people", () => {
 	});
 
 	it("gives a card only to someone who can work it", async () => {
-		const { create, base, ok, refused, agent, owner, join } = await start();
+		const { create, base, ok, refused, agent, owner, join, listen } =
+			await start();
 		const member = await join("reviewer@board.example");
 		const scout = await agent("Scout", WORKER);
 		const idle = await agent("Idle", ["mcp:read", "mcp:call"]);
+		await listen(scout.id, ["board", "card-changes"]);
 		const { assignees } = await ok<BoardAssignees>("GET", `${base}/assignees`);
 		expect(assignees).toEqual([
 			{
@@ -285,6 +287,7 @@ describe("the board for people", () => {
 				canAct: false,
 				canTalk: false,
 				canRead: false,
+				wake: "none",
 			},
 			{
 				kind: "agent",
@@ -293,8 +296,16 @@ describe("the board for people", () => {
 				canAct: true,
 				canTalk: false,
 				canRead: false,
+				wake: "webhook",
 			},
 		]);
+		// A webhook that is sent no changes to cards does not wake it for them.
+		await ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
+			body: { events: ["board"] },
+		});
+		expect(
+			(await ok<BoardAssignees>("GET", `${base}/assignees`)).assignees.at(-1),
+		).toMatchObject({ name: "Scout", wake: "none" });
 		expect(
 			await refused("POST", `${base}/cards`, {
 				body: { title: "For Idle", assignee: { kind: "agent", id: idle.id } },
@@ -729,6 +740,7 @@ describe("the board for agents over MCP", () => {
 			canAct: true,
 			canTalk: false,
 			canRead: false,
+			wake: "none",
 		});
 		expect(people.data.assignees).toContainEqual({
 			assignee: `user:${owner.user.id}`,

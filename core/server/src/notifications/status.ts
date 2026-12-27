@@ -18,6 +18,8 @@ export type StatusSources = {
 	/** Left out where the deployment offers no MCP Events. */
 	events?: Pick<McpEvents, "status">;
 	inbox: Pick<AgentInbox, "unread">;
+	/** Whether this deployment lets an agent manage its own webhook. */
+	selfService: boolean;
 };
 
 const iso = (ms: number | null) =>
@@ -26,6 +28,12 @@ const sentenceList = (items: readonly string[]) =>
 	items.length < 2
 		? items.join("")
 		: `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
+/** One of these, as a sentence. */
+const sentenceOr = (items: readonly string[]) => {
+	const text = items.join(", or ");
+	return `${text[0].toUpperCase()}${text.slice(1)}.`;
+};
 
 /** What stopped a webhook, for the agent it wakes. */
 function stopped({ status, disabledReason }: AgentWebhook): string {
@@ -45,7 +53,7 @@ function stopped({ status, disabledReason }: AgentWebhook): string {
  * dashboard. It names the webhook's host only: a path can hold a secret.
  */
 export async function notificationStatus(
-	{ webhooks, events, inbox }: StatusSources,
+	{ webhooks, events, inbox, selfService }: StatusSources,
 	{ workspaceId, agentId, permissions }: InboxOwner,
 ): Promise<AgentNotificationStatus> {
 	const [webhook, clients, { count, oldest }] = await Promise.all([
@@ -60,6 +68,8 @@ export async function notificationStatus(
 	const missingGrants = RECOMMENDED_AGENT_PERMISSIONS.filter(
 		(grant) => !permissions.includes(grant),
 	);
+	const canManageWebhook =
+		selfService && permissions.includes("notifications:manage");
 	const unheard: Partial<Record<string, AgentTokenPermission[]>> = {};
 	for (const group of webhook?.events ?? []) {
 		const missing = missingAgentWebhookGrants(group, permissions);
@@ -80,11 +90,20 @@ export async function notificationStatus(
 		);
 	if (webhook && webhook.status !== "active")
 		advice.push(
-			`Your webhook is ${stopped(webhook)}. A workspace admin starts it again in Admin, Agents.`,
+			`Your webhook is ${stopped(webhook)}. ${canManageWebhook ? "Call notifications_webhook_set with enabled true." : "A workspace admin starts it again in Admin, Agents."}`,
 		);
 	if (wake === "none")
 		advice.push(
-			`Nothing wakes you. You hear of changes only when you call notifications_list. ${events ? "Open events/stream with the name agent.notified, or ask" : "Ask"} a workspace admin to add a webhook.`,
+			`Nothing wakes you. You hear of changes only when you call notifications_list. ${sentenceOr(
+				[
+					...(events
+						? ["open events/stream with the name agent.notified"]
+						: []),
+					canManageWebhook
+						? "call notifications_webhook_set with the https URL of your receiver"
+						: "ask a workspace admin to add a webhook",
+				],
+			)}`,
 		);
 	if (unchosen.length)
 		advice.push(
@@ -102,6 +121,7 @@ export async function notificationStatus(
 			lastDeliveryAt: webhook.lastDeliveryAt,
 			lastError: webhook.lastError,
 			pendingEvents: webhook.pendingEvents,
+			managedByAgent: webhook.managedByAgent,
 		},
 		events: {
 			offered: !!events,
@@ -111,6 +131,7 @@ export async function notificationStatus(
 		},
 		inbox: { unread: count, oldestUnreadAt: iso(oldest) },
 		missingGrants,
+		canManageWebhook,
 		advice,
 	};
 }

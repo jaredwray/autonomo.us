@@ -317,27 +317,19 @@ export class AgentWebhooks {
 		return stored ? publicWebhook(stored) : null;
 	}
 
-	async create(
+	/** A new webhook without its receiver: active, with nothing to send. */
+	private fresh(
 		workspaceId: string,
 		agentId: string,
-		input: CreateAgentWebhookRequest,
 		createdBy: string,
-	): Promise<AgentWebhookSecret> {
-		const authKey =
-			input.authKey === undefined ? null : checkedAuthKey(input.authKey);
+	): Omit<StoredAgentWebhook, "url" | "secret" | "events"> {
 		const at = this.at();
-		const webhook: StoredAgentWebhook = {
+		return {
 			agentId,
 			workspaceId,
-			url: checkedUrl(input.url),
-			secret: newSecret(),
-			signatureStyle:
-				input.signatureStyle === undefined
-					? DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE
-					: checkedStyle(input.signatureStyle),
-			authKey,
-			headers: checkedHeaders(input.headers ?? [], authKey !== null),
-			events: checkedEvents(input.events),
+			signatureStyle: DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
+			authKey: null,
+			headers: [],
 			eventsVersion: AGENT_WEBHOOK_EVENTS_VERSION,
 			status: "active",
 			disabledReason: null,
@@ -357,6 +349,28 @@ export class AgentWebhooks {
 			recentKeys: [],
 			channelSeqs: {},
 			version: 1,
+		};
+	}
+
+	async create(
+		workspaceId: string,
+		agentId: string,
+		input: CreateAgentWebhookRequest,
+		createdBy: string,
+	): Promise<AgentWebhookSecret> {
+		const authKey =
+			input.authKey === undefined ? null : checkedAuthKey(input.authKey);
+		const webhook: StoredAgentWebhook = {
+			...this.fresh(workspaceId, agentId, createdBy),
+			url: checkedUrl(input.url),
+			secret: newSecret(),
+			signatureStyle:
+				input.signatureStyle === undefined
+					? DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE
+					: checkedStyle(input.signatureStyle),
+			authKey,
+			headers: checkedHeaders(input.headers ?? [], authKey !== null),
+			events: checkedEvents(input.events),
 		};
 		if (!(await this.options.repository.insert(webhook)))
 			throw new AgentWebhookError(
@@ -391,6 +405,8 @@ export class AgentWebhooks {
 				let next: StoredAgentWebhook = {
 					...current,
 					url: url ?? current.url,
+					// Whoever chose the URL last answers for it.
+					...(url === undefined ? {} : { managedByAgent: false }),
 					events:
 						events ??
 						currentAgentWebhookGroups(current.events, current.eventsVersion),
@@ -417,6 +433,82 @@ export class AgentWebhooks {
 		);
 		if (!updated) throw notFound();
 		return publicWebhook(updated);
+	}
+
+	/**
+	 * What the agent itself may change: where its events go, which groups it
+	 * hears, and whether the webhook runs. `verify` proves that a new URL
+	 * agrees to be sent them before anything is stored. A new URL gets a new
+	 * secret, which is returned, and none of the credentials a person gave the
+	 * webhook for the receiver it had.
+	 */
+	async setByAgent(
+		workspaceId: string,
+		agent: { id: string; name: string },
+		input: Pick<UpdateAgentWebhookRequest, "url" | "events" | "enabled">,
+		verify: (url: string, secret: string) => Promise<void>,
+	): Promise<{ webhook: AgentWebhook; secret?: string }> {
+		const { repository } = this.options;
+		const url = input.url === undefined ? undefined : checkedUrl(input.url);
+		const events =
+			input.events === undefined ? undefined : checkedEvents(input.events);
+		const current = await repository.get(workspaceId, agent.id);
+		if (!current && url === undefined)
+			throw new AgentWebhookError(
+				"You have no webhook. Give the https URL of your receiver.",
+			);
+		if (current && (url === undefined || url === current.url))
+			return {
+				webhook: await this.update(workspaceId, agent.id, {
+					events,
+					enabled: input.enabled,
+				}),
+			};
+		const target = url as string;
+		const secret = newSecret();
+		await verify(target, secret);
+		if (!current) {
+			const webhook: StoredAgentWebhook = {
+				...this.fresh(workspaceId, agent.id, `${agent.name} (agent)`),
+				url: target,
+				secret,
+				events: events ?? checkedEvents(undefined),
+				managedByAgent: true,
+			};
+			const made = switched(webhook, input.enabled ?? true);
+			if (!(await repository.insert(made)))
+				throw new AgentWebhookError(
+					"Someone else added a webhook for you. Call notifications_status, then try again.",
+					409,
+				);
+			return { webhook: publicWebhook(made), secret };
+		}
+		const updated = await mutateWebhook(
+			repository,
+			workspaceId,
+			agent.id,
+			(stored) =>
+				switched(
+					{
+						...stored,
+						url: target,
+						secret,
+						signatureStyle: DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
+						authKey: null,
+						headers: [],
+						events:
+							events ??
+							currentAgentWebhookGroups(stored.events, stored.eventsVersion),
+						eventsVersion: AGENT_WEBHOOK_EVENTS_VERSION,
+						managedByAgent: true,
+						consecutiveFailures: 0,
+						updatedAt: this.at(),
+					},
+					input.enabled ?? true,
+				),
+		);
+		if (!updated) throw notFound();
+		return { webhook: publicWebhook(updated), secret };
 	}
 
 	/** A new signing secret. The old one stops at once. */

@@ -45,6 +45,7 @@ import { CardFiles, DropHint, useFileDrop, useUploads } from "./BoardFiles.js";
 import { TagInput } from "./BoardTags.js";
 import { CardThread } from "./BoardThreadPanel.js";
 import {
+	AssigneeHearing,
 	Avatar,
 	assigneeOptions,
 	assigneeRef,
@@ -1154,6 +1155,10 @@ export function BoardCardPanel({
 																	>
 																		{assigneeOptions(assignees, card.assignee)}
 																	</Dropdown>
+																	<AssigneeHearing
+																		assignees={assignees}
+																		assignee={card.assignee}
+																	/>
 																</div>
 															</div>
 														)}

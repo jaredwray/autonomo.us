@@ -1,11 +1,16 @@
 import {
 	AGENT_NOTIFICATION_LIMITS,
+	AGENT_WEBHOOK_EVENTS,
+	AGENT_WEBHOOK_LIMITS,
 	type AgentNotificationStatus,
+	type AgentWebhookEventGroup,
 	boardCardNumber,
 	boardThreadNumber,
+	DEFAULT_AGENT_WEBHOOK_EVENTS,
 } from "@autonomo.us/common";
 import {
 	type McpAgent,
+	type McpArgs,
 	type McpToolSet,
 	type PropertySchema,
 	requireGrant,
@@ -13,6 +18,7 @@ import {
 } from "../mcp/server.js";
 import { ServiceError } from "../service-error.js";
 import type { AgentInbox, InboxOwner } from "./inbox.js";
+import type { OwnWebhook } from "./own-webhook.js";
 
 const L = AGENT_NOTIFICATION_LIMITS;
 
@@ -52,6 +58,8 @@ function named(
 export function notificationsToolSet(
 	inbox: Pick<AgentInbox, "list">,
 	status: (owner: InboxOwner) => Promise<AgentNotificationStatus>,
+	/** Left out where the deployment cannot check the host an agent names. */
+	manage?: Pick<OwnWebhook, "set" | "test">,
 ): McpToolSet {
 	return {
 		instructions:
@@ -90,6 +98,40 @@ export function notificationsToolSet(
 					"See how you are woken: your webhook, your MCP event clients, the count of unread notifications, the grants you lack, and what to do next.",
 				inputSchema: schema({}),
 			},
+			...(manage
+				? [
+						{
+							name: "notifications_webhook_set",
+							description:
+								'Set the https URL that the gateway POSTs to when something concerns you, choose the event groups, or pause and start your webhook. A new URL must answer a signed challenge: a POST with {"type":"verification","challenge":"..."} whose challenge your receiver echoes in a 2xx JSON response, as {"challenge":"..."}, within 10 seconds. The result has the signing secret one time: store it in your receiver and nowhere else. A new URL removes an auth key and headers that a person set. Requires notifications:manage.',
+							inputSchema: schema({
+								url: {
+									type: "string",
+									description:
+										"The public https URL of your receiver. Leave out to keep the one you have.",
+									minLength: 1,
+									maxLength: AGENT_WEBHOOK_LIMITS.urlLength,
+								},
+								events: {
+									type: "array",
+									description: `The groups of events to be sent, all of them each time: any of ${Object.keys(AGENT_WEBHOOK_EVENTS).join(", ")}. A new webhook starts with ${DEFAULT_AGENT_WEBHOOK_EVENTS.join(", ")}.`,
+									maxItems: Object.keys(AGENT_WEBHOOK_EVENTS).length,
+									items: { type: "string" as const },
+								},
+								enabled: {
+									type: "boolean",
+									description: "False pauses the webhook. True starts it.",
+								},
+							}),
+						},
+						{
+							name: "notifications_webhook_test",
+							description:
+								"Send one test POST to your webhook now, and see how your receiver answered. Requires notifications:manage.",
+							inputSchema: schema({}),
+						},
+					]
+				: []),
 		],
 		handlers: {
 			notifications_list: async (agent, args) => {
@@ -106,6 +148,29 @@ export function notificationsToolSet(
 				requireGrant(agent, "mcp:read");
 				return status(owner(agent));
 			},
+			...(manage
+				? {
+						notifications_webhook_set: async (
+							agent: McpAgent,
+							args: McpArgs,
+						) => {
+							requireGrant(agent, "notifications:manage");
+							const { secret } = await manage.set(agent, {
+								url: args.url as string | undefined,
+								events: args.events as AgentWebhookEventGroup[] | undefined,
+								enabled: args.enabled as boolean | undefined,
+							});
+							return {
+								status: await status(owner(agent)),
+								...(secret ? { secret } : {}),
+							};
+						},
+						notifications_webhook_test: async (agent: McpAgent) => {
+							requireGrant(agent, "notifications:manage");
+							return manage.test(agent);
+						},
+					}
+				: {}),
 		},
 	};
 }

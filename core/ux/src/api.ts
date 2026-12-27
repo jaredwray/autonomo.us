@@ -5,6 +5,7 @@ import type {
 	AddTeamMemberRequest,
 	AgentConnectionList,
 	AgentList,
+	AgentNotificationStatus,
 	AgentToken,
 	AgentTokenSecret,
 	AgentTokenSettings,
@@ -1058,6 +1059,12 @@ export function disconnectAgentApp(
 /** An agent's webhook, or null; workspace admins only. */
 export function fetchAgentWebhook(id: string): Promise<AgentWebhookDetails> {
 	return apiRequest(agentPath(id, "/webhook"));
+}
+/** How the agent hears of what concerns it, and what is missing. */
+export function fetchAgentNotifications(
+	id: string,
+): Promise<AgentNotificationStatus> {
+	return apiRequest(agentPath(id, "/notifications"));
 }
 /** The webhook's latest deliveries, latest first, tests included. */
 export function fetchAgentWebhookDeliveries(

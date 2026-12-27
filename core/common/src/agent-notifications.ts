@@ -61,6 +61,8 @@ export type AgentNotificationStatus = {
 		lastDeliveryAt: string | null;
 		lastError: string | null;
 		pendingEvents: number;
+		/** True when the agent set the URL itself. */
+		managedByAgent: boolean;
 	};
 	/** MCP Events. `offered` is false on a deployment without them. */
 	events: {
@@ -74,6 +76,8 @@ export type AgentNotificationStatus = {
 	inbox: { unread: number; oldestUnreadAt: string | null };
 	/** Those of the grants for board work and threads that the agent lacks. */
 	missingGrants: AgentTokenPermission[];
+	/** Whether the agent can set, pause, and test its webhook itself. */
+	canManageWebhook: boolean;
 	/** What to do next, one sentence each. */
 	advice: string[];
 };

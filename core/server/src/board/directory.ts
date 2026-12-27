@@ -1,5 +1,6 @@
 import type {
 	AgentTokenPermission,
+	AgentWake,
 	BoardAssignee,
 	BoardAssigneeRef,
 } from "@autonomo.us/common";
@@ -52,6 +53,11 @@ export function boardDirectory(
 	workspaces: Pick<WorkspaceStore, "get" | "defaultWorkspaceId">,
 	accounts: Pick<AccountStore, "workspaceMember" | "workspaceMembers">,
 	tokens: Pick<AgentTokenStore, "find" | "settings">,
+	/** What wakes each of these agents when a card it is on changes. */
+	wake?: (
+		workspaceId: string,
+		agentIds: readonly string[],
+	) => Promise<Map<string, AgentWake>>,
 ): BoardDirectory {
 	return {
 		async find(workspaceId, ref) {
@@ -92,6 +98,12 @@ export function boardDirectory(
 				accounts.workspaceMembers(workspace),
 				tokens.settings(workspace, true),
 			]);
+			const active = agents.tokens.filter((agent) => agent.status === "active");
+			// Only a hint: the list is as good without it.
+			const wakes = await wake?.(
+				workspaceId,
+				active.map((agent) => agent.id),
+			).catch(() => undefined);
 			const byName = (a: BoardAssignee, b: BoardAssignee) =>
 				a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 			return [
@@ -107,18 +119,19 @@ export function boardDirectory(
 						}),
 					)
 					.sort(byName),
-				...agents.tokens
-					.filter((agent) => agent.status === "active")
-					.map(
-						(agent): BoardAssignee => ({
+				...active
+					.map((agent): BoardAssignee => {
+						const woken = wakes?.get(agent.id);
+						return {
 							kind: "agent",
 							id: agent.id,
 							name: agent.name,
 							canAct: canWork(agent.permissions),
 							canTalk: canTalk(agent.permissions),
 							canRead: canRead(agent.permissions),
-						}),
-					)
+							...(woken ? { wake: woken } : {}),
+						};
+					})
 					.sort(byName),
 			];
 		},

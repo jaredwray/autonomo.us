@@ -1,7 +1,9 @@
 import type {
 	AgentNotificationStatus,
 	AgentNotifications,
+	AgentTokenSettings,
 	AgentWakePayload,
+	AgentWebhookDetails,
 	AgentWebhookSecret,
 	BoardCard,
 	BoardThread,
@@ -12,7 +14,7 @@ import {
 	settleBackgroundWork,
 } from "../src/server.js";
 import { startChannels } from "./channel-helpers.js";
-import { callbackReceiver } from "./mcp-events-helpers.js";
+import { callbackReceiver, signedBy } from "./mcp-events-helpers.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -270,6 +272,7 @@ describe("notifications_status", () => {
 			},
 			inbox: { unread: 1, oldestUnreadAt: expect.any(String) },
 			missingGrants: [],
+			canManageWebhook: false,
 			advice: [expect.stringContaining("Nothing wakes you")],
 		});
 
@@ -306,5 +309,132 @@ describe("notifications_status", () => {
 				expect.stringContaining("Nothing wakes you"),
 			],
 		});
+	});
+});
+
+describe("notifications_webhook_set", () => {
+	const URL = "https://hooks.example.com/agent/secret-path";
+	const HISTORY = "/v1/agent-tokens";
+	const manager = async () => {
+		const gateway = await start();
+		const mina = await gateway.agent("Mina", [
+			...WORKER,
+			"notifications:manage",
+		]);
+		const set = (args: object, secret = mina.secret) =>
+			gateway.tool<{ status: AgentNotificationStatus; secret?: string }>(
+				secret,
+				"notifications_webhook_set",
+				args,
+			);
+		const given = () =>
+			gateway.card({ assignee: { kind: "agent", id: mina.id } });
+		return { ...gateway, mina, set, given };
+	};
+
+	it("wakes an agent at the URL it set, signed with the secret it got", async () => {
+		const { set, given, hooks, posted, server, ok, mina, tool } =
+			await manager();
+		const { data } = await set({ url: URL });
+		expect(data).toMatchObject({
+			secret: expect.stringMatching(/^whsec_/),
+			status: {
+				wake: "webhook",
+				canManageWebhook: true,
+				webhook: { host: "hooks.example.com", managedByAgent: true },
+				advice: [],
+			},
+		});
+		expect(hooks.challenges).toHaveLength(1);
+
+		await given();
+		await settleBackgroundWork(server);
+		expect(posted().map((event) => event.type)).toEqual(["card.assigned"]);
+		expect(signedBy(data.secret as string, hooks.received[0])).toBe(true);
+
+		// The secret is told once, and a change that keeps the URL needs no proof.
+		const paused = await set({ enabled: false });
+		expect(paused.data.secret).toBeUndefined();
+		expect(paused.data.status).toMatchObject({
+			wake: "none",
+			advice: [
+				expect.stringContaining("notifications_webhook_set with enabled true"),
+				expect.stringContaining("Nothing wakes you"),
+			],
+		});
+		expect(hooks.challenges).toHaveLength(1);
+		const { actions } = await ok<AgentTokenSettings>("GET", HISTORY);
+		const lines = JSON.stringify(actions);
+		expect(lines).toContain("The agent set its webhook to hooks.example.com.");
+		expect(lines).toContain("The agent paused its webhook.");
+		expect(lines).not.toContain("secret-path");
+
+		expect(
+			(await tool(mina.secret, "notifications_webhook_test")).data,
+		).toMatchObject({ ok: true, status: 200 });
+		expect(await tool(mina.secret, "notifications_webhook_test")).toMatchObject(
+			{ isError: true, text: expect.stringContaining("once") },
+		);
+	});
+
+	it("refuses an agent without the grant, and a URL that does not prove itself", async () => {
+		const { set, scout, status, hooks, mina } = await manager();
+		await expect(set({ url: URL }, scout.secret)).rejects.toThrow(
+			"notifications:manage",
+		);
+		expect((await status()).webhook).toBeNull();
+		expect(hooks.challenges).toHaveLength(0);
+
+		hooks.failChallenge();
+		expect(await set({ url: URL })).toMatchObject({
+			isError: true,
+			text: expect.stringContaining("challenge_failed"),
+		});
+		expect((await status(mina.secret)).webhook).toBeNull();
+
+		// Each try is a POST to a host the agent names, so they are few.
+		for (let tries = 1; tries < 5; tries++) await set({ url: URL });
+		expect(await set({ url: URL })).toMatchObject({
+			isError: true,
+			text: expect.stringContaining("Try again later"),
+		});
+		expect(hooks.challenges).toHaveLength(5);
+	});
+
+	it("sends nothing a person gave the old receiver to a URL the agent chose", async () => {
+		const { set, given, hook, hooks, mina, ok, server } = await manager();
+		const { secret } = await hook(mina.id, {
+			authKey: "a-person-gave-this",
+			headers: [{ name: "x-team", value: "studio" }],
+		});
+		// Its groups are the agent's to change without a new receiver.
+		await set({ events: ["board"] });
+		const own = await set({ url: URL });
+		await given();
+		await settleBackgroundWork(server);
+
+		const [post] = hooks.received;
+		expect(post.url).toBe(URL);
+		expect(JSON.stringify(post.headers)).not.toMatch(/a-person|x-team/i);
+		expect(signedBy(secret, post)).toBe(false);
+		expect(signedBy(own.data.secret as string, post)).toBe(true);
+
+		const { webhook } = await ok<AgentWebhookDetails>(
+			"GET",
+			`/v1/agents/${mina.id}/webhook`,
+		);
+		expect(webhook).toMatchObject({
+			hasAuthKey: false,
+			headerNames: [],
+			events: ["board"],
+			managedByAgent: true,
+		});
+		await ok("PATCH", `/v1/agents/${mina.id}/webhook`, {
+			body: { url: "https://hooks.example.com/person" },
+		});
+		expect(
+			(await ok<AgentWebhookDetails>("GET", `/v1/agents/${mina.id}/webhook`))
+				.webhook?.managedByAgent,
+		).toBe(false);
 	});
 });

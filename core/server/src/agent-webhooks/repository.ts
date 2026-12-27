@@ -71,6 +71,8 @@ export type StoredAgentWebhook = {
 	 * `currentAgentWebhookGroups`.
 	 */
 	eventsVersion?: number;
+	/** Set when the agent chose the URL, and cleared when a person does. */
+	managedByAgent?: boolean;
 	status: AgentWebhookStatus;
 	disabledReason: AgentWebhookDisabledReason | null;
 	consecutiveFailures: number;

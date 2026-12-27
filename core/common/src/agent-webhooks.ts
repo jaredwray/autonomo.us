@@ -556,6 +556,8 @@ export type AgentWebhook = {
 	 * receiver's response body is never read.
 	 */
 	lastError: string | null;
+	/** True when the agent set the URL itself, over MCP. */
+	managedByAgent: boolean;
 	/** Events waiting to be sent, including those of a delivery waiting to retry. */
 	pendingEvents: number;
 	/** When the next POST is due, if one is waiting. */

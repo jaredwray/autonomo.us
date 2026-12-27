@@ -105,6 +105,14 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	);
 	await screen.findByRole("region", { name: "Webhook" });
 	const card = () => within(screen.getByRole("region", { name: "Webhook" }));
+	const reach = within(
+		screen.getByRole("region", { name: "How Scout hears of changes" }),
+	);
+	expect(await reach.findByText(/^Nothing wakes Scout/)).toBeDefined();
+	expect(reach.getByText(/^Scout lacks grants/).textContent).toContain(
+		"Board: Work cards, Board: Talk in threads",
+	);
+	expect(facts(reach, "Webhook")).toBe("None");
 	fireEvent.click(await card().findByRole("button", { name: "Add webhook" }));
 
 	type(card().getByLabelText("URL"), "http://hooks.example.com/x");
@@ -171,6 +179,10 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	).value;
 	expect(secret).toMatch(/^whsec_/);
 	expect(await screen.findByText("Added a webhook to Scout.")).toBeDefined();
+	await waitFor(() =>
+		expect(facts(reach, "Webhook")).toBe("Active, api.anthropic.com"),
+	);
+	expect(reach.queryByText(/^Nothing wakes Scout/)).toBeNull();
 	fireEvent.click(
 		card().getByRole("button", { name: "I’ve saved this secret" }),
 	);

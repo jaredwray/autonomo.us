@@ -272,6 +272,9 @@ describe("the board in the dashboard", () => {
 		await waitFor(() => expect(document.activeElement).toBe(heading));
 		expect(within(panel).getByText("Use the gateway_ prefix.")).toBeTruthy();
 		expect(within(panel).getByText("Needs attention")).toBeTruthy();
+		// Scout has no webhook and may not talk, which its card says.
+		const hint = await within(panel).findByText(/^Nothing wakes Scout/);
+		expect(hint.textContent).toContain("Scout lacks Board: Talk in threads");
 		// The Column field offers the board's columns, with the card in Working.
 		expect(
 			dropdownOptions(within(panel).getByLabelText("Column")).map(

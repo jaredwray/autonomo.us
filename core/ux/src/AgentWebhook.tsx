@@ -658,6 +658,12 @@ export function AgentWebhookCard({
 						<dt>URL</dt>
 						<dd>
 							<code>{webhook.url}</code>
+							{webhook.managedByAgent && (
+								<>
+									{" "}
+									<span className="chip">Set by the agent</span>
+								</>
+							)}
 						</dd>
 						<dt>Wakes on</dt>
 						<dd>
