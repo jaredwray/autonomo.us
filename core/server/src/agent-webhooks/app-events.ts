@@ -17,12 +17,14 @@ import type {
 } from "./webhooks.js";
 
 export type AppEventsOptions = {
-	webhooks: Pick<AgentWebhooks, "notify" | "broadcast">;
+	webhooks: Pick<AgentWebhooks, "notify" | "broadcast" | "onReminder">;
 	/** An agent by id, or null when it is unknown or revoked. */
 	agents: { find(agentId: string): Promise<WebhookAgent | null> };
 	workspaces: { defaultWorkspaceId(): Promise<string> };
-	/** The ids of a workspace's agents that may settle every flag. */
-	curators(workspaceId: string): Promise<string[]>;
+	/** A workspace's agents whose tokens work now. */
+	active(
+		workspaceId: string,
+	): Promise<Array<{ id: string; permissions: readonly string[] }>>;
 	now?: () => number;
 };
 
@@ -70,7 +72,8 @@ const sameActor = (
  * whose grants let them read it over MCP
  * (`readers`), so a webhook never tells an agent more than its credential
  * could; what happens to the agent itself reaches it whatever its grants.
- * Nothing here throws: the change it reports has already happened.
+ * Nothing here throws, since the change it reports has already happened. What
+ * the caller tells again after a failure is the exception (`owed`).
  */
 export class AppEvents {
 	private readonly now: () => number;
@@ -100,6 +103,25 @@ export class AppEvents {
 				(await this.options.agents.find(agentId))?.permissions ?? [];
 			return mayHear(made.event, grants) ? made : null;
 		};
+	}
+	/**
+	 * Tells each agent, and throws when one could not be told. The caller tells
+	 * them all again then, and those that were told ignore the same key.
+	 */
+	private async owed(
+		workspaceId: string,
+		agentIds: readonly string[],
+		notice: AgentNoticeFor,
+	): Promise<void> {
+		const results = await Promise.allSettled(
+			agentIds.map(async (agentId) => {
+				const made = await notice(agentId);
+				if (made)
+					await this.options.webhooks.onReminder(workspaceId, agentId, made);
+			}),
+		);
+		for (const result of results)
+			if (result.status === "rejected") throw result.reason;
 	}
 	private async quietly(work: () => Promise<void>): Promise<void> {
 		try {
@@ -195,7 +217,9 @@ export class AppEvents {
 			const workspaceId = await this.workspaceOf(flag.space);
 			const agentIds =
 				kind === "filed"
-					? await this.options.curators(workspaceId)
+					? (await this.options.active(workspaceId))
+							.filter((agent) => agent.permissions.includes("synapse:curate"))
+							.map((agent) => agent.id)
 					: flag.author.kind === "agent"
 						? [flag.author.id]
 						: [];
@@ -215,7 +239,10 @@ export class AppEvents {
 		});
 	}
 
-	/** A video ended, and the agent that started it did not see it end. */
+	/**
+	 * A video ended, and the agent that started it did not see it end. Throws
+	 * when the agent could not be told.
+	 */
 	async onVideoFinished(job: VideoJobRecord): Promise<void> {
 		const { status, createdBy } = job;
 		if (
@@ -223,7 +250,7 @@ export class AppEvents {
 			(status !== "succeeded" && status !== "failed" && status !== "canceled")
 		)
 			return;
-		await this.options.webhooks.notify(
+		await this.owed(
 			job.workspaceId,
 			[createdBy.id.replace(/^agent:/, "")],
 			this.readers(() => ({
@@ -239,8 +266,8 @@ export class AppEvents {
 	}
 
 	/**
-	 * A budget reached a mark. The agents it names hear of it as their own; one
-	 * that applies to everyone concerns no agent by name.
+	 * A budget reached a mark. Each agent that it limits hears of it. Throws
+	 * when one of them could not be told.
 	 */
 	async onBudgetReached({
 		workspaceId,
@@ -249,7 +276,6 @@ export class AppEvents {
 		resetsAt,
 		key,
 	}: BudgetReached): Promise<void> {
-		const { webhooks } = this.options;
 		const { covers, appliesTo } = policy;
 		const event = {
 			type: "budget.reached" as const,
@@ -262,10 +288,13 @@ export class AppEvents {
 			percent,
 			resetsAt,
 		};
-		const notice = this.readers(() => ({ event, key: `budget:${key}` }));
-		return appliesTo.kind === "agents"
-			? webhooks.notify(workspaceId, appliesTo.agentIds, notice)
-			: webhooks.broadcast(workspaceId, "budgets", notice);
+		await this.owed(
+			workspaceId,
+			appliesTo.kind === "agents"
+				? appliesTo.agentIds
+				: (await this.options.active(workspaceId)).map((agent) => agent.id),
+			this.readers(() => ({ event, key: `budget:${key}` })),
+		);
 	}
 
 	// The board.

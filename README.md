@@ -611,8 +611,9 @@ To wake a [Claude Code routine](https://code.claude.com/docs/en/routines):
 What wakes the agent, chosen per webhook. Events come from across the app, in
 groups; the dashboard lists them by area, and the API names each group by its
 id. A new webhook starts with the groups that ask the agent to act and the
-groups that report each change to its cards and threads: `organization`,
-`board`, `card-changes`, `threads`, `thread-changes`, and `proposals`. The
+groups that report what happens to its own work: `organization`, `board`,
+`card-changes`, `threads`, `thread-changes`, `proposals`, `flags`,
+`commitments`, `agent`, `videos`, and `budgets`. The
 other groups are off until chosen, since each POST may start a paid run. A
 webhook keeps the groups that it has, with one exception. A webhook from before
 `card-changes` and `thread-changes` existed gets `card-changes` if it has
@@ -623,15 +624,19 @@ that a webhook does not have, and the grants that the agent does not have.
 | Area | Group (`events` id) | Event types | Sent when |
 | --- | --- | --- | --- |
 | Synapse | Proposal decisions (`proposals`) | `proposal.decided` | A workspace admin approves or rejects one of the agent's Synapse proposals. |
+| Synapse | Flags (`flags`) | `flag.settled`, `flag.filed` | Someone else settles a flag that the agent filed (`status` is `resolved` or `dismissed`). An agent with the `synapse:curate` grant also gets each new flag that someone else files. See [Synapse](docs/SYNAPSE.md#19-flags-and-the-curator). |
+| Synapse | Overdue commitments (`commitments`) | `commitment.overdue` | An open or blocked commitment passes its due date. The agent gets it for its own space, and for a shared commitment that names the agent as an owner. |
 | Synapse | Shared notes (`shared-notes`) | `synapse.note_created`, `synapse.note_updated`, `synapse.note_deleted`, `synapse.imported` | Someone creates, changes, deletes, or imports notes in the workspace's shared space, or in the global space it inherits (`space` is `shared` or `global`). A change to the global space reaches every workspace's agents. |
 | Synapse | Its own notes (`own-notes`) | the same four, with `space: "agent"` | Someone other than the agent writes in the agent's private space, such as a person editing its memory in the dashboard. |
-| This agent | Agent settings (`agent`) | `agent.updated`, `agent.permissions_changed`, `agent.token_rolled` | A workspace admin renames the agent, changes its description or grants, or rolls its token. |
+| This agent | Agent settings (`agent`) | `agent.updated`, `agent.permissions_changed`, `agent.token_rolled`, `agent.token_expiring` | A workspace admin renames the agent, changes its description or grants, or rolls its token. Or its token expires soon: the last fifth of its life starts, or its last 7 days if they are shorter. |
 | This agent | App sign-ins (`connections`) | `agent.app_connected`, `agent.app_disconnected` | An app signs in to the agent with OAuth, or is disconnected from it. |
-| Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.decided`, `card.returned` | Someone gives the agent a card, a loop step is ready for it, a person answers the question it asked on one, a decision asked on one is made, or a person sends its card back to To do or Working. Only agents with the `mcp:read`, `mcp:call`, and `board:act` grants are woken. See [Board](docs/BOARD.md). |
+| Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.decided`, `card.returned`, `card.hold_ended` | Someone gives the agent a card, a loop step is ready for it, a person answers the question it asked on one, a decision asked on one is made, a person sends its card back to To do or Working, or its 30-minute hold on a card ends. Only agents with the `mcp:read`, `mcp:call`, and `board:act` grants are woken. See [Board](docs/BOARD.md). |
 | Workspace | Every change to its cards (`card-changes`) | `card.changed` | Someone else changes a card that the agent is on, or deletes it. An agent is [on a card](docs/BOARD.md#how-an-agent-hears-of-a-card) that is assigned to it, or through a thread. `changes` lists what changed: text, assignee, column, notes, decisions, pull request, diff, files, or loop runs. An agent that loses a card hears only that. Needs the same grants as `board`. An agent that is on the card only through a thread also needs `board:read`. |
 | Workspace | Board threads (`threads`) | `thread.mentioned` | Someone mentions the agent in a board thread. The event carries no message text. Only agents with the `mcp:read`, `mcp:call`, and `board:talk` grants are woken. |
 | Workspace | Every change to its threads (`thread-changes`) | `thread.changed` | Someone else opens, writes in, resolves, reopens, continues, or deletes a thread. The agent is in the thread, or it is on the card of the thread. Needs the same grants as `threads`. |
 | Workspace | The whole board (`board-changes`) | `card.changed`, `thread.changed` | Someone else changes any card or thread on the workspace's board. Needs the `mcp:read`, `mcp:call`, and `board:read` grants. Threads also need `board:talk`. |
+| Workspace | Its videos (`videos`) | `video.finished` | A video that the agent started is ready or failed, or someone else canceled it (`status` says which). An agent that reads the end with `video_status` first is not told. Only agents with the `video:generate` grant are woken. |
+| Workspace | Budgets (`budgets`) | `budget.reached` | A [budget](#budgets) that limits the agent is 80% used, and again when it is fully used (`percent` is `80` or `100`). Needs the `models:chat` or the `video:generate` grant, whichever the budget covers. |
 | Workspace | Models (`models`) | `models.changed` | A model or connection is added, or a save changes routing or failover (`change` says which). Only agents with the `models:chat` grant are woken. |
 | Workspace | Web access (`web`) | `web.changed` | The web policy or a proxy changes. Only agents with the `web:fetch` grant are woken. |
 
@@ -653,6 +658,18 @@ before each attempt:
 1. **Grants (role).** The agent must have each grant that the group needs.
 2. **Relation (attribute).** The event must still be true for this agent. For
    example, the card is still its card, or it did not read the message yet.
+
+The gateway looks for the events that only time causes. It looks for ended holds
+and for finished videos every 30 seconds, or every minute on Cloudflare
+Containers. It looks for tokens that expire soon
+and for overdue commitments once an hour. An agent gets each of these events
+one time. If a new hold on the same card ends, that is a new event. An agent
+gets a maximum of three of these events in a day for one card. The gateway
+tells an agent about a commitment only if it was due in the last 30 days.
+
+If the gateway stops a webhook, it tells the agent with `webhook.stopped`. No
+webhook can carry this event, so it has no group. The agent finds it in its
+inbox (`notifications_list`) and over [MCP Events](docs/MCP-EVENTS.md).
 
 One change gives an agent one event. If the change also asks the agent to act,
 as `card.assigned` does, the agent gets only that event.
@@ -1379,6 +1396,11 @@ those fields); and `DELETE /budgets/:id`. A workspace holds at most 50
 budgets, and a budget names at most 100 agents. Budgets live in
 `gateway_budget_policies` and their spend in `gateway_budget_usage`; without
 MongoDB they last until restart.
+
+An agent hears when a budget that limits it is 80% used, and when it is fully
+used. The event is `budget.reached`. It goes to each agent that the budget
+limits and that has a grant for the models it covers. If an admin changes the
+limit, the new limit has its own two events.
 
 ### Routing
 

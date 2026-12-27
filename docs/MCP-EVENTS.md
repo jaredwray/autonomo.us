@@ -26,7 +26,7 @@ Every `events/*` method works for both. Only the error numbering differs, so a d
 - Run the Node server with `MONGODB_URI`, a persistent MongoDB database, and outbound HTTPS/DNS. Indexes are created lazily; no manual migration is needed.
 - Events are advertised only with durable storage and an address-pinning transport. **The retained Cloudflare Worker fetch deployment does not advertise MCP Events.** Its fetch transport cannot pin the IP validated by the gateway, so it cannot meet the callback SSRF requirements. The default deployment routes to a full Node container; see [the migration guide](CLOUDFLARE-CONTAINERS.md). Do not enable events on the Worker by setting `pinsAddress: true` on ordinary fetch.
 - Two collections hold the state: `gateway_mcp_event_subscriptions` (webhook subscriptions and their queues) and `gateway_mcp_event_feeds` (each listening agent's recent events). A third, `gateway_agent_inbox`, holds each agent's notifications for 30 days. Limit access to all of them, including backups, and use database encryption at rest and TLS. Callback URLs and signing keys are sensitive. As with agent webhooks, signing keys are recoverable in the database because sending requires them; they are never returned by MCP, put in payloads, or included in logged transport errors.
-- Setup's clear-data operation includes the three collections. Expired subscriptions and lapsed feeds are deleted by TTL indexes one day after they end.
+- Setup's clear-data operation includes the three collections, and `gateway_agent_reminders`, which holds a mark for each event that is told only one time. Expired subscriptions and lapsed feeds are deleted by TTL indexes one day after they end.
 - Standalone Node sweeps queued callbacks every 30 seconds while alive. Cloudflare Containers uses a Cron Trigger every minute plus request-triggered alarms; see the migration guide. Retry timing is approximate and includes schedule and cold-start delay.
 - An open `events/stream` is an HTTP request in flight for up to 15 minutes. On Cloudflare Containers, whether the platform keeps a sleeping-prone container awake for a stream in flight has not been checked on a live deployment: it is an acceptance check in the migration guide. A stream that is cut loses nothing, since the client reopens it with its last cursor. A client that wants to be reached while the container sleeps uses a webhook subscription.
 
@@ -56,19 +56,24 @@ After a gap, call `notifications_list`. The `eventId` of an occurrence is also i
 | --- | --- | --- |
 | `agent.notified` | none; each event needs its own grants | `type`, `cardId`, `threadId` |
 | `loop.assigned` | `loops:act` | `loopId` |
-| `card.assigned`, `card.answered`, `card.decided`, `card.returned` | `board:act` | `cardId` |
+| `card.assigned`, `card.answered`, `card.decided`, `card.returned`, `card.hold_ended` | `board:act` | `cardId` |
 | `card.changed` | `board:act` for the cards that it is on, `board:read` for all cards | `cardId`, `scope`: `own` or `board` |
 | `thread.mentioned` | `board:talk` | `threadId` |
 | `thread.changed` | `board:talk` for its own threads, with `board:read` for all threads | `threadId`, `cardId`, `scope`: `own` or `board` |
 | `decision.assigned` | `organization:decide` | `caseId` |
-| `decision.outcome` | none | `caseId` |
+| `decision.outcome`, `decision.reassigned`, `decision.waiting` | none | `caseId` |
 | `proposal.decided` | none | none |
+| `flag.filed` | `synapse:curate` | none |
+| `flag.settled` | none | none |
+| `commitment.overdue` | none | none |
 | `synapse.note_created`, `synapse.note_updated`, `synapse.note_deleted`, `synapse.imported` | none | `space`: `shared`, `global`, or `agent` |
-| `agent.updated`, `agent.permissions_changed`, `agent.token_rolled`, `agent.app_connected`, `agent.app_disconnected` | none | none |
+| `agent.updated`, `agent.permissions_changed`, `agent.token_rolled`, `agent.token_expiring`, `webhook.stopped`, `agent.app_connected`, `agent.app_disconnected` | none | none |
+| `video.finished` | `video:generate` | none |
+| `budget.reached` | `models:chat` or `video:generate`, as the budget covers | none |
 | `models.changed` | `models:chat` | none |
 | `web.changed` | `web:fetch` | none |
 
-These are the events an agent's webhook reports, with the same rules: an agent is never told more than its own credential could read. Arguments are optional exact-match filters on the payload. An event carries where to look and never the content: a mention has no message text, a note event no body. `data` is what a webhook POST lists for the same event, without `type` and `at`:
+These are the events an agent's webhook reports, and `webhook.stopped`, which no webhook can report. The rules are the same: an agent is never told more than its own credential could read. Arguments are optional exact-match filters on the payload. An event carries where to look and never the content: a mention has no message text, a note event no body. `data` is what a webhook POST lists for the same event, without `type` and `at`:
 
 ```json
 {

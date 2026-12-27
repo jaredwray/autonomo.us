@@ -11,6 +11,25 @@ The build is different from the plan in these points:
 - The status card in the dashboard writes its own text for a person. The `advice` of the status is for the agent.
 - The tests in `core/server/test/notifications-mcp.test.ts` go through the gateway and own the contract of the inbox. No separate test file tests `inbox.ts`.
 
+The owner then asked for the events that were still missing. This plan does not describe them. They are in the same pull request:
+
+| Event | Told to |
+| --- | --- |
+| `card.hold_ended` | The agent whose hold on a card ended. |
+| `decision.reassigned` | The reviewer that lost a case because its time ran out. |
+| `decision.waiting` | The requester of a case that has no reviewer left. |
+| `flag.filed` | The curators of the workspace. |
+| `flag.settled` | The agent that filed the flag. |
+| `commitment.overdue` | The agent that keeps or owns the commitment. |
+| `agent.token_expiring` | The agent whose token expires soon. |
+| `webhook.stopped` | The agent whose webhook the gateway stopped. |
+| `video.finished` | The agent that started the video. |
+| `budget.reached` | The agents that the budget limits. |
+
+`core/server/src/notifications/watch.ts` looks for the events that only time causes. `core/server/src/notifications/reminders.ts` marks each one that was told.
+
+People get no notifications outside the dashboard. That needs a decision of the owner about the channel, such as email, Slack, or browser push.
+
 This plan compares the agent notifications of Asterra with those of Autonomous.
 It then gives the work that makes Autonomous as robust, in one pull request.
 

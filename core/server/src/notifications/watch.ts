@@ -9,11 +9,19 @@ const DAY = 24 * HOUR;
 /** How far back a hold that ran out is still told, after the gateway was down. */
 const HOLD_LOOKBACK = DAY;
 const HOLDS = 200;
+/**
+ * How often in a day an agent hears that its hold on one card ran out. An agent
+ * that only takes the card again each time it is woken is not woken forever.
+ */
+const HOLDS_A_DAY = 3;
 /** A token is reported in the last fifth of its life, a week before at most. */
 const TOKEN_LEAD = 7 * DAY;
 const TOKEN_SHARE = 5;
-/** How long a thing told once is remembered, when it has no end of its own. */
-const REMEMBERED = 90 * DAY;
+/**
+ * How long ago a commitment was due at most. What was forgotten long before is
+ * no news, and `synapse_commitments` lists it.
+ */
+const COMMITMENT_LOOKBACK = 30 * DAY;
 
 export type WatchedAgent = {
 	id: string;
@@ -43,7 +51,8 @@ export type AgentWatchOptions = {
 		}>
 	>;
 	spaces(): Promise<SynapseSpaceId[]>;
-	overdue(space: SynapseSpaceId): Promise<OverdueCommitment[]>;
+	/** The overdue commitments of a space that were due on `since` or later. */
+	overdue(space: SynapseSpaceId, since: string): Promise<OverdueCommitment[]>;
 	/** The workspace a shared space belongs to; null for the global space. */
 	workspaceOf(space: SynapseSpaceId): Promise<string | null>;
 	/** Checks the videos nobody reads. */
@@ -61,37 +70,39 @@ export type AgentWatchOptions = {
  */
 export class AgentWatch {
 	private readonly now: () => number;
-	private running?: Promise<void>;
+	private readonly running = new Map<string, Promise<void>>();
 	constructor(private readonly options: AgentWatchOptions) {
 		this.now = options.now ?? Date.now;
 	}
 
-	/** One look at a time in this process. It never throws. */
-	sweep(): Promise<void> {
-		this.running ??= Promise.all([
-			this.quietly("videos", () => this.options.videos()),
-			this.quietly("holds", () => this.holds()),
-			this.quietly("reminders", () => this.hourly()),
-		])
-			.then(() => {})
-			.finally(() => {
-				this.running = undefined;
-			});
-		return this.running;
+	/** One look of each kind at a time in this process. It never throws. */
+	async sweep(): Promise<void> {
+		await Promise.all([
+			this.look("videos", () => this.options.videos()),
+			this.look("holds", () => this.holds()),
+			this.look("reminders", () => this.hourly()),
+		]);
 	}
 	async idle(): Promise<void> {
-		await this.running;
+		await Promise.all(this.running.values());
 	}
 
-	private async quietly(what: string, work: () => Promise<void>) {
-		try {
-			await work();
-		} catch (error) {
-			this.options.log?.("The gateway could not look for agent reminders.", {
-				what,
-				error,
+	/** A slow look of one kind does not keep the others waiting. */
+	private look(what: string, work: () => Promise<void>): Promise<void> {
+		const running = this.running.get(what);
+		if (running) return running;
+		const looking = work()
+			.catch((error) => {
+				this.options.log?.("The gateway could not look for agent reminders.", {
+					what,
+					error,
+				});
+			})
+			.finally(() => {
+				this.running.delete(what);
 			});
-		}
+		this.running.set(what, looking);
+		return looking;
 	}
 
 	private async tell(
@@ -101,16 +112,21 @@ export class AgentWatch {
 			event: AgentWakeEvent;
 			key: string;
 			until: number;
+			/** Marks of a day: the agent is told only while one is free. */
+			turns?: string[];
 		}>,
 	) {
 		const { reminders, log } = this.options;
 		const left = await reminders.unmarked(found.map(({ key }) => key));
-		for (const { workspaceId, agentId, event, key, until } of found) {
+		for (const { workspaceId, agentId, event, key, until, turns } of found) {
 			if (!left.has(key)) continue;
 			// One agent's trouble never keeps the others from being told.
 			try {
-				await this.options.tell(workspaceId, agentId, { event, key });
+				const [turn] = turns ? await reminders.unmarked(turns) : [];
+				if (turn || !turns)
+					await this.options.tell(workspaceId, agentId, { event, key });
 				await reminders.mark(key, until);
+				if (turn) await reminders.mark(turn, this.now() + DAY);
 			} catch (error) {
 				log?.("An agent could not be reminded.", { error, agentId });
 			}
@@ -125,6 +141,11 @@ export class AgentWatch {
 				...hold,
 				key: `hold:${hold.workspaceId}:${hold.event.cardId}:${hold.event.heldUntil}`,
 				until: now + 2 * HOLD_LOOKBACK,
+				turns: Array.from(
+					{ length: HOLDS_A_DAY },
+					(_, turn) =>
+						`hold-turn:${hold.workspaceId}:${hold.event.cardId}:${hold.agentId}:${turn}`,
+				),
 			})),
 		);
 	}
@@ -168,18 +189,22 @@ export class AgentWatch {
 	}
 
 	/**
-	 * An agent hears of every overdue commitment in its own space, and of one
-	 * in a shared space that names it as an owner.
+	 * An agent hears of each commitment that became overdue in its own space, and
+	 * of one in a shared space that names it as an owner.
 	 */
 	private async commitments(agents: WatchedAgent[]) {
 		const now = this.now();
 		const at = new Date(now).toISOString();
+		const since = new Date(now - COMMITMENT_LOOKBACK)
+			.toISOString()
+			.slice(0, "YYYY-MM-DD".length);
+		const keepers = new Map<string, WatchedAgent>(
+			agents.map((agent) => [`agent-${agent.id}`, agent]),
+		);
 		for (const space of await this.options.spaces()) {
-			const own = space.startsWith("agent-")
-				? agents.find((agent) => space === `agent-${agent.id}`)
-				: undefined;
+			const own = keepers.get(space);
 			if (space.startsWith("agent-") && !own) continue;
-			const overdue = await this.options.overdue(space);
+			const overdue = await this.options.overdue(space, since);
 			if (!overdue.length) continue;
 			const workspaceId = own ? null : await this.options.workspaceOf(space);
 			const readers = own
@@ -208,7 +233,7 @@ export class AgentWatch {
 								due,
 							},
 							key: `commitment:${noteId}:${due}:${agent.id}`,
-							until: now + REMEMBERED,
+							until: now + 2 * COMMITMENT_LOOKBACK,
 						}));
 				}),
 			);

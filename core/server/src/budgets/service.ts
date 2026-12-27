@@ -265,15 +265,10 @@ export class BudgetService {
 		policies: BudgetPolicy[],
 	): Promise<void> {
 		const { onReached } = this.options;
-		const limited = policies.filter((policy) => policy.limitUsd > 0);
-		if (!onReached || !limited.length) return;
+		if (!onReached) return;
 		const now = this.now();
-		const spent = await this.store.spent(workspaceId, limited);
-		for (const [index, policy] of limited.entries()) {
-			const used = ((spent[index] ?? 0) / toMicros(policy.limitUsd)) * 100;
-			const percent = BUDGET_MARKS.findLast((mark) => used >= mark);
-			if (!percent) continue;
-			const key = [
+		const keyOf = (policy: BudgetPolicy, percent: BudgetMark) =>
+			[
 				workspaceId,
 				policy.id,
 				policy.countsFrom ?? policy.createdAt,
@@ -281,6 +276,19 @@ export class BudgetService {
 				policy.limitUsd,
 				percent,
 			].join(":");
+		const last = Math.max(...BUDGET_MARKS) as BudgetMark;
+		// A budget past its last mark has nothing left to report.
+		const limited = policies.filter(
+			(policy) =>
+				policy.limitUsd > 0 && !this.reported.has(keyOf(policy, last)),
+		);
+		if (!limited.length) return;
+		const spent = await this.store.spent(workspaceId, limited);
+		for (const [index, policy] of limited.entries()) {
+			const used = ((spent[index] ?? 0) / toMicros(policy.limitUsd)) * 100;
+			const percent = BUDGET_MARKS.findLast((mark) => used >= mark);
+			if (!percent) continue;
+			const key = keyOf(policy, percent);
 			if (this.reported.has(key)) continue;
 			await onReached({
 				workspaceId,
@@ -292,6 +300,21 @@ export class BudgetService {
 			if (this.reported.size >= REPORTED) this.reported.clear();
 			this.reported.add(key);
 		}
+	}
+
+	/** Whether the budget still has the limit an agent was told of. */
+	async limits(
+		workspaceId: string,
+		budgetId: string,
+		limitUsd: number,
+	): Promise<boolean> {
+		const { policies } = await this.store.policies(workspaceId);
+		return policies.some(
+			(policy) =>
+				policy.id === budgetId &&
+				policy.enabled &&
+				policy.limitUsd === limitUsd,
+		);
 	}
 
 	/** Runs `work` in the background, where `idle` waits for it. */

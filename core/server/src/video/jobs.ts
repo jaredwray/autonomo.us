@@ -48,6 +48,12 @@ export type VideoJobRecord = {
 	hold: VideoHold | null;
 	/** Epoch milliseconds of the last status check. */
 	lastPolledAt: number | null;
+	/**
+	 * Whether the agent that started the job must hear that it ended: `due`
+	 * until it is told, `told` after, and `seen` once it read the end itself.
+	 * Absent when nobody needs to be told.
+	 */
+	notice?: "due" | "told" | "seen";
 	/** When the record deletes itself. */
 	expiresAt: Date;
 };
@@ -91,6 +97,10 @@ export class VideoJobStore {
 				{ expireAfterSeconds: 0 },
 			),
 			this.collection().createIndex({ status: 1, lastPolledAt: 1 }),
+			this.collection().createIndex(
+				{ notice: 1 },
+				{ partialFilterExpression: { notice: "due" } },
+			),
 		]);
 		this.indexed = true;
 	}
@@ -142,14 +152,44 @@ export class VideoJobStore {
 		}
 	}
 
-	/** Unfinished jobs of every workspace not checked since `before`, the longest ago first. */
-	async due(before: number, limit: number): Promise<VideoJobRecord[]> {
+	/** Ended jobs of every workspace whose agent was not told yet. */
+	async untold(limit: number): Promise<VideoJobRecord[]> {
+		if (!this.mongo)
+			return [...this.memory.values()]
+				.filter((record) => record.notice === "due" && this.live(record))
+				.slice(0, limit)
+				.map((record) => structuredClone(record));
+		try {
+			await this.ensureIndexes();
+			return await this.collection()
+				.find({ notice: "due" })
+				.limit(limit)
+				.toArray();
+		} catch (error) {
+			this.unavailable(error);
+		}
+	}
+
+	/**
+	 * Unfinished jobs of every workspace to check, the longest ago first: those
+	 * not checked since `before`, or since `oldBefore` for a job created at or
+	 * before `old`.
+	 */
+	async due(
+		{
+			before,
+			old,
+			oldBefore,
+		}: { before: number; old: string; oldBefore: number },
+		limit: number,
+	): Promise<VideoJobRecord[]> {
 		if (!this.mongo)
 			return [...this.memory.values()]
 				.filter(
 					(record) =>
 						UNFINISHED.includes(record.status) &&
-						(record.lastPolledAt ?? 0) <= before &&
+						(record.lastPolledAt ?? 0) <=
+							(record.createdAt > old ? before : oldBefore) &&
 						this.live(record),
 				)
 				.sort((a, b) => (a.lastPolledAt ?? 0) - (b.lastPolledAt ?? 0))
@@ -160,7 +200,11 @@ export class VideoJobStore {
 			return await this.collection()
 				.find({
 					status: { $in: UNFINISHED },
-					$or: [{ lastPolledAt: null }, { lastPolledAt: { $lte: before } }],
+					$or: [
+						{ lastPolledAt: null },
+						{ lastPolledAt: { $lte: oldBefore } },
+						{ lastPolledAt: { $lte: before }, createdAt: { $gt: old } },
+					],
 				})
 				.sort({ lastPolledAt: 1 })
 				.limit(limit)
@@ -198,6 +242,8 @@ export class VideoJobStore {
 			unfinished?: boolean;
 			/** Only while the job has exactly this status. */
 			status?: VideoJobStatus;
+			/** Only while the notice of the end is exactly this. */
+			notice?: VideoJobRecord["notice"];
 			/** Only while the last status check is still this one: a claim on the next. */
 			lastPolledAt?: number | null;
 		} = {},
@@ -208,6 +254,7 @@ export class VideoJobStore {
 			if (!record || record.workspaceId !== workspaceId) return false;
 			if (guard.unfinished && !UNFINISHED.includes(record.status)) return false;
 			if (guard.status && record.status !== guard.status) return false;
+			if (guard.notice && record.notice !== guard.notice) return false;
 			if (
 				guard.lastPolledAt !== undefined &&
 				record.lastPolledAt !== guard.lastPolledAt
@@ -222,6 +269,7 @@ export class VideoJobStore {
 		];
 		if (guard.unfinished) conditions.push({ status: { $in: UNFINISHED } });
 		if (guard.status) conditions.push({ status: { $eq: guard.status } });
+		if (guard.notice) conditions.push({ notice: { $eq: guard.notice } });
 		if (guard.lastPolledAt !== undefined)
 			conditions.push({ lastPolledAt: { $eq: guard.lastPolledAt } });
 		try {

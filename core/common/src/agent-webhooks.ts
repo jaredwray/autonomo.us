@@ -261,7 +261,13 @@ export function missingAgentWebhookGrants(
 ): AgentTokenPermission[] {
 	const grants: readonly AgentTokenPermission[] =
 		AGENT_WEBHOOK_EVENT_GROUPS[group].grants;
-	return grants.filter((grant) => !permissions.includes(grant));
+	const missing = grants.filter((grant) => !permissions.includes(grant));
+	// A budget covers language models, video models, or both: one is enough.
+	return group === "budgets" &&
+		!permissions.includes("models:chat") &&
+		!permissions.includes("video:generate")
+		? [...missing, "models:chat"]
+		: missing;
 }
 
 /** The groups of one area, in the dashboard's order. */

@@ -160,12 +160,11 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 		),
 	).toHaveLength(2);
 	// The rest of the app is offered too, by area, and starts unchecked.
-	for (const name of [/^Shared notes/, /^Agent settings/, /^Web access/])
+	for (const name of [/^Shared notes/, /^App sign-ins/, /^Web access/])
 		expect(box(name).checked).toBe(false);
 	fireEvent.click(
 		card().getByRole("button", { name: "Select all This agent events" }),
 	);
-	expect(box(/^Agent settings/).checked).toBe(true);
 	expect(box(/^App sign-ins/).checked).toBe(true);
 	expect(box(/^Proposal decisions/).checked).toBe(true);
 	fireEvent.click(
@@ -244,7 +243,7 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	fireEvent.click(card().getByRole("button", { name: "Save webhook" }));
 	await waitFor(() =>
 		expect(facts(card(), "Wakes on")).toBe(
-			"Decisions, Board cards, Every change to its cards, Board threads, Every change to its threads, Proposal decisions, Shared notes",
+			"Decisions, Board cards, Every change to its cards, Board threads, Every change to its threads, Proposal decisions, Flags, Overdue commitments, Shared notes, Its videos, Budgets",
 		),
 	);
 	// The saved headers and key were kept.
@@ -253,7 +252,7 @@ it("adds a webhook for a Claude Code routine, tests, pauses, edits, and deletes 
 	const history = within(screen.getByRole("region", { name: "History" }));
 	expect(
 		await history.findByText(
-			"Webhook changed: wakes on decisions, board cards, every change to its cards, board threads, every change to its threads, proposal decisions, shared notes.",
+			"Webhook changed: wakes on decisions, board cards, every change to its cards, board threads, every change to its threads, proposal decisions, flags, overdue commitments, shared notes, its videos, budgets.",
 		),
 	).toBeDefined();
 
@@ -286,9 +285,12 @@ it("says what an existing webhook leaves out, and what the agent may not be sent
 			/are not sent: Board threads \(needs Board: Talk in threads\)\./,
 		),
 	).toBeDefined();
-	// Only what Scout could be sent is offered: it has no board grant.
+	// Only what Scout could be sent is offered: it has no board, video, or
+	// model grant.
 	expect(
-		card().getByText(/^This webhook does not wake Scout on: Decisions\./),
+		card().getByText(
+			/^This webhook does not wake Scout on: Decisions, Flags, Overdue commitments, Agent settings\./,
+		),
 	).toBeDefined();
 	expect(await card().findByText(/^Nothing was sent yet/)).toBeDefined();
 });

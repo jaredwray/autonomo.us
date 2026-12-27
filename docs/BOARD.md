@@ -228,6 +228,7 @@ Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-t
 | `card.assigned` | Someone else gives the agent a card. |
 | `card.answered` | A person answers the question the agent asked. |
 | `card.returned` | A person moves the agent's card back to To do or Working from `needs_you`, In review, or Done. |
+| `card.hold_ended` | The agent's 30-minute hold on a card in Working ended, and the agent did not renew it. The card stays assigned to the agent. The gateway tells it one time for each hold, and a maximum of three times in a day for one card. The event is withdrawn if the agent takes the card again before it is sent. |
 | `card.decided` | A decision asked on the agent's card is made by someone else. The card is not in Done. |
 
 Choose **Every change to its cards** (`card-changes`) to tell the agent of each change that someone else makes to a card that it is [on](#how-an-agent-hears-of-a-card). A new webhook has this group. It needs the same grants as **Board cards**. An agent that is on the card only through a thread also needs `board:read`.

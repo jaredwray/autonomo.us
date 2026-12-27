@@ -103,6 +103,14 @@ const LINK_REFRESH_MS = 5 * 60_000;
 const MIN_SLEEP_MS = 250;
 /** Jobs one background sweep checks. */
 const SWEEP_JOBS = 20;
+/**
+ * The background look leaves a job that someone read in the last minute to
+ * them. It checks a job older than an hour every ten minutes only: most
+ * videos take minutes, and one that never ends must not cost a call each time.
+ */
+const SWEEP_AFTER_MS = 60_000;
+const SWEEP_OLD_MS = 3_600_000;
+const SWEEP_OLD_AFTER_MS = 600_000;
 
 const NOT_SET_UP =
 	"Video generation is not set up in this workspace. A workspace admin can add a video provider.";
@@ -781,6 +789,16 @@ export class VideoService {
 			if (context.signal?.aborted) break;
 			record = await this.refresh(record, seen);
 		}
+		// Told or not, the agent has the end now: a notice still on its way is
+		// old news.
+		if (
+			videoJobFinished(record.status) &&
+			record.createdBy.id === viewer.ownOnly &&
+			(record.notice === "due" || record.notice === "told")
+		)
+			await this.options.jobs
+				.update(record.workspaceId, record._id, { notice: "seen" })
+				.catch(() => {});
 		return this.view(record, context.origin);
 	}
 
@@ -816,30 +834,80 @@ export class VideoService {
 		const won = await jobs.update(
 			workspace.id,
 			id,
-			{ status: "canceled", completedAt: new Date(this.now()).toISOString() },
+			{
+				status: "canceled",
+				completedAt: new Date(this.now()).toISOString(),
+				...this.noticeOf(record, viewer.ownOnly),
+			},
 			{ unfinished: true },
 		);
 		const saved = (await jobs.get(workspace.id, id)) ?? record;
 		if (won) {
 			this.recordTelemetry(saved, "finished");
-			await this.tell(saved, viewer.ownOnly);
+			await this.tell(saved);
 		}
 		return this.view(saved, context.origin);
 	}
 
-	/** Checks the unfinished jobs that nobody read lately. It never throws. */
+	/**
+	 * Checks the unfinished jobs that nobody read lately, and tells of the ends
+	 * that could not be told before. It never throws.
+	 */
 	async sweep(limit = SWEEP_JOBS): Promise<void> {
 		if (this.options.disabled) return;
-		const due = await this.options.jobs
-			.due(this.now() - VIDEO_LIMITS.pollIntervalMs, limit)
-			.catch(() => []);
-		await Promise.allSettled(due.map((record) => this.refresh(record)));
+		const { jobs } = this.options;
+		const now = this.now();
+		const [untold, due] = await Promise.all([
+			jobs.untold(limit).catch(() => []),
+			jobs
+				.due(
+					{
+						before: now - SWEEP_AFTER_MS,
+						old: new Date(now - SWEEP_OLD_MS).toISOString(),
+						oldBefore: now - SWEEP_OLD_AFTER_MS,
+					},
+					limit,
+				)
+				.catch(() => []),
+		]);
+		await Promise.allSettled([
+			...untold.map((record) => this.tell(record)),
+			...due.map((record) => this.refresh(record)),
+		]);
 	}
 
-	/** Reports the end of a job, unless `reader` is who started it. */
-	private async tell(record: VideoJobRecord, reader?: string): Promise<void> {
-		if (record.createdBy.id === reader) return;
-		await this.options.onFinished?.(record).catch(() => {});
+	/** Whether an agent must hear of this end: not when `reader` started the job. */
+	private noticeOf(
+		record: VideoJobRecord,
+		reader?: string,
+	): Pick<VideoJobPatch, "notice"> {
+		return this.options.onFinished &&
+			record.createdBy.kind === "agent" &&
+			record.createdBy.id !== reader
+			? { notice: "due" }
+			: {};
+	}
+
+	/** Tells of an end that is due. One that fails stays due for the next sweep. */
+	private async tell(record: VideoJobRecord): Promise<void> {
+		if (record.notice !== "due") return;
+		try {
+			await this.options.onFinished?.(record);
+			await this.options.jobs.update(
+				record.workspaceId,
+				record._id,
+				{ notice: "told" },
+				{ notice: "due" },
+			);
+		} catch {
+			// The video ended whether or not the agent could be told.
+		}
+	}
+
+	/** Whether the agent that started the job did not read its end yet. */
+	async unseen(workspaceId: string, id: string): Promise<boolean> {
+		const record = await this.options.jobs.get(workspaceId, id);
+		return !!record && record.notice !== "seen";
 	}
 
 	/**
@@ -1024,6 +1092,7 @@ export class VideoService {
 				...patch,
 				completedAt: new Date(this.now()).toISOString(),
 				...(options.release ? { hold: null, costUsd: 0 } : {}),
+				...this.noticeOf(record, options.reader),
 			},
 			{ unfinished: true },
 		);
@@ -1031,7 +1100,7 @@ export class VideoService {
 		if (won) {
 			if (options.release && record.hold) await this.release(record.hold);
 			this.recordTelemetry(saved, "finished");
-			await this.tell(saved, options.reader);
+			await this.tell(saved);
 		}
 		return saved;
 	}

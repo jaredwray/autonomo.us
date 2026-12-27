@@ -442,7 +442,12 @@ export function createServer(options: CreateServerOptions = {}) {
 			case "webhook.stopped":
 				return (await agentWebhookRepository.get(w, id))?.status === "disabled";
 			case "budget.reached":
-				return Date.parse(event.resetsAt) > Date.now();
+				return (
+					Date.parse(event.resetsAt) > Date.now() &&
+					budgets.limits(w, event.budgetId, event.limitUsd)
+				);
+			case "video.finished":
+				return video.unseen(w, event.jobId);
 			default:
 				return true;
 		}
@@ -497,11 +502,9 @@ export function createServer(options: CreateServerOptions = {}) {
 		webhooks: agentWebhooks,
 		agents: webhookAgents,
 		workspaces,
-		curators: async (workspaceId) => {
+		active: async (workspaceId) => {
 			const workspace = await workspaces.get(workspaceId);
-			return (workspace ? await agentTokens.active(workspace) : [])
-				.filter((agent) => agent.permissions.includes("synapse:curate"))
-				.map((agent) => agent.id);
+			return workspace ? agentTokens.active(workspace) : [];
 		},
 	});
 	const reminders = new Reminders(mongo);
@@ -839,7 +842,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		holdsEnded: (since, limit) => board.holdsEnded(since, limit),
 		spaces: async () =>
 			(await synapseRepository.listSpaceRecords()).map(({ id }) => id),
-		overdue: (space) => knowledge.commitments.overdue(space),
+		overdue: (space, since) => knowledge.commitments.overdue(space, since),
 		workspaceOf: async (space) =>
 			space === "global"
 				? null

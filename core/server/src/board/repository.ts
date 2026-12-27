@@ -42,8 +42,8 @@ export interface BoardRepository {
 	done(workspaceId: string, limit: number): Promise<StoredSummary[]>;
 	countDone(workspaceId: string): Promise<number>;
 	/**
-	 * Cards of every workspace in Working whose hold ran out after `since` and
-	 * no later than `until`, the latest first.
+	 * Cards of every workspace in Working that an agent held, whose hold ran out
+	 * after `since` and no later than `until`, the latest first.
 	 */
 	holdsEnded(
 		since: string,
@@ -162,7 +162,8 @@ export class MemoryBoardRepository implements BoardRepository {
 			.filter(
 				({ column, claim }) =>
 					column === "working" &&
-					!!claim?.expiresAt &&
+					claim?.by.kind === "agent" &&
+					!!claim.expiresAt &&
 					claim.expiresAt > since &&
 					claim.expiresAt <= until,
 			)
@@ -352,6 +353,7 @@ export class MongoBoardRepository implements BoardRepository {
 			.find<StoredSummary>(
 				{
 					"claim.expiresAt": { $type: "string", $gt: since, $lte: until },
+					"claim.by.kind": { $eq: "agent" },
 					column: { $eq: "working" },
 				},
 				{ projection: SUMMARY },

@@ -112,8 +112,18 @@ describe.each(["memory", "mongodb"])(
 			kind === "mongodb" ? uniqueMongoUrl("reminders") : undefined;
 
 		test("says once that a hold on a card ran out, and again when the next one does", async () => {
-			const { ok, tool, agent, workspaceId, told, hook, posted, sweep, later } =
-				await start(url());
+			const {
+				ok,
+				tool,
+				agent,
+				workspaceId,
+				told,
+				hook,
+				posted,
+				sweep,
+				later,
+				server,
+			} = await start(url());
 			const scout = await agent("Scout", [...CALLER, "board:act"]);
 			await hook(scout.id);
 			const base = `/v1/${workspaceId}/board/cards`;
@@ -158,6 +168,15 @@ describe.each(["memory", "mongodb"])(
 			expect(again).toHaveLength(1);
 			expect(again).not.toEqual(ended);
 			expect(posted("card.hold_ended")).toHaveLength(2);
+
+			// An agent that only takes the card again is not woken without end.
+			for (let holds = 0; holds < 3; holds++) {
+				await claim("B-1");
+				later(31 * MINUTE);
+				await sweep();
+				await settleBackgroundWork(server);
+			}
+			expect(posted("card.hold_ended")).toHaveLength(3);
 		});
 
 		test("says once that a token stops soon, until it is rolled", async () => {
@@ -192,10 +211,12 @@ describe.each(["memory", "mongodb"])(
 			const { ok, tool, agent, told, sweep, later } = await start(url());
 			const scout = await agent("Scout");
 			const quill = await agent("Quill");
+			const daysAgo = (days: number) =>
+				new Date(Date.now() - days * 24 * HOUR).toISOString().slice(0, 10);
 			await tool(scout.secret, "synapse_commit", {
 				title: "Dana sends the contract",
 				owner: "Dana",
-				due: "2020-01-31",
+				due: daysAgo(5),
 				evidence: "Call notes",
 			});
 			const promise = (title: string, owner: string, due: string) =>
@@ -205,9 +226,11 @@ describe.each(["memory", "mongodb"])(
 					{ body: { title, owner, due, evidence: "Planning" } },
 					201,
 				);
-			await promise("Publish the notes", "scout", "2020-02-01");
+			await promise("Publish the notes", "scout", daysAgo(4));
 			await promise("Publish the film", "Scout", "2999-01-01");
-			await promise("Order the prints", "Quill", "2020-03-01");
+			await promise("Order the prints", "Quill", daysAgo(3));
+			// Long forgotten: `synapse_commitments` lists it, and nobody is woken.
+			await promise("Fix the sign", "Quill", daysAgo(60));
 			await sweep();
 			const mine = await told(scout.secret);
 			expect(mine).toEqual([
@@ -215,13 +238,13 @@ describe.each(["memory", "mongodb"])(
 					name: "commitment.overdue",
 					space: "agent",
 					title: "Dana sends the contract",
-					due: "2020-01-31",
+					due: daysAgo(5),
 				},
 				{
 					name: "commitment.overdue",
 					space: "shared",
 					title: "Publish the notes",
-					due: "2020-02-01",
+					due: daysAgo(4),
 				},
 			]);
 			expect(await told(quill.secret)).toMatchObject([
@@ -281,13 +304,17 @@ describe.each(["memory", "mongodb"])(
 			const left = await make();
 			vi.useFakeTimers({ toFake: ["Date"] });
 			cleanups.unshift(async () => vi.useRealTimers());
-			vi.setSystemTime(Date.now() + 6000);
+			vi.setSystemTime(Date.now() + 61_000);
 			await sweep();
 			expect(await told(maker.secret)).toMatchObject([
 				{ name: "video.finished", jobId: canceled, status: "canceled" },
 			]);
 			running = false;
-			vi.setSystemTime(Date.now() + 6000);
+			// Somebody still reads these jobs, so the look leaves them alone.
+			vi.setSystemTime(Date.now() + 30_000);
+			await sweep();
+			expect(await told(maker.secret)).toHaveLength(1);
+			vi.setSystemTime(Date.now() + 31_000);
 			// The agent reads this end itself, so nothing else says it.
 			expect(
 				(await tool<VideoJob>(maker.secret, "video_status", { id: seen })).data
@@ -299,6 +326,8 @@ describe.each(["memory", "mongodb"])(
 				{ name: "video.finished", jobId: canceled, status: "canceled" },
 				{ name: "video.finished", jobId: left, status: "succeeded" },
 			]);
+			await tool(maker.secret, "video_status", { id: left });
+			expect(await told(maker.secret)).toMatchObject([{ jobId: canceled }]);
 		});
 
 		test("tells curators of a new flag, and the agent that filed it how it was settled", async () => {
@@ -387,6 +416,11 @@ describe("limits an agent runs into", () => {
 		const mute = await agent("Mute");
 		const quill = await agent("Quill", [...CALLER, "models:chat"]);
 		await hook(quill.id);
+		/** The marks an agent was told of, in order. */
+		const marks = async (secret: string) =>
+			(await told(secret, "budget.reached")).map(
+				(event) => event as unknown as { budgetId: string; percent: number },
+			);
 		const budget = (appliesTo: object, limitUsd: number) =>
 			ok<{ id: string }>(
 				"POST",
@@ -412,12 +446,16 @@ describe("limits an agent runs into", () => {
 				prompt: "Hi",
 			});
 			expect(answer).toMatchObject({ isError: false });
-			return (await told(scout.secret)).map(
-				(event) => (event as { percent?: number }).percent,
-			);
+			return (await marks(scout.secret))
+				.filter(({ budgetId }) => budgetId === named.id)
+				.map(({ percent }) => percent);
 		};
 		expect(await chat()).toEqual([]);
-		// The budget for everyone names nobody: a webhook hears, no inbox does.
+		// A budget for everyone limits each agent that can spend it.
+		for (const secret of [scout.secret, quill.secret])
+			expect(await marks(secret)).toMatchObject([
+				{ budgetId: everyone.id, percent: 100 },
+			]);
 		await vi.waitFor(() =>
 			expect(posted("budget.reached")).toMatchObject([
 				{ budgetId: everyone.id, percent: 100, covers: "llm", limitUsd: 15 },
@@ -426,13 +464,15 @@ describe("limits an agent runs into", () => {
 		await ok("PATCH", `/v1/budgets/${everyone.id}`, {
 			body: { enabled: false },
 		});
+		// A budget that is off limits nobody, so the notice is old news.
+		expect(await marks(quill.secret)).toEqual([]);
 		expect(await chat()).toEqual([]);
 		expect(await chat()).toEqual([80]);
 		expect(await chat()).toEqual([80, 100]);
-		expect(await told(scout.secret)).toMatchObject([
-			{ name: "budget.reached", budgetId: named.id, period: "month" },
-			{ name: "budget.reached", budgetId: named.id },
-		]);
+		await ok("PATCH", `/v1/budgets/${named.id}`, { body: { limitUsd: 70 } });
+		expect(await marks(scout.secret)).toEqual([]);
+		// The new limit has its own marks: $75 of $70.
+		expect(await chat()).toEqual([100]);
 		// It cannot spend the budget, so it has nothing to save.
 		expect(await told(mute.secret)).toEqual([]);
 	});

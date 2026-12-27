@@ -142,8 +142,14 @@ export class SynapseCommitments {
 			.sort(byUrgency);
 	}
 
-	/** Every commitment of the space itself that is overdue today, by note. */
-	async overdue(space: SynapseSpaceId): Promise<OverdueCommitment[]> {
+	/**
+	 * Every commitment of the space itself that is overdue today and was due on
+	 * `since` or later, by note.
+	 */
+	async overdue(
+		space: SynapseSpaceId,
+		since: string,
+	): Promise<OverdueCommitment[]> {
 		const today = this.synapse.today();
 		const found: OverdueCommitment[] = [];
 		for (let offset = 0; ; offset += PAGE) {
@@ -153,7 +159,8 @@ export class SynapseCommitments {
 			);
 			for (const note of notes) {
 				const { overdue, owner, due, title } = commitmentOf(note, today);
-				if (overdue && due) found.push({ noteId: note.id, title, owner, due });
+				if (overdue && due && due >= since)
+					found.push({ noteId: note.id, title, owner, due });
 			}
 			if (notes.length < PAGE) return found;
 		}
