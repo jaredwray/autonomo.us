@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import type { AgentWakeEvent } from "@autonomo.us/common";
+import {
+	type AgentWakeEvent,
+	BUDGET_MARKS,
+	BUDGET_PERIODS,
+	SYNAPSE_FLAG_KINDS,
+} from "@autonomo.us/common";
 import { mayHear } from "../agent-webhooks/state.js";
 import { type JsonSchema, type PropertySchema, schema } from "../mcp/server.js";
 import type { FeedEvent, FeedNote } from "./feed.js";
@@ -105,6 +110,7 @@ const spaceFilter = {
 		["shared", "global", "agent"],
 	),
 };
+const flagKind = { type: "string", enum: SYNAPSE_FLAG_KINDS };
 const decisionPayload = payload({ caseId: string, outcomeId: nullableString });
 const caseFilter = { caseId: filter("Only this case.") };
 
@@ -160,6 +166,18 @@ const TYPES: Record<
 		description: "A person sent this agent's card back for more work.",
 		filters: cardFilter,
 		payload: cardPayload,
+	},
+	"card.hold_ended": {
+		description:
+			"This agent's hold on a card ran out before it wrote on the card again. The card is still its own.",
+		filters: cardFilter,
+		payload: payload({
+			cardId: { type: "string", description: "As board_read takes it." },
+			title: string,
+			column: string,
+			revision: { type: "integer" },
+			heldUntil: { type: "string", format: "date-time" },
+		}),
 	},
 	"card.changed": {
 		description:
@@ -236,6 +254,18 @@ const TYPES: Record<
 		filters: caseFilter,
 		payload: decisionPayload,
 	},
+	"decision.reassigned": {
+		description:
+			"A case this agent was to review was taken from it, because its time ran out or it no longer holds the position.",
+		filters: caseFilter,
+		payload: decisionPayload,
+	},
+	"decision.waiting": {
+		description:
+			"No reviewer is left for a case this agent opened. It waits for a workspace admin.",
+		filters: caseFilter,
+		payload: decisionPayload,
+	},
 	"proposal.decided": {
 		description:
 			"A workspace admin approved or rejected one of this agent's Synapse proposals.",
@@ -248,6 +278,37 @@ const TYPES: Record<
 			title: string,
 			status: { type: "string", enum: ["approved", "rejected"] },
 			decidedBy: string,
+		}),
+	},
+	"flag.filed": {
+		description:
+			"Someone else filed a flag about the shared Synapse, for this agent to curate. It carries no text of the flag: read it with synapse_flags.",
+		filters: { kind: filter("Only flags of this kind.", SYNAPSE_FLAG_KINDS) },
+		payload: payload({
+			flagId: string,
+			kind: flagKind,
+			title: nullableString,
+			by: actor,
+		}),
+	},
+	"flag.settled": {
+		description: "Someone else settled a flag this agent filed.",
+		payload: payload({
+			flagId: string,
+			kind: flagKind,
+			title: nullableString,
+			status: { type: "string", enum: ["resolved", "dismissed"] },
+			by: actor,
+		}),
+	},
+	"commitment.overdue": {
+		description:
+			"A commitment in this agent's own Synapse space, or one that names it as an owner, passed its due date and is still open or blocked.",
+		filters: spaceFilter,
+		payload: payload({
+			space: { type: "string", enum: ["shared", "global", "agent"] },
+			title: string,
+			due: { type: "string", format: "date" },
 		}),
 	},
 	"synapse.note_created": {
@@ -307,6 +368,43 @@ const TYPES: Record<
 			by: actor,
 		}),
 	},
+	"agent.token_expiring": {
+		description:
+			"This agent's token stops soon, and nobody rolled it yet. A workspace admin rolls it.",
+		payload: payload({ expiresAt: { type: "string", format: "date-time" } }),
+	},
+	"webhook.stopped": {
+		description:
+			"The gateway stopped this agent's webhook: too many POSTs in a row failed, or the receiver answered 410 Gone. The webhook itself cannot report this.",
+		payload: payload({
+			reason: { type: "string", enum: ["failures", "gone"] },
+		}),
+	},
+	"video.finished": {
+		description:
+			"A video this agent started is ready, failed, or was canceled by someone else. Get its link with video_status.",
+		filters: { jobId: filter("Only this job.") },
+		payload: payload({
+			jobId: string,
+			status: { type: "string", enum: ["succeeded", "failed", "canceled"] },
+		}),
+	},
+	"budget.reached": {
+		description:
+			"A budget that limits this agent is nearly or fully used. Calls that a used-up budget covers are refused until it starts again.",
+		payload: payload({
+			budgetId: string,
+			covers: {
+				type: "string",
+				enum: ["all", "llm", "video", "llm-model", "video-model"],
+			},
+			model: nullableString,
+			limitUsd: { type: "number" },
+			period: { type: "string", enum: BUDGET_PERIODS },
+			percent: { type: "integer", enum: BUDGET_MARKS },
+			resetsAt: { type: "string", format: "date-time" },
+		}),
+	},
 	"agent.app_connected": {
 		description: "An app signed in to this agent with OAuth.",
 		payload: payload({ app: string, approvedBy: nullableString }),
@@ -351,7 +449,7 @@ export const EVENT_DEFINITIONS: readonly EventDefinition[] = [
 	{
 		name: NOTIFIED,
 		description:
-			"Something happened that concerns this agent: a change to a card it is on or a thread it is in, a decision, a proposal, or its own settings. Subscribe to this one event to hear of all of them, each once. data.type names the event, and the rest of data is that event's payload.",
+			"Something happened that concerns this agent: a change to a card it is on or a thread it is in, a decision, a proposal, its videos, budgets, or commitments, or its own settings. Subscribe to this one event to hear of all of them, each once. data.type names the event, and the rest of data is that event's payload.",
 		delivery: DELIVERY_MODES,
 		inputSchema: schema({
 			type: filter("Only events of this type.", names),

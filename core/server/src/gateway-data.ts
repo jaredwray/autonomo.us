@@ -29,6 +29,7 @@ import {
 	mongoOperationDeadlines,
 } from "./mongo.js";
 import { AGENT_INBOX_COLLECTION } from "./notifications/inbox-repository.js";
+import { REMINDERS_COLLECTION } from "./notifications/reminders.js";
 import {
 	OAUTH_CLIENTS_COLLECTION,
 	OAUTH_GRANTS_COLLECTION,
@@ -71,6 +72,7 @@ export const GATEWAY_COLLECTIONS = [
 	EVENTS_COLLECTION,
 	FEEDS_COLLECTION,
 	AGENT_INBOX_COLLECTION,
+	REMINDERS_COLLECTION,
 	"gateway_providers",
 	"gateway_proxies",
 	"gateway_bot_web_requests",

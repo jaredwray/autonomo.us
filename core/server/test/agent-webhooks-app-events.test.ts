@@ -51,6 +51,7 @@ function setUp() {
 		webhooks,
 		agents: { find },
 		workspaces: { defaultWorkspaceId: async () => WORKSPACE },
+		curators: async () => [],
 		now: () => Date.parse(AT),
 	});
 	/** An agent with a webhook that chose `groups`. */
@@ -357,6 +358,7 @@ describe("agent, models, and web events", () => {
 			webhooks: failing,
 			agents: { find: async () => null },
 			workspaces: { defaultWorkspaceId: async () => WORKSPACE },
+			curators: async () => [],
 		});
 		await expect(
 			events.onModelsChanged(WORKSPACE, "models", by),

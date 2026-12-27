@@ -140,6 +140,7 @@ export type AgentWebhooksOptions = {
 					| "card.answered"
 					| "card.decided"
 					| "card.returned"
+					| "card.hold_ended"
 					| "card.changed";
 			}
 		>,
@@ -149,7 +150,13 @@ export type AgentWebhooksOptions = {
 		agentId: string,
 		event: Extract<
 			AgentWakeEvent,
-			{ type: "decision.assigned" | "decision.outcome" }
+			{
+				type:
+					| "decision.assigned"
+					| "decision.outcome"
+					| "decision.reassigned"
+					| "decision.waiting";
+			}
 		>,
 	): Promise<boolean>;
 	/** Whether a notice about a board thread still holds, such as a message still unread. */
@@ -160,6 +167,12 @@ export type AgentWebhooksOptions = {
 			AgentWakeEvent,
 			{ type: "thread.mentioned" | "thread.changed" }
 		>,
+	): Promise<boolean>;
+	/** Whether any other event still holds. Without it, each one does. */
+	mayDeliver?(
+		workspaceId: string,
+		agentId: string,
+		event: AgentWakeEvent,
 	): Promise<boolean>;
 	repository: AgentWebhookRepository;
 	/** Where deliveries are logged; in memory when left out. */
@@ -739,6 +752,11 @@ export class AgentWebhooks {
 		return this.targetedNotice(workspaceId, agentId, notice);
 	}
 
+	/** The gateway found something by looking (see `AgentWatch`). */
+	onReminder(workspaceId: string, agentId: string, notice: AgentNotice) {
+		return this.targetedNotice(workspaceId, agentId, notice);
+	}
+
 	/**
 	 * How telling an agent went, for the events kept under these refs (see
 	 * `receiptRef`). A ref without a receipt is left out: the agent has no
@@ -956,6 +974,8 @@ export class AgentWebhooks {
 			},
 		);
 		if (held && claim.taken) await this.recordClaim(held, claim.taken);
+		// A sender that crashed on its last attempt is counted here.
+		if (held) await this.reportStop(held, leaseId);
 		const delivery = held ? claim.taken?.delivery : null;
 		if (!held || !delivery) {
 			// Not due yet: a timer can fire a millisecond early, so look again.
@@ -977,7 +997,37 @@ export class AgentWebhooks {
 		if (after) {
 			this.schedule(after);
 			await this.recordAttempt(after, delivery, attempted);
+			await this.reportStop(after, leaseId);
 		}
+	}
+
+	/**
+	 * Tells an agent that the gateway stopped its webhook, by the ways that are
+	 * left. `stop` names this stop, so that the next one is told too.
+	 */
+	private async reportStop(webhook: StoredAgentWebhook, stop: string) {
+		const { workspaceId, agentId, status, disabledReason } = webhook;
+		if (
+			status !== "disabled" ||
+			!disabledReason ||
+			disabledReason === "agent-revoked"
+		)
+			return;
+		const notice: AgentNotice = {
+			event: { type: "webhook.stopped", at: this.at(), reason: disabledReason },
+			key: `webhook-stopped:${stop}`,
+			addressed: true,
+		};
+		const told = await Promise.allSettled([
+			this.options.feed?.publish(workspaceId, agentId, notice),
+			this.options.inbox?.record(workspaceId, agentId, notice),
+		]);
+		for (const result of told)
+			if (result.status === "rejected")
+				this.options.log?.("An agent notification could not be kept.", {
+					error: result.reason,
+					agentId,
+				});
 	}
 
 	/** Logs what a claim gave up on, or found that the agent may not hear. */
@@ -1080,6 +1130,7 @@ export class AgentWebhooks {
 			case "card.answered":
 			case "card.decided":
 			case "card.returned":
+			case "card.hold_ended":
 			case "card.changed":
 				holds = await options.mayDeliverCard?.(workspaceId, agentId, event);
 				break;
@@ -1089,10 +1140,13 @@ export class AgentWebhooks {
 				break;
 			case "decision.assigned":
 			case "decision.outcome":
+			case "decision.reassigned":
+			case "decision.waiting":
 				holds = await options.mayDeliverDecision?.(workspaceId, agentId, event);
 				break;
 			default:
-				holds = true;
+				holds =
+					(await options.mayDeliver?.(workspaceId, agentId, event)) ?? true;
 		}
 		return holds ? null : "stale";
 	}

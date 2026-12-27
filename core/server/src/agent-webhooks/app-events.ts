@@ -5,7 +5,9 @@ import type {
 	AgentWakeScope,
 	AgentWakeSpace,
 } from "@autonomo.us/common";
-import type { SynapseChange } from "../synapse/synapse.js";
+import type { BudgetReached } from "../budgets/service.js";
+import type { SynapseChange, SynapseFlagChange } from "../synapse/synapse.js";
+import type { VideoJobRecord } from "../video/jobs.js";
 import { mayHear } from "./state.js";
 import type {
 	AgentNotice,
@@ -19,6 +21,8 @@ export type AppEventsOptions = {
 	/** An agent by id, or null when it is unknown or revoked. */
 	agents: { find(agentId: string): Promise<WebhookAgent | null> };
 	workspaces: { defaultWorkspaceId(): Promise<string> };
+	/** The ids of a workspace's agents that may settle every flag. */
+	curators(workspaceId: string): Promise<string[]>;
 	now?: () => number;
 };
 
@@ -160,13 +164,108 @@ export class AppEvents {
 				);
 			}
 			return webhooks.broadcast(
-				change.space === SHARED
-					? await this.options.workspaces.defaultWorkspaceId()
-					: change.space.slice(`${SHARED}-`.length),
+				await this.workspaceOf(change.space),
 				"shared-notes",
 				notice("shared"),
 			);
 		});
+	}
+
+	/** The workspace whose shared space this is. */
+	private async workspaceOf(space: string): Promise<string> {
+		return space === SHARED
+			? this.options.workspaces.defaultWorkspaceId()
+			: space.slice(`${SHARED}-`.length);
+	}
+
+	/**
+	 * A flag about a workspace's shared space was filed, which its curators
+	 * hear of, or settled, which the agent that filed it hears of.
+	 */
+	onFlag({ kind, flag, actor, at }: SynapseFlagChange): Promise<void> {
+		return this.quietly(async () => {
+			const { status } = flag;
+			const about = {
+				at,
+				flagId: flag.id,
+				kind: flag.kind,
+				title: flag.title ?? null,
+				by: actor,
+			};
+			const workspaceId = await this.workspaceOf(flag.space);
+			const agentIds =
+				kind === "filed"
+					? await this.options.curators(workspaceId)
+					: flag.author.kind === "agent"
+						? [flag.author.id]
+						: [];
+			await this.options.webhooks.notify(
+				workspaceId,
+				agentIds,
+				this.readers((agentId) => {
+					if (sameActor(actor, agentId)) return null;
+					const key = `flag:${flag.id}:${kind}`;
+					if (kind === "filed")
+						return { event: { type: "flag.filed", ...about }, key };
+					return status === "resolved" || status === "dismissed"
+						? { event: { type: "flag.settled", ...about, status }, key }
+						: null;
+				}),
+			);
+		});
+	}
+
+	/** A video ended, and the agent that started it did not see it end. */
+	async onVideoFinished(job: VideoJobRecord): Promise<void> {
+		const { status, createdBy } = job;
+		if (
+			createdBy.kind !== "agent" ||
+			(status !== "succeeded" && status !== "failed" && status !== "canceled")
+		)
+			return;
+		await this.options.webhooks.notify(
+			job.workspaceId,
+			[createdBy.id.replace(/^agent:/, "")],
+			this.readers(() => ({
+				event: {
+					type: "video.finished",
+					at: this.at(),
+					jobId: job._id,
+					status,
+				},
+				key: `video:${job._id}`,
+			})),
+		);
+	}
+
+	/**
+	 * A budget reached a mark. The agents it names hear of it as their own; one
+	 * that applies to everyone concerns no agent by name.
+	 */
+	async onBudgetReached({
+		workspaceId,
+		policy,
+		percent,
+		resetsAt,
+		key,
+	}: BudgetReached): Promise<void> {
+		const { webhooks } = this.options;
+		const { covers, appliesTo } = policy;
+		const event = {
+			type: "budget.reached" as const,
+			at: this.at(),
+			budgetId: policy.id,
+			covers: covers.kind,
+			model: "model" in covers ? covers.model : null,
+			limitUsd: policy.limitUsd,
+			period: policy.period,
+			percent,
+			resetsAt,
+		};
+		const notice = this.readers(() => ({ event, key: `budget:${key}` }));
+		return appliesTo.kind === "agents"
+			? webhooks.notify(workspaceId, appliesTo.agentIds, notice)
+			: webhooks.broadcast(workspaceId, "budgets", notice);
 	}
 
 	// The board.

@@ -86,7 +86,11 @@ describe("MCP Events: events/list", () => {
 		);
 		expect(listed.events.map((event) => event.name)).toEqual([
 			"decision.outcome",
+			"decision.reassigned",
+			"decision.waiting",
 			"proposal.decided",
+			"flag.settled",
+			"commitment.overdue",
 			"synapse.note_created",
 			"synapse.note_updated",
 			"synapse.note_deleted",
@@ -94,11 +98,13 @@ describe("MCP Events: events/list", () => {
 			"agent.updated",
 			"agent.permissions_changed",
 			"agent.token_rolled",
+			"agent.token_expiring",
+			"webhook.stopped",
 			"agent.app_connected",
 			"agent.app_disconnected",
 			"agent.notified",
 		]);
-		expect(listed.events[2]).toEqual({
+		expect(listed.events[6]).toEqual({
 			name: "synapse.note_created",
 			description: expect.any(String),
 			delivery: ["webhook", "push", "poll"],
@@ -122,12 +128,14 @@ describe("MCP Events: events/list", () => {
 			"models:chat",
 			"web:fetch",
 			"organization:decide",
+			"synapse:curate",
+			"video:generate",
 		]);
 		const all = await result<{ events: Array<{ name: string }> }>(
 			worker.secret,
 			"events/list",
 		);
-		expect(all.events).toHaveLength(23);
+		expect(all.events).toHaveLength(33);
 		expect(all.events.map((event) => event.name)).toEqual(
 			expect.arrayContaining([
 				"decision.assigned",

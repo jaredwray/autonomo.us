@@ -90,6 +90,7 @@ export class VideoJobStore {
 				{ expiresAt: 1 },
 				{ expireAfterSeconds: 0 },
 			),
+			this.collection().createIndex({ status: 1, lastPolledAt: 1 }),
 		]);
 		this.indexed = true;
 	}
@@ -136,6 +137,34 @@ export class VideoJobStore {
 				_id: { $eq: id },
 				workspaceId: { $eq: workspaceId },
 			});
+		} catch (error) {
+			this.unavailable(error);
+		}
+	}
+
+	/** Unfinished jobs of every workspace not checked since `before`, the longest ago first. */
+	async due(before: number, limit: number): Promise<VideoJobRecord[]> {
+		if (!this.mongo)
+			return [...this.memory.values()]
+				.filter(
+					(record) =>
+						UNFINISHED.includes(record.status) &&
+						(record.lastPolledAt ?? 0) <= before &&
+						this.live(record),
+				)
+				.sort((a, b) => (a.lastPolledAt ?? 0) - (b.lastPolledAt ?? 0))
+				.slice(0, limit)
+				.map((record) => structuredClone(record));
+		try {
+			await this.ensureIndexes();
+			return await this.collection()
+				.find({
+					status: { $in: UNFINISHED },
+					$or: [{ lastPolledAt: null }, { lastPolledAt: { $lte: before } }],
+				})
+				.sort({ lastPolledAt: 1 })
+				.limit(limit)
+				.toArray();
 		} catch (error) {
 			this.unavailable(error);
 		}

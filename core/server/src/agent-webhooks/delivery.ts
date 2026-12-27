@@ -11,6 +11,8 @@ import {
 	agentWebhookSignatureStyle,
 	agentWebhookUrlProblem,
 	BOARD_COLUMNS,
+	budgetCoversText,
+	budgetLimitText,
 	isReservedAgentWebhookHeader,
 } from "@autonomo.us/common";
 import type { FetchLike } from "../web/types.js";
@@ -113,6 +115,23 @@ const MODELS_CHANGE = {
 	failover: "its failover",
 };
 
+const VIDEO_ENDED = {
+	succeeded: "is ready",
+	failed: "failed",
+	canceled: "was canceled",
+};
+const about = (title: string | null) =>
+	title === null ? "" : ` about "${line(title)}"`;
+const budgetName = ({
+	covers,
+	model,
+}: Extract<AgentWakeEvent, { type: "budget.reached" }>) =>
+	line(
+		covers === "llm-model" || covers === "video-model"
+			? budgetCoversText({ kind: covers, model: model ?? "" })
+			: budgetCoversText({ kind: covers }).toLowerCase(),
+	);
+
 const THREAD_CHANGE: Record<AgentWakeThreadChange, string> = {
 	opened: "opened",
 	message: "wrote in",
@@ -159,12 +178,23 @@ const NEXT = {
 		"Read each thread above with board_thread_read. Reply with board_thread_post only when you have something to add.",
 	organization:
 		"Use organization_read_case with the case ID. Consume a work outcome once using its stable outcome ID.",
+	hold: "Take a card whose hold ran out again with board_claim if you still work on it. If you do not, move it back to todo with board_move so that nobody waits for it.",
 	proposals:
 		"Call synapse_proposals to see each decision and its reason, and follow up on rejected ones.",
 	notes:
 		'Read a note above with synapse_read (space "shared" for the shared and global Synapse) before relying on what you remember of it.',
 	agent:
 		"Your grants decide which tools you have: list your tools again before you rely on one.",
+	token:
+		"A workspace admin must roll your token on the Agents page before it stops. Tell a person now, for example in a thread on your card.",
+	flags:
+		"Call synapse_flags to read each flag above and how it was settled. A curator answers an open one with synapse_propose, or settles it with synapse_flag_resolve.",
+	commitments:
+		"Read each commitment above with synapse_read. When it is done, or its date changed, record that with synapse_commitment_update.",
+	videos:
+		"Call video_status with each job ID above for the link to the video, or for why it failed.",
+	budgets:
+		"Calls that a used-up budget covers are refused until it starts again. Save what is left for the work that matters most, and say so to a person when you cannot go on.",
 	models: "Call models_list to see the models you can use now.",
 } as const;
 
@@ -181,6 +211,8 @@ export function eventLine(event: AgentWakeEvent): string {
 			return `${who(event.by)} decided what was asked on card ${line(event.cardId)}, "${line(event.title)}".`;
 		case "card.returned":
 			return `${who(event.by)} sent card ${line(event.cardId)}, "${line(event.title)}", back to ${BOARD_COLUMNS[event.column]}.`;
+		case "card.hold_ended":
+			return `Your hold on card ${line(event.cardId)}, "${line(event.title)}", ran out at ${event.heldUntil}. The card is still yours.`;
 		case "card.changed":
 			return `${who(event.by)} changed ${event.scope === "own" && !event.changes.includes("unassigned") ? "a card you are on, " : "card "}${line(event.cardId)}, "${line(event.title)}": ${event.changes.map((change) => cardChange(change, event)).join(", ")}.`;
 		case "thread.changed":
@@ -191,8 +223,18 @@ export function eventLine(event: AgentWakeEvent): string {
 			return `Decision case ${event.caseId} is assigned to you.`;
 		case "decision.outcome":
 			return `Decision case ${event.caseId} received outcome ${event.outcomeId}.`;
+		case "decision.reassigned":
+			return `Decision case ${event.caseId} is no longer yours to review. Do not decide it.`;
+		case "decision.waiting":
+			return `Decision case ${event.caseId}, which you opened, has no reviewer left. It waits for a workspace admin to assign one.`;
 		case "proposal.decided":
 			return `${line(event.decidedBy)} ${event.status} your proposal to ${event.action} "${line(event.title)}" in the shared Synapse.`;
+		case "flag.filed":
+			return `${who(event.by)} filed flag ${event.flagId} (${event.kind})${about(event.title)} in the shared Synapse.`;
+		case "flag.settled":
+			return `${who(event.by)} ${event.status} your flag ${event.flagId} (${event.kind})${about(event.title)} in the shared Synapse.`;
+		case "commitment.overdue":
+			return `The commitment "${line(event.title)}" in ${SPACE[event.space]} was due ${event.due} and is still open.`;
 		case "synapse.note_created":
 		case "synapse.note_updated":
 		case "synapse.note_deleted":
@@ -219,6 +261,14 @@ export function eventLine(event: AgentWakeEvent): string {
 		}
 		case "agent.token_rolled":
 			return `${who(event.by)} rolled your agent token. The token it replaced works until ${event.previousValidUntil}.`;
+		case "agent.token_expiring":
+			return `Your agent token stops at ${event.expiresAt}, and nobody rolled it yet.`;
+		case "webhook.stopped":
+			return `The gateway stopped your webhook: ${event.reason === "gone" ? "the receiver answered 410 Gone" : "too many POSTs in a row failed"}.`;
+		case "video.finished":
+			return `Your video ${event.jobId} ${VIDEO_ENDED[event.status]}.`;
+		case "budget.reached":
+			return `${event.percent === 100 ? "Used up" : `${event.percent}% used`}: the budget of ${budgetLimitText(event)} for ${budgetName(event)}. It starts again at ${event.resetsAt}.`;
 		case "agent.app_connected":
 			return `The app ${line(event.app)} signed in to you${event.approvedBy ? `, approved by ${line(event.approvedBy)}` : ""}.`;
 		case "agent.app_disconnected":
@@ -248,11 +298,25 @@ function adviceFor(event: AgentWakeEvent): keyof typeof NEXT | null {
 			return event.change === "deleted" ? null : "threads";
 		case "thread.mentioned":
 			return "threads";
+		case "card.hold_ended":
+			return "hold";
 		case "decision.assigned":
 		case "decision.outcome":
+		case "decision.waiting":
 			return "organization";
 		case "proposal.decided":
 			return "proposals";
+		case "flag.filed":
+		case "flag.settled":
+			return "flags";
+		case "commitment.overdue":
+			return "commitments";
+		case "agent.token_expiring":
+			return "token";
+		case "video.finished":
+			return "videos";
+		case "budget.reached":
+			return "budgets";
 		case "synapse.note_created":
 		case "synapse.note_updated":
 		case "synapse.imported":

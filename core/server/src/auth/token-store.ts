@@ -567,6 +567,33 @@ export class TokenStore<Permission extends string> {
 			workspaceId: stored.workspaceId ?? null,
 		};
 	}
+	/** Every token that works now: of one workspace, or of all of them. */
+	async active(
+		workspace?: WorkspaceRef,
+	): Promise<AuthenticatedToken<Permission>[]> {
+		const records = this.mongodbUrl
+			? await this.storage(() =>
+					this.collection()
+						.find({
+							revokedAt: null,
+							...(workspace ? { workspaceId: workspaceFilter(workspace) } : {}),
+						})
+						.toArray(),
+				)
+			: [...this.records.values()].filter((record) => !record.revokedAt);
+		return records
+			.filter(
+				(record) => !workspace || inWorkspace(record.workspaceId, workspace),
+			)
+			.map((record) => ({
+				...publicToken(record, this.now(), this.profile, {
+					id: "",
+					isDefault: false,
+				}),
+				workspaceId: record.workspaceId ?? null,
+			}))
+			.filter((token) => token.status === "active");
+	}
 	async authenticate(
 		secret: string,
 	): Promise<AuthenticatedToken<Permission> | null> {

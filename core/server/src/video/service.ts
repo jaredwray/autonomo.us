@@ -68,6 +68,11 @@ export type VideoServiceOptions = {
 	now?: () => number;
 	/** How a wait sleeps; tests replace it. */
 	sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+	/**
+	 * Called after a job ends, unless whoever started it is the one who saw it
+	 * end or ended it. A failure here changes nothing.
+	 */
+	onFinished?: (job: VideoJobRecord) => Promise<void>;
 };
 
 /** What a download link leads to. */
@@ -96,6 +101,8 @@ const PROBLEM_HOLD_MS = 15 * 60_000;
 /** A provider link this close to expiring is fetched afresh before a redirect. */
 const LINK_REFRESH_MS = 5 * 60_000;
 const MIN_SLEEP_MS = 250;
+/** Jobs one background sweep checks. */
+const SWEEP_JOBS = 20;
 
 const NOT_SET_UP =
 	"Video generation is not set up in this workspace. A workspace admin can add a video provider.";
@@ -156,8 +163,8 @@ function errorCode(
 
 /**
  * Starts videos on a workspace's providers and follows them. Jobs are
- * polled when someone reads them, never in the background, so it runs the
- * same on Node and the Worker. See docs/VIDEO_MODELS_PLAN.md §5.
+ * polled when someone reads them, and by the gateway's background sweep, so
+ * that who started one hears when it ends. See docs/VIDEO_MODELS_PLAN.md §5.
  */
 export class VideoService {
 	private readonly adapters: Partial<Record<VideoKind, VideoAdapter>>;
@@ -749,7 +756,11 @@ export class VideoService {
 		context: VideoContext,
 	): Promise<VideoJob> {
 		this.refuseWhenDisabled();
-		let record = await this.refresh(await this.find(workspace, viewer, id));
+		const found = await this.find(workspace, viewer, id);
+		// Only an agent is limited to its own jobs: it learns the end from this
+		// answer, so nothing else needs to tell it.
+		const seen = { reader: viewer.ownOnly };
+		let record = await this.refresh(found, seen);
 		const waitMs =
 			Math.max(
 				0,
@@ -768,7 +779,7 @@ export class VideoService {
 			if (this.now() + pause > until) break;
 			await this.sleep(pause, context.signal);
 			if (context.signal?.aborted) break;
-			record = await this.refresh(record);
+			record = await this.refresh(record, seen);
 		}
 		return this.view(record, context.origin);
 	}
@@ -786,6 +797,7 @@ export class VideoService {
 		// be canceled, and Runway deletes a finished task's video on cancel.
 		const record = await this.refresh(await this.find(workspace, viewer, id), {
 			force: true,
+			reader: viewer.ownOnly,
 		});
 		if (videoJobFinished(record.status))
 			return this.view(record, context.origin);
@@ -808,8 +820,26 @@ export class VideoService {
 			{ unfinished: true },
 		);
 		const saved = (await jobs.get(workspace.id, id)) ?? record;
-		if (won) this.recordTelemetry(saved, "finished");
+		if (won) {
+			this.recordTelemetry(saved, "finished");
+			await this.tell(saved, viewer.ownOnly);
+		}
 		return this.view(saved, context.origin);
+	}
+
+	/** Checks the unfinished jobs that nobody read lately. It never throws. */
+	async sweep(limit = SWEEP_JOBS): Promise<void> {
+		if (this.options.disabled) return;
+		const due = await this.options.jobs
+			.due(this.now() - VIDEO_LIMITS.pollIntervalMs, limit)
+			.catch(() => []);
+		await Promise.allSettled(due.map((record) => this.refresh(record)));
+	}
+
+	/** Reports the end of a job, unless `reader` is who started it. */
+	private async tell(record: VideoJobRecord, reader?: string): Promise<void> {
+		if (record.createdBy.id === reader) return;
+		await this.options.onFinished?.(record).catch(() => {});
 	}
 
 	/**
@@ -820,7 +850,7 @@ export class VideoService {
 	 */
 	private async refresh(
 		record: VideoJobRecord,
-		options: { force?: boolean } = {},
+		options: { force?: boolean; reader?: string } = {},
 	): Promise<VideoJobRecord> {
 		const { jobs, store } = this.options;
 		const now = this.now();
@@ -835,14 +865,18 @@ export class VideoService {
 			if (now - touched < NOT_STARTED_MS) return record;
 			// The gateway stopped mid-start. The provider may have taken the job,
 			// so its estimated cost stays counted: high, never low.
-			return this.finish(record, {
-				status: "failed",
-				error: {
-					code: "not_started",
-					message:
-						"The video never started: the gateway stopped while starting it.",
+			return this.finish(
+				record,
+				{
+					status: "failed",
+					error: {
+						code: "not_started",
+						message:
+							"The video never started: the gateway stopped while starting it.",
+					},
 				},
-			});
+				options,
+			);
 		}
 		if (
 			!options.force &&
@@ -877,7 +911,7 @@ export class VideoService {
 		} catch {
 			result = { state: "unknown", detail: "the status check failed" };
 		}
-		return this.applyPoll(record, config, adapter, result);
+		return this.applyPoll(record, config, adapter, result, options);
 	}
 
 	private async applyPoll(
@@ -885,6 +919,7 @@ export class VideoService {
 		config: VideoConfig,
 		adapter: VideoAdapter,
 		result: VideoPollResult,
+		{ reader }: { reader?: string },
 	): Promise<VideoJobRecord> {
 		const { jobs } = this.options;
 		const ref = { id: record.workspaceId, isDefault: record.workspaceDefault };
@@ -906,19 +941,23 @@ export class VideoService {
 				);
 				return reread();
 			case "succeeded":
-				return this.finish(record, {
-					status: "succeeded",
-					progress: 100,
-					delivery:
-						result.delivery.kind === "url"
-							? {
-									kind: "url",
-									url: result.delivery.url,
-									expiresAt: now + result.delivery.ttlMs,
-								}
-							: { kind: "bytes" },
-					resultExpiresAt: new Date(now + adapter.resultTtlMs).toISOString(),
-				});
+				return this.finish(
+					record,
+					{
+						status: "succeeded",
+						progress: 100,
+						delivery:
+							result.delivery.kind === "url"
+								? {
+										kind: "url",
+										url: result.delivery.url,
+										expiresAt: now + result.delivery.ttlMs,
+									}
+								: { kind: "bytes" },
+						resultExpiresAt: new Date(now + adapter.resultTtlMs).toISOString(),
+					},
+					{ reader },
+				);
 			case "failed":
 				if (result.problem)
 					await this.noteProblem(
@@ -933,18 +972,22 @@ export class VideoService {
 						status: "failed",
 						error: { code: result.code, message: result.detail },
 					},
-					{ release: !result.billed },
+					{ release: !result.billed, reader },
 				);
 			case "canceled":
-				return this.finish(record, { status: "canceled" });
+				return this.finish(record, { status: "canceled" }, { reader });
 			case "gone":
-				return this.finish(record, {
-					status: "failed",
-					error: {
-						code: "provider_error",
-						message: `${VIDEO_KIND_LABELS[record.kind]} no longer has this job.`,
+				return this.finish(
+					record,
+					{
+						status: "failed",
+						error: {
+							code: "provider_error",
+							message: `${VIDEO_KIND_LABELS[record.kind]} no longer has this job.`,
+						},
 					},
-				});
+					{ reader },
+				);
 			default:
 				if (result.problem)
 					await this.noteProblem(
@@ -971,7 +1014,7 @@ export class VideoService {
 	private async finish(
 		record: VideoJobRecord,
 		patch: VideoJobPatch,
-		options: { release?: boolean } = {},
+		options: { release?: boolean; reader?: string } = {},
 	): Promise<VideoJobRecord> {
 		const { jobs } = this.options;
 		const won = await jobs.update(
@@ -988,6 +1031,7 @@ export class VideoService {
 		if (won) {
 			if (options.release && record.hold) await this.release(record.hold);
 			this.recordTelemetry(saved, "finished");
+			await this.tell(saved, options.reader);
 		}
 		return saved;
 	}

@@ -93,7 +93,9 @@ import {
 } from "./notifications/inbox-repository.js";
 import { notificationsToolSet } from "./notifications/mcp.js";
 import { OwnWebhook } from "./notifications/own-webhook.js";
+import { Reminders } from "./notifications/reminders.js";
 import { notificationStatus } from "./notifications/status.js";
+import { AgentWatch } from "./notifications/watch.js";
 import { type OAuthAgents, OAuthService } from "./oauth/oauth.js";
 import { publicOrigin } from "./oauth/origin.js";
 import {
@@ -150,7 +152,11 @@ import { synapseFeatures } from "./synapse/features.js";
 import { synapseToolSet } from "./synapse/mcp.js";
 import { MemorySynapseRepository } from "./synapse/memory-repository.js";
 import { MongoSynapseRepository } from "./synapse/mongo-repository.js";
-import { SynapseService } from "./synapse/synapse.js";
+import {
+	agentSpaceId,
+	SynapseService,
+	sharedSpaceId,
+} from "./synapse/synapse.js";
 import { MongoTelemetrySink } from "./telemetry/mongo.js";
 import { TelemetryService } from "./telemetry/telemetry.js";
 import { VideoJobStore } from "./video/jobs.js";
@@ -337,6 +343,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		timeZone: config.synapseTimeZone ?? "UTC",
 		// Agents hear of notes that change around them through their webhooks.
 		onChange: (change) => appEvents.onSynapseChanged(change),
+		onFlag: (change) => appEvents.onFlag(change),
 	});
 	// What is built on the notes: capture, retrieval, commitments, briefings,
 	// and the maintenance job the background sweep runs.
@@ -400,6 +407,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			case "card.answered":
 			case "card.decided":
 			case "card.returned":
+			case "card.hold_ended":
 			case "card.changed":
 				return board.mayNotify(w, id, event);
 			case "thread.mentioned":
@@ -407,7 +415,34 @@ export function createServer(options: CreateServerOptions = {}) {
 				return threads.mayNotify(w, id, event);
 			case "decision.assigned":
 			case "decision.outcome":
+			case "decision.reassigned":
+			case "decision.waiting":
 				return organization.mayNotify(w, id, event);
+			case "flag.filed":
+				return (
+					(await synapseRepository.getFlag(event.flagId))?.status === "open"
+				);
+			case "commitment.overdue": {
+				const workspace = await workspaces.get(w);
+				return (
+					!!workspace &&
+					knowledge.commitments.stillOverdue(
+						event.space === "agent"
+							? agentSpaceId(id)
+							: event.space === "global"
+								? event.space
+								: sharedSpaceId(workspace),
+						event.title,
+						event.due,
+					)
+				);
+			}
+			case "agent.token_expiring":
+				return (await agentTokens.find(id))?.expiresAt === event.expiresAt;
+			case "webhook.stopped":
+				return (await agentWebhookRepository.get(w, id))?.status === "disabled";
+			case "budget.reached":
+				return Date.parse(event.resetsAt) > Date.now();
 			default:
 				return true;
 		}
@@ -435,6 +470,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),
 		mayDeliverCard: (w, id, event) => board.mayNotify(w, id, event),
 		mayDeliverThread: (w, id, event) => threads.mayNotify(w, id, event),
+		mayDeliver: stillHolds,
 		repository: agentWebhookRepository,
 		deliveryLog: mongo
 			? new MongoAgentWebhookLog(mongo)
@@ -461,7 +497,14 @@ export function createServer(options: CreateServerOptions = {}) {
 		webhooks: agentWebhooks,
 		agents: webhookAgents,
 		workspaces,
+		curators: async (workspaceId) => {
+			const workspace = await workspaces.get(workspaceId);
+			return (workspace ? await agentTokens.active(workspace) : [])
+				.filter((agent) => agent.permissions.includes("synapse:curate"))
+				.map((agent) => agent.id);
+		},
 	});
+	const reminders = new Reminders(mongo);
 	// An app that signs in to an agent with OAuth is recorded in that agent's
 	// history; the agent's own record decides what the app may do.
 	const oauthAgents: OAuthAgents = {
@@ -594,6 +637,13 @@ export function createServer(options: CreateServerOptions = {}) {
 		knownAgents: (workspace) => agentIds.ids(workspace),
 		onChargeError: (error) =>
 			console.error("gateway.budget_charge_failed", mongoErrorDetails(error)),
+		// Every gateway process sees the spend pass a mark; one report is enough.
+		onReached: async (reached) => {
+			const key = `budget:${reached.key}`;
+			if (!(await reminders.unmarked([key])).size) return;
+			await appEvents.onBudgetReached(reached);
+			await reminders.mark(key, Date.parse(reached.resetsAt));
+		},
 	});
 	// Every priced language model call counts on the budgets that cover it.
 	telemetry.setSpendListener((spend) =>
@@ -613,6 +663,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		budgets,
 		knownAgents: (workspace) => agentIds.ids(workspace),
 		disabled: config.video?.disabled ?? false,
+		onFinished: (job) => appEvents.onVideoFinished(job),
 	});
 	// The operator's off switch removes the tools, as it does `web_fetch`.
 	const videoTools = video.available ? videoToolSet(video) : undefined;
@@ -771,6 +822,34 @@ export function createServer(options: CreateServerOptions = {}) {
 		{ now: options.boardNow },
 	);
 	threads.useFiles(files);
+	// What no change reports: only time passed.
+	const watch = new AgentWatch({
+		reminders,
+		tell: (w, id, notice) => agentWebhooks.onReminder(w, id, notice),
+		agents: async () => {
+			const home = await workspaces.defaultWorkspaceId();
+			return (await agentTokens.active()).map((agent) => ({
+				id: agent.id,
+				name: agent.name,
+				workspaceId: agent.workspaceId ?? home,
+				expiresAt: agent.expiresAt,
+				ttlDays: agent.ttlDays,
+			}));
+		},
+		holdsEnded: (since, limit) => board.holdsEnded(since, limit),
+		spaces: async () =>
+			(await synapseRepository.listSpaceRecords()).map(({ id }) => id),
+		overdue: (space) => knowledge.commitments.overdue(space),
+		workspaceOf: async (space) =>
+			space === "global"
+				? null
+				: space === "shared"
+					? workspaces.defaultWorkspaceId()
+					: space.slice("shared-".length),
+		videos: () => video.sweep(),
+		now: options.boardNow,
+		log: (message, details) => server.log.error(details, message),
+	});
 	// A decision asked on a card is an organization case about the card.
 	const asker = ({ workspaceId, actor }: BoardCaller) => ({
 		workspaceId,
@@ -1147,6 +1226,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				sweepOrganization().catch(() => {});
 				agentWebhooks.sweep().catch(() => {});
 				knowledge.maintenance.sweep().catch(() => {});
+				watch.sweep().catch(() => {});
 				mcpEvents?.catchUp();
 			}, BOT_SWEEP_INTERVAL_MS);
 			sweeper.unref();
@@ -1157,6 +1237,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			await agentWebhooks.idle();
 			await mcpEvents?.idle();
 			await knowledge.maintenance.idle();
+			await watch.idle();
 			// Budget charges for calls this request made.
 			await budgets.idle();
 		},
@@ -1166,12 +1247,14 @@ export function createServer(options: CreateServerOptions = {}) {
 				agentWebhooks.sweep(),
 				mcpEvents?.sweep(maxMcpEvents),
 				knowledge.maintenance.sweep(),
+				watch.sweep(),
 			]);
 		},
 		catchUp: () => {
 			if (Date.now() >= nextOrgSweep) {
 				nextOrgSweep = Date.now() + BOT_SWEEP_INTERVAL_MS;
 				sweepOrganization().catch(() => {});
+				watch.sweep().catch(() => {});
 			}
 			agentWebhooks.catchUp();
 			mcpEvents?.catchUp();
@@ -1184,6 +1267,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			agentWebhooks.close(),
 			mcpEvents?.close(),
 			knowledge.maintenance.close(),
+			watch.idle(),
 		]);
 		return backgroundClosing;
 	};

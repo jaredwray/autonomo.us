@@ -135,6 +135,22 @@ export function mayHear(
 		!permissions.includes("organization:decide")
 	)
 		return false;
+	if (event.type === "flag.filed" && !permissions.includes("synapse:curate"))
+		return false;
+	// A budget is the business of an agent that can spend it.
+	if (event.type === "budget.reached") {
+		const spends = {
+			llm: permissions.includes("models:chat"),
+			video: permissions.includes("video:generate"),
+		};
+		const kind = event.covers?.split("-")[0];
+		if (
+			kind === "llm" || kind === "video"
+				? !spends[kind]
+				: !spends.llm && !spends.video
+		)
+			return false;
+	}
 	// Reading the whole board does not cover its threads.
 	if (event.type === "thread.changed" && !permissions.includes("board:talk"))
 		return false;

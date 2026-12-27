@@ -66,6 +66,7 @@ export type CardWakeEvent = Extract<
 			| "card.answered"
 			| "card.decided"
 			| "card.returned"
+			| "card.hold_ended"
 			| "card.changed";
 	}
 >;
@@ -310,7 +311,7 @@ function diffOf(value: unknown) {
 /** What a change did besides changing the card: the agents to wake. */
 type Wake = {
 	agentId: string;
-	type: Exclude<CardWakeEvent["type"], "card.changed">;
+	type: Exclude<CardWakeEvent["type"], "card.changed" | "card.hold_ended">;
 	/** `card.decided`: the case that was decided. */
 	caseId?: string;
 };
@@ -1904,6 +1905,11 @@ export class BoardService {
 			);
 		}
 		if (!card || !own) return false;
+		// The agent can have written on the card since, which holds it again.
+		if (event.type === "card.hold_ended")
+			return (
+				card.column === "working" && card.claim?.expiresAt === event.heldUntil
+			);
 		if (event.type === "card.answered")
 			return card.column === "working" && card.question === null;
 		// How a decision went is news until the card is done, whoever holds it.
@@ -1923,5 +1929,33 @@ export class BoardService {
 			boardClaimHeld(card.claim, this.now()) &&
 			card.revision > event.revision
 		);
+	}
+
+	/** The holds of agents that ran out since `since`, each as what to tell. */
+	async holdsEnded(since: number, limit: number) {
+		const ended = await this.repository.holdsEnded(
+			iso(since),
+			iso(this.now()),
+			limit,
+		);
+		return ended.flatMap((card) => {
+			const { claim } = card;
+			if (claim?.by.kind !== "agent" || !claim.expiresAt) return [];
+			return [
+				{
+					workspaceId: card.workspaceId,
+					agentId: claim.by.id,
+					event: {
+						type: "card.hold_ended" as const,
+						at: iso(this.now()),
+						cardId: card.id,
+						title: card.title,
+						column: card.column,
+						revision: card.revision,
+						heldUntil: claim.expiresAt,
+					},
+				},
+			];
+		});
 	}
 }
