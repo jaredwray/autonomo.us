@@ -473,6 +473,11 @@ describe("limits an agent runs into", () => {
 		expect(await marks(scout.secret)).toEqual([]);
 		// The new limit has its own marks: $75 of $70.
 		expect(await chat()).toEqual([100]);
+		// A budget given to other agents starts to count again.
+		await ok("PATCH", `/v1/budgets/${named.id}`, {
+			body: { appliesTo: { kind: "agents", agentIds: [scout.id] } },
+		});
+		expect(await marks(scout.secret)).toEqual([]);
 		// It cannot spend the budget, so it has nothing to save.
 		expect(await told(mute.secret)).toEqual([]);
 	});

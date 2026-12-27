@@ -789,8 +789,18 @@ export class VideoService {
 			if (context.signal?.aborted) break;
 			record = await this.refresh(record, seen);
 		}
-		// Told or not, the agent has the end now: a notice still on its way is
-		// old news.
+		await this.read(record, viewer);
+		return this.view(record, context.origin);
+	}
+
+	/**
+	 * The viewer is given this job. When that is the agent that started it, a
+	 * notice of the end that is still on its way is old news.
+	 */
+	private async read(
+		record: VideoJobRecord,
+		viewer: VideoViewer,
+	): Promise<void> {
 		if (
 			videoJobFinished(record.status) &&
 			record.createdBy.id === viewer.ownOnly &&
@@ -799,7 +809,6 @@ export class VideoService {
 			await this.options.jobs
 				.update(record.workspaceId, record._id, { notice: "seen" })
 				.catch(() => {});
-		return this.view(record, context.origin);
 	}
 
 	/** Stops a job. A finished one is returned as it is. The estimated cost stays counted. */
@@ -817,8 +826,10 @@ export class VideoService {
 			force: true,
 			reader: viewer.ownOnly,
 		});
-		if (videoJobFinished(record.status))
+		if (videoJobFinished(record.status)) {
+			await this.read(record, viewer);
 			return this.view(record, context.origin);
+		}
 		const ref = { id: record.workspaceId, isDefault: record.workspaceDefault };
 		const adapter = this.adapters[record.kind];
 		if (record.providerJobId && adapter?.cancel) {

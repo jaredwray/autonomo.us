@@ -444,7 +444,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			case "budget.reached":
 				return (
 					Date.parse(event.resetsAt) > Date.now() &&
-					budgets.limits(w, event.budgetId, event.limitUsd)
+					budgets.limits(w, id, event)
 				);
 			case "video.finished":
 				return video.unseen(w, event.jobId);

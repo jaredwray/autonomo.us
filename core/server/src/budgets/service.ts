@@ -290,30 +290,46 @@ export class BudgetService {
 			if (!percent) continue;
 			const key = keyOf(policy, percent);
 			if (this.reported.has(key)) continue;
-			await onReached({
-				workspaceId,
-				policy,
-				percent,
-				resetsAt: budgetResetsAt(policy.period, now),
-				key,
-			});
+			try {
+				await onReached({
+					workspaceId,
+					policy,
+					percent,
+					resetsAt: budgetResetsAt(policy.period, now),
+					key,
+				});
+			} catch {
+				// Not reported, so the next charge or refusal reports it again.
+				continue;
+			}
 			if (this.reported.size >= REPORTED) this.reported.clear();
 			this.reported.add(key);
 		}
 	}
 
-	/** Whether the budget still has the limit an agent was told of. */
+	/** Whether the budget still limits an agent the way it was told. */
 	async limits(
 		workspaceId: string,
-		budgetId: string,
-		limitUsd: number,
+		agentId: string,
+		told: {
+			budgetId: string;
+			covers: BudgetCovers["kind"];
+			model: string | null;
+			limitUsd: number;
+			at: string;
+		},
 	): Promise<boolean> {
 		const { policies } = await this.store.policies(workspaceId);
 		return policies.some(
-			(policy) =>
-				policy.id === budgetId &&
-				policy.enabled &&
-				policy.limitUsd === limitUsd,
+			({ id, enabled, limitUsd, covers, appliesTo, countsFrom }) =>
+				id === told.budgetId &&
+				enabled &&
+				limitUsd === told.limitUsd &&
+				// What was spent before the budget changed counts no more.
+				(!countsFrom || countsFrom <= told.at) &&
+				covers.kind === told.covers &&
+				("model" in covers ? covers.model : null) === told.model &&
+				(appliesTo.kind === "everyone" || appliesTo.agentIds.includes(agentId)),
 		);
 	}
 
@@ -368,6 +384,10 @@ export class BudgetService {
 			);
 			if (full) refused.set(model, this.refusal(full, spentOf.get(full) ?? 0));
 		});
+		// Nothing is charged to a full budget, so a report that failed when it
+		// filled up is tried again here.
+		if (refused.size)
+			this.track(this.report(workspaceId, union).catch(() => {}));
 		return refused;
 	}
 
@@ -437,10 +457,8 @@ export class BudgetService {
 			policies,
 			toMicros(costUsd),
 		);
-		if (!("refused" in held)) {
-			this.track(this.report(workspaceId, policies).catch(() => {}));
-			return held;
-		}
+		this.track(this.report(workspaceId, policies).catch(() => {}));
+		if (!("refused" in held)) return held;
 		const policy = held.refused;
 		const [spent = 0] = await this.store
 			.spent(workspaceId, [policy])
