@@ -406,7 +406,8 @@ describe("notifications_webhook_set", () => {
 	});
 
 	it("sends nothing a person gave the old receiver to a URL the agent chose", async () => {
-		const { set, given, hook, hooks, mina, ok, server } = await manager();
+		const { set, given, hook, hooks, mina, ok, refused, server } =
+			await manager();
 		const { secret } = await hook(mina.id, {
 			authKey: "a-person-gave-this",
 			headers: [{ name: "x-team", value: "studio" }],
@@ -433,12 +434,20 @@ describe("notifications_webhook_set", () => {
 			events: ["board"],
 			managedByAgent: true,
 		});
+		// A person who did not see the move gives no credential to the new URL.
+		for (const body of [
+			{ authKey: "a-person-gave-this" },
+			{ headers: [{ name: "x-team", value: "studio" }] },
+		])
+			expect(
+				await refused("PATCH", `/v1/agents/${mina.id}/webhook`, { body }),
+			).toMatchObject({ status: 409 });
 		await ok("PATCH", `/v1/agents/${mina.id}/webhook`, {
-			body: { url: "https://hooks.example.com/person" },
+			body: { url: "https://hooks.example.com/person", authKey: "for-this" },
 		});
 		expect(
 			(await ok<AgentWebhookDetails>("GET", `/v1/agents/${mina.id}/webhook`))
-				.webhook?.managedByAgent,
-		).toBe(false);
+				.webhook,
+		).toMatchObject({ managedByAgent: false, hasAuthKey: true });
 	});
 });

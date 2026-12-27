@@ -401,6 +401,17 @@ export class AgentWebhooks {
 			workspaceId,
 			agentId,
 			(current) => {
+				// A person who gives a credential names the receiver that gets it.
+				// The agent can have moved the webhook after the person read it.
+				if (
+					current.managedByAgent &&
+					url === undefined &&
+					(typeof authKey === "string" || input.headers?.length)
+				)
+					throw new AgentWebhookError(
+						"The agent set the URL of this webhook. Read the webhook again, then give its URL with the auth key or the headers.",
+						409,
+					);
 				const nextKey = authKey === undefined ? current.authKey : authKey;
 				let next: StoredAgentWebhook = {
 					...current,

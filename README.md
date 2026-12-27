@@ -804,7 +804,9 @@ as the Cloudflare Worker, does not.
   answer `2xx` within 10 seconds with `{"challenge":"…"}` in JSON. A receiver
   that cannot do this, such as a Claude Code routine, is set by a person.
 - **Credentials stay with their URL.** A new URL removes the auth key and the
-  headers that a person set, and gets a new signing secret.
+  headers that a person set, and gets a new signing secret. After the agent set
+  the URL, a request that gives an auth key or headers must also give the URL.
+  The dashboard does this. A request without the URL gets `409`.
 - **Limits.** An agent can have 5 URLs checked in an hour, and can send one test
   in a minute.
 - **People see it.** The agent's page shows **Set by the agent**, and the

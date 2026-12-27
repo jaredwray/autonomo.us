@@ -209,6 +209,13 @@ function WebhookForm({
 						if (removeKey) input.authKey = null;
 						else if (authKey) input.authKey = authKey;
 						if (replaceHeaders) input.headers = list.length ? list : null;
+						// A credential goes to the URL that this form shows. The agent
+						// can have moved its webhook after the form was read.
+						if (
+							webhook.managedByAgent &&
+							(input.authKey || input.headers?.length)
+						)
+							input.url = url.trim();
 						onSaved({
 							webhook: Object.keys(input).length
 								? await updateAgentWebhook(agentId, input)
