@@ -307,29 +307,19 @@ export class BudgetService {
 		}
 	}
 
-	/** Whether the budget still limits an agent the way it was told. */
+	/** Whether the budget still limits spend the way an agent was told. */
 	async limits(
 		workspaceId: string,
-		agentId: string,
-		told: {
-			budgetId: string;
-			covers: BudgetCovers["kind"];
-			model: string | null;
-			limitUsd: number;
-			at: string;
-		},
+		told: { budgetId: string; limitUsd: number; at: string },
 	): Promise<boolean> {
 		const { policies } = await this.store.policies(workspaceId);
 		return policies.some(
-			({ id, enabled, limitUsd, covers, appliesTo, countsFrom }) =>
+			({ id, enabled, limitUsd, countsFrom }) =>
 				id === told.budgetId &&
 				enabled &&
 				limitUsd === told.limitUsd &&
-				// What was spent before the budget changed counts no more.
-				(!countsFrom || countsFrom <= told.at) &&
-				covers.kind === told.covers &&
-				("model" in covers ? covers.model : null) === told.model &&
-				(appliesTo.kind === "everyone" || appliesTo.agentIds.includes(agentId)),
+				// A change to whom or what it limits starts a new count.
+				(!countsFrom || countsFrom <= told.at),
 		);
 	}
 

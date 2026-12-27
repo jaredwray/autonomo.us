@@ -443,8 +443,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				return (await agentWebhookRepository.get(w, id))?.status === "disabled";
 			case "budget.reached":
 				return (
-					Date.parse(event.resetsAt) > Date.now() &&
-					budgets.limits(w, id, event)
+					Date.parse(event.resetsAt) > Date.now() && budgets.limits(w, event)
 				);
 			case "video.finished":
 				return video.unseen(w, event.jobId);
