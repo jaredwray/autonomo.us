@@ -141,7 +141,7 @@ export function AssigneeHearing({
 				? `The webhook of ${name} is sent each change to this card.`
 				: agent.wake === "listening"
 					? `An MCP client of ${name} listens for its events.`
-					: `Nothing wakes ${name} when this card changes: it finds changes when it next asks. Add a webhook in Admin, Agents.`}
+					: `Nothing wakes ${name} when this card changes: it finds changes when it next asks. In Admin, Agents, give it a webhook that is sent each change to its cards.`}
 			{!agent.canTalk &&
 				` ${name} lacks Board: Talk in threads, so it does not hear messages in threads.`}
 		</span>

@@ -213,7 +213,7 @@ describe("notifications_list", () => {
 	});
 
 	it("leaves out what the agent may no longer hear, and what is not true any more", async () => {
-		const { card, note, openThread, told, list, ok, base, scout } =
+		const { agent, card, note, openThread, told, list, ok, base, scout } =
 			await start();
 		await card();
 		await openThread({ subject: "Music", text: "Which track?", card: "B-1" });
@@ -239,6 +239,29 @@ describe("notifications_list", () => {
 		]);
 		// What was left out does not come back, nor is it counted.
 		expect((await list()).unread).toBe(2);
+
+		// An agent that is on a card through a thread hears of the card while it
+		// can read each card, and not after that.
+		const reader = await agent("Reader", [...WORKER, "board:read"]);
+		await card({ assignee: null });
+		await openThread({
+			subject: "Look",
+			text: "See this.",
+			card: "B-2",
+			mention: [{ kind: "agent", id: reader.id }],
+		});
+		await note("B-2");
+		expect(await told({}, reader.secret)).toEqual([
+			"thread.mentioned T-2",
+			"card.changed B-2 note",
+		]);
+		await ok("PATCH", `/v1/agent-tokens/${reader.id}`, {
+			body: { name: "Reader", description: "", permissions: WORKER },
+		});
+		expect(await told({}, reader.secret)).toEqual([
+			"thread.mentioned T-2",
+			"agent.permissions_changed",
+		]);
 	});
 
 	it("holds what concerns the agent, not what happens on the whole board", async () => {
