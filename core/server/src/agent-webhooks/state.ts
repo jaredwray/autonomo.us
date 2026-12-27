@@ -7,8 +7,8 @@ import {
 	type AgentWebhookEventGroup,
 	agentWakeEventGroup,
 	agentWebhookSignatureStyle,
+	currentAgentWebhookGroups,
 	missingAgentWebhookGrants,
-	orderedAgentWebhookGroups,
 } from "@autonomo.us/common";
 import type {
 	StoredAgentWebhook,
@@ -107,13 +107,15 @@ function settled(webhook: StoredAgentWebhook, at: string): StoredAgentWebhook {
 
 /** Whether an active webhook chose this group of events. */
 export function wants(
-	webhook: Pick<StoredAgentWebhook, "status" | "events">,
+	webhook: Pick<StoredAgentWebhook, "status" | "events" | "eventsVersion">,
 	group: AgentWebhookEventGroup | null,
 ): boolean {
 	return (
 		webhook.status === "active" &&
 		group !== null &&
-		webhook.events.includes(group)
+		currentAgentWebhookGroups(webhook.events, webhook.eventsVersion).includes(
+			group,
+		)
 	);
 }
 
@@ -499,7 +501,7 @@ export function publicWebhook(webhook: StoredAgentWebhook): AgentWebhook {
 		agentId: webhook.agentId,
 		workspaceId: webhook.workspaceId,
 		url: webhook.url,
-		events: orderedAgentWebhookGroups(webhook.events),
+		events: currentAgentWebhookGroups(webhook.events, webhook.eventsVersion),
 		status: webhook.status,
 		disabledReason: webhook.disabledReason,
 		hasAuthKey: webhook.authKey !== null,

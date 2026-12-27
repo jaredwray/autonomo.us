@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
 	AGENT_WEBHOOK_EVENTS,
+	AGENT_WEBHOOK_EVENTS_VERSION,
 	AGENT_WEBHOOK_LIMITS,
 	AGENT_WEBHOOK_SIGNATURE_STYLES,
 	type AgentWakeEvent,
@@ -20,6 +21,7 @@ import {
 	agentWebhookSignatureStyle,
 	agentWebhookUrlProblem,
 	type CreateAgentWebhookRequest,
+	currentAgentWebhookGroups,
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
 	DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
 	isAgentWebhookSignatureStyle,
@@ -323,6 +325,7 @@ export class AgentWebhooks {
 			authKey,
 			headers: checkedHeaders(input.headers ?? [], authKey !== null),
 			events: checkedEvents(input.events),
+			eventsVersion: AGENT_WEBHOOK_EVENTS_VERSION,
 			status: "active",
 			disabledReason: null,
 			consecutiveFailures: 0,
@@ -375,7 +378,10 @@ export class AgentWebhooks {
 				let next: StoredAgentWebhook = {
 					...current,
 					url: url ?? current.url,
-					events: events ?? current.events,
+					events:
+						events ??
+						currentAgentWebhookGroups(current.events, current.eventsVersion),
+					eventsVersion: AGENT_WEBHOOK_EVENTS_VERSION,
 					authKey: nextKey,
 					// Saved headers are checked again only when they can have
 					// become invalid, so one a newer rule reserves (the gateway's

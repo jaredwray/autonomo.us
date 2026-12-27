@@ -177,6 +177,28 @@ export const DEFAULT_AGENT_WEBHOOK_EVENTS: readonly AgentWebhookEventGroup[] = [
 	"proposals",
 ];
 
+/** Which groups a stored webhook could choose from when it was last saved. */
+export const AGENT_WEBHOOK_EVENTS_VERSION = 2;
+/**
+ * The groups of a stored webhook as they are read now. One saved before the
+ * groups for every change existed (no version) chose cards or mentions when
+ * those were all there was to hear of a card or a thread, so it also hears
+ * every change to them. Saving it keeps the result, and a group cleared after
+ * that stays cleared.
+ */
+export function currentAgentWebhookGroups(
+	events: readonly AgentWebhookEventGroup[],
+	eventsVersion: number | undefined,
+): AgentWebhookEventGroup[] {
+	if ((eventsVersion ?? 1) >= AGENT_WEBHOOK_EVENTS_VERSION)
+		return orderedAgentWebhookGroups(events);
+	return orderedAgentWebhookGroups([
+		...events,
+		...(events.includes("board") ? (["card-changes"] as const) : []),
+		...(events.includes("threads") ? (["thread-changes"] as const) : []),
+	]);
+}
+
 /** The grants an agent lacks to be sent a group's events; empty when it may be. */
 export function missingAgentWebhookGrants(
 	group: AgentWebhookEventGroup,

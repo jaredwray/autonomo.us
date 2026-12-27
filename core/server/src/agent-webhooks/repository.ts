@@ -65,6 +65,12 @@ export type StoredAgentWebhook = {
 	authKey: string | null;
 	headers: AgentWebhookHeader[];
 	events: AgentWebhookEventGroup[];
+	/**
+	 * Which groups there were to choose from at the last save. Absent on a
+	 * webhook from before versions: read `events` with
+	 * `currentAgentWebhookGroups`.
+	 */
+	eventsVersion?: number;
 	status: AgentWebhookStatus;
 	disabledReason: AgentWebhookDisabledReason | null;
 	consecutiveFailures: number;
@@ -119,7 +125,8 @@ export interface AgentWebhookRepository {
 	): Promise<StoredAgentWebhook[]>;
 	/**
 	 * The active webhooks that chose `group`: those of one workspace, or of
-	 * every workspace when `workspaceId` is null.
+	 * every workspace when `workspaceId` is null. It matches the stored groups:
+	 * no group that `currentAgentWebhookGroups` adds is broadcast.
 	 */
 	subscribed(
 		workspaceId: string | null,
