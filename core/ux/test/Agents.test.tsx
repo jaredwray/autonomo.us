@@ -970,7 +970,7 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	);
 	expect(listedAgent("Research assistant")?.slice(1)).toEqual([
 		"Token",
-		"MCP: Read",
+		"MCP: ReadBoard: Work cardsBoard: Talk in threads",
 		"Revoked",
 	]);
 	const log = screen.getByRole("region", { name: "History" });

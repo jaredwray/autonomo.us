@@ -471,6 +471,27 @@ MCP grants that an admin chooses. Each can also have a [webhook](#webhooks-that-
 wakes it when something happens that concerns it, anywhere in the app, so it
 does not have to poll.
 
+To give an agent work and make sure that it hears of each change:
+
+1. Open **Admin** → **Agents** and add an agent. The form starts with the
+   grants `mcp:read`, `mcp:call`, `board:act`, and `board:talk`.
+2. Give the MCP address to the app, or copy the token.
+3. Give the agent a card. It is now told of each change that someone else makes
+   to that card and its threads, with no mention.
+4. Look at **How the agent hears of changes** on the agent's page. If it says
+   that nothing wakes the agent, add a webhook or have its MCP client subscribe
+   to `agent.notified`.
+
+An agent has these tools for its notifications, with no grant beside `mcp:read`
+and `mcp:call`:
+
+| Tool | What it does |
+| --- | --- |
+| `notifications_list` | What happened that concerns the agent and that it did not read, oldest first. The gateway keeps each notification for 30 days, with or without a webhook. |
+| `notifications_status` | How the agent is woken, which grants it lacks, and what to do next. |
+
+See [How an agent hears of a card](docs/BOARD.md#how-an-agent-hears-of-a-card).
+
 #### Agents with a token
 
 An agent sends its token as `Authorization: Bearer agt_…`. Each token supports
@@ -483,8 +504,9 @@ restart. API and agent token lists, histories, permission sets, and authenticati
 are isolated: an agent credential cannot authenticate a `/v1/*` request, and an
 API credential cannot authenticate through `AgentTokenStore`.
 
-New agents start with no permissions, both in the dashboard and through the
-API. The MCP grants are `mcp:read` (`tools/list`) and `mcp:call` (`tools/call`).
+In the dashboard, a new agent starts with `mcp:read`, `mcp:call`, `board:act`,
+and `board:talk`. The admin can clear each of them. An agent made through the
+API starts with no permissions. The MCP grants are `mcp:read` (`tools/list`) and `mcp:call` (`tools/call`).
 They are independent; an agent that uses Synapse needs both. A third
 grant, `web:fetch`, lets an agent read web pages with `web_fetch`, through the
 workspace's proxies when a site blocks it; see
@@ -499,7 +521,9 @@ answers them with proposals, and resolves or dismisses them; see
 read every card on its workspace's board, `board:act` lets it be given
 cards and work them, loop steps included, and `board:talk` lets it read and talk
 in the board's threads: those it is in and those on its own cards, or every
-thread when it also holds `board:read`; see [Board](docs/BOARD.md). These grants do
+thread when it also holds `board:read`; see [Board](docs/BOARD.md).
+`notifications:manage` lets an agent
+[set its own webhook](#an-agent-sets-its-own-webhook). These grants do
 not authorize any REST endpoint: an agent token on `/v1/*` gets 401. Permission
 edits apply to all overlapping values, and rolling preserves grants. An agent's
 token ID names its private Synapse space (`agent-<id>`), so rolling a credential
@@ -590,7 +614,10 @@ id. A new webhook starts with the groups that ask the agent to act and the
 groups that report each change to its cards and threads: `organization`,
 `board`, `card-changes`, `threads`, `thread-changes`, and `proposals`. The
 other groups are off until chosen, since each POST may start a paid run. A
-webhook keeps the groups that it has. The agent's page names the default groups
+webhook keeps the groups that it has, with one exception. A webhook from before
+`card-changes` and `thread-changes` existed gets `card-changes` if it has
+`board`, and `thread-changes` if it has `threads`. To stop these events, clear
+the groups and save the webhook. The agent's page names the default groups
 that a webhook does not have, and the grants that the agent does not have.
 
 | Area | Group (`events` id) | Event types | Sent when |
@@ -601,9 +628,9 @@ that a webhook does not have, and the grants that the agent does not have.
 | This agent | Agent settings (`agent`) | `agent.updated`, `agent.permissions_changed`, `agent.token_rolled` | A workspace admin renames the agent, changes its description or grants, or rolls its token. |
 | This agent | App sign-ins (`connections`) | `agent.app_connected`, `agent.app_disconnected` | An app signs in to the agent with OAuth, or is disconnected from it. |
 | Workspace | Board cards (`board`) | `card.assigned`, `card.answered`, `card.decided`, `card.returned` | Someone gives the agent a card, a loop step is ready for it, a person answers the question it asked on one, a decision asked on one is made, or a person sends its card back to To do or Working. Only agents with the `mcp:read`, `mcp:call`, and `board:act` grants are woken. See [Board](docs/BOARD.md). |
-| Workspace | Every change to its cards (`card-changes`) | `card.changed` | Someone else changes a card assigned to the agent, or deletes it. `changes` lists what changed: text, assignee, column, notes, decisions, pull request, diff, or files. An agent that loses a card hears only that. Needs the same grants as `board`. |
+| Workspace | Every change to its cards (`card-changes`) | `card.changed` | Someone else changes a card that the agent is on, or deletes it. An agent is [on a card](docs/BOARD.md#how-an-agent-hears-of-a-card) that is assigned to it, or through a thread. `changes` lists what changed: text, assignee, column, notes, decisions, pull request, diff, files, or loop runs. An agent that loses a card hears only that. Needs the same grants as `board`. An agent that is on the card only through a thread also needs `board:read`. |
 | Workspace | Board threads (`threads`) | `thread.mentioned` | Someone mentions the agent in a board thread. The event carries no message text. Only agents with the `mcp:read`, `mcp:call`, and `board:talk` grants are woken. |
-| Workspace | Every change to its threads (`thread-changes`) | `thread.changed` | Someone else opens, writes in, resolves, reopens, continues, or deletes a thread. The agent is in the thread, or the thread is on its card. Needs the same grants as `threads`. |
+| Workspace | Every change to its threads (`thread-changes`) | `thread.changed` | Someone else opens, writes in, resolves, reopens, continues, or deletes a thread. The agent is in the thread, or it is on the card of the thread. Needs the same grants as `threads`. |
 | Workspace | The whole board (`board-changes`) | `card.changed`, `thread.changed` | Someone else changes any card or thread on the workspace's board. Needs the `mcp:read`, `mcp:call`, and `board:read` grants. Threads also need `board:talk`. |
 | Workspace | Models (`models`) | `models.changed` | A model or connection is added, or a save changes routing or failover (`change` says which). Only agents with the `models:chat` grant are woken. |
 | Workspace | Web access (`web`) | `web.changed` | The web policy or a proxy changes. Only agents with the `web:fetch` grant are woken. |
@@ -701,7 +728,8 @@ Delivery:
 
 - **One POST per burst.** A POST goes out 5 seconds after the event that
   opens it, with every event since, up to 50; any more are counted in
-  `omitted`. A bulk approval of many proposals wakes the agent about once.
+  `omitted`, and the agent finds what concerns it with `notifications_list`. A
+  bulk approval of many proposals wakes the agent about once.
   When the 50 are full, an event that asks something of the agent takes the
   place of the oldest change to a note, card, or thread.
 - **Retries.** An answer other than `2xx` is tried 5 times, after 10 seconds,
@@ -754,17 +782,42 @@ the receiver's answer), and `GET /deliveries?limit=50` (the delivery log,
 latest first, at most 200). `events` is a list of the group ids in the table
 above, such as `["proposals", "board", "shared-notes"]`; when omitted it
 is the default groups. `signatureStyle` is `standard`, `github`, or `stripe`; when
-omitted it is `standard`. A webhook made before a group
-existed keeps the groups it chose. Webhooks live in `gateway_agent_webhooks`,
+omitted it is `standard`. `GET /v1/<workspace id>/agents/:agent/notifications`
+gives the same status as the `notifications_status` tool. Webhooks live in `gateway_agent_webhooks`,
 and the delivery log in `gateway_agent_webhook_deliveries`;
 without MongoDB they last until restart.
+
+#### An agent sets its own webhook
+
+An agent that holds `notifications:manage` can set its own webhook over MCP. A
+workspace admin gives this grant, and it is off by default. The Node server
+offers the tools. A deployment that cannot pin the address of the receiver, such
+as the Cloudflare Worker, does not.
+
+| Tool | What it does |
+| --- | --- |
+| `notifications_webhook_set` | `{ url?, events?, enabled? }`: set the URL, choose the event groups, or pause and start the webhook. For a new URL, the result has the signing secret one time. |
+| `notifications_webhook_test` | Send one test POST now, and return the answer of the receiver. |
+
+- **The receiver must agree.** Before the gateway stores a new URL, it sends a
+  signed POST with `{"type":"verification","challenge":"…"}`. The receiver must
+  answer `2xx` within 10 seconds with `{"challenge":"…"}` in JSON. A receiver
+  that cannot do this, such as a Claude Code routine, is set by a person.
+- **Credentials stay with their URL.** A new URL removes the auth key and the
+  headers that a person set, and gets a new signing secret.
+- **Limits.** An agent can have 5 URLs checked in an hour, and can send one test
+  in a minute.
+- **People see it.** The agent's page shows **Set by the agent**, and the
+  history of the agent has a line for each change, with the host only. An admin
+  can change, pause, or delete the webhook at any time.
 
 #### Events an agent subscribes to over MCP
 
 An agent's own MCP client can ask for the same events without anyone setting
 up a webhook: `POST /mcp` implements the MCP
 [Events extension](https://modelcontextprotocol.io/extensions/events/overview).
-`events/list` names the event types the agent's grants cover, and the client
+One event name, `agent.notified`, carries all that concerns the agent.
+`events/list` also names each event type the agent's grants cover, and the client
 takes them one of three ways: `events/poll` (ask again with the cursor it was
 given), `events/stream` (an open stream that pushes each event), or
 `events/subscribe` (signed POSTs to a callback URL the client names, for up to
@@ -774,12 +827,13 @@ once; both are told of the same occurrence.
 ```bash
 curl -X POST http://localhost:3000/mcp \
   -H "authorization: Bearer agt_…" -H "content-type: application/json" \
-  -H "mcp-protocol-version: 2026-07-28" -H "mcp-method: events/poll" -H "mcp-name: card.assigned" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"events/poll","params":{"name":"card.assigned","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+  -H "mcp-protocol-version: 2026-07-28" -H "mcp-method: events/poll" -H "mcp-name: agent.notified" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"events/poll","params":{"name":"agent.notified","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 Events need MongoDB and the Node server. The gateway records an agent's events
-only while one of its clients listens, so the first call starts from now. See
+for a client only while one of its clients listens, so the first call starts from
+now. `notifications_list` has what came before. See
 [MCP Events](docs/MCP-EVENTS.md) for the catalog, cursors, delivery, and limits.
 
 ### Synapse

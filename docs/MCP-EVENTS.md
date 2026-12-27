@@ -1,11 +1,12 @@
 # MCP Events
 
-An agent hears what happens to it in two ways, and can use both at once:
+An agent hears what happens to it in three ways, and can use them together:
 
-- **Its webhook**, set in the dashboard: the gateway POSTs a wake-up to a URL a person chose. See [Agents](../README.md#agents).
+- **Its webhook**, set in the dashboard: the gateway POSTs a wake-up to a URL a person chose. See [Agents](../README.md#agents). An agent with the `notifications:manage` grant can also [set its own webhook](../README.md#an-agent-sets-its-own-webhook).
 - **MCP Events**, set by the agent's own MCP client: the client asks `POST /mcp` for the events it wants and gets them by polling, on an open stream, or as signed POSTs to a callback URL it names. Nobody has to configure anything in the dashboard.
+- **Its inbox**, which is always on: the gateway keeps each notification for 30 days, and the agent reads them with the MCP tool `notifications_list`. The inbox does not wake the agent. It has what the agent missed while nothing listened.
 
-Both report the same occurrences from the same sources. An agent with a webhook and a subscribed MCP client is told twice, once each way.
+All three report the same occurrences from the same sources. An agent with a webhook and a subscribed MCP client is told twice, once each way. The inbox holds only what goes to the agent by name: it holds no event about the whole board, shared notes, models, or web access.
 
 MCP Events implements the [Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) of MCP 2026-07-28, and stays compatible with the [OpenAI MCP Events integration](https://developers.openai.com/plugins/build/mcp-events) that ChatGPT uses. The code is in `core/server/src/mcp-events`.
 
@@ -24,10 +25,28 @@ Every `events/*` method works for both. Only the error numbering differs, so a d
 
 - Run the Node server with `MONGODB_URI`, a persistent MongoDB database, and outbound HTTPS/DNS. Indexes are created lazily; no manual migration is needed.
 - Events are advertised only with durable storage and an address-pinning transport. **The retained Cloudflare Worker fetch deployment does not advertise MCP Events.** Its fetch transport cannot pin the IP validated by the gateway, so it cannot meet the callback SSRF requirements. The default deployment routes to a full Node container; see [the migration guide](CLOUDFLARE-CONTAINERS.md). Do not enable events on the Worker by setting `pinsAddress: true` on ordinary fetch.
-- Two collections hold the state: `gateway_mcp_event_subscriptions` (webhook subscriptions and their queues) and `gateway_mcp_event_feeds` (each listening agent's recent events). Limit access to both, including backups, and use database encryption at rest and TLS. Callback URLs and signing keys are sensitive. As with agent webhooks, signing keys are recoverable in the database because sending requires them; they are never returned by MCP, put in payloads, or included in logged transport errors.
-- Setup's clear-data operation includes both collections. Expired subscriptions and lapsed feeds are deleted by TTL indexes one day after they end.
+- Two collections hold the state: `gateway_mcp_event_subscriptions` (webhook subscriptions and their queues) and `gateway_mcp_event_feeds` (each listening agent's recent events). A third, `gateway_agent_inbox`, holds each agent's notifications for 30 days. Limit access to all of them, including backups, and use database encryption at rest and TLS. Callback URLs and signing keys are sensitive. As with agent webhooks, signing keys are recoverable in the database because sending requires them; they are never returned by MCP, put in payloads, or included in logged transport errors.
+- Setup's clear-data operation includes the three collections. Expired subscriptions and lapsed feeds are deleted by TTL indexes one day after they end.
 - Standalone Node sweeps queued callbacks every 30 seconds while alive. Cloudflare Containers uses a Cron Trigger every minute plus request-triggered alarms; see the migration guide. Retry timing is approximate and includes schedule and cold-start delay.
 - An open `events/stream` is an HTTP request in flight for up to 15 minutes. On Cloudflare Containers, whether the platform keeps a sleeping-prone container awake for a stream in flight has not been checked on a live deployment: it is an acceptance check in the migration guide. A stream that is cut loses nothing, since the client reopens it with its last cursor. A client that wants to be reached while the container sleeps uses a webhook subscription.
+
+## One event for all that concerns the agent
+
+Subscribe to `agent.notified` to get each event that goes to the agent by name. One poll, one stream, or one subscription is sufficient:
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "events/poll", "params": { "name": "agent.notified" } }
+```
+
+- `data` is the data of the event, with its name in `type`, such as `{ "type": "card.changed", "cardId": "B-12", … }`.
+- `type`, `cardId`, and `threadId` are optional arguments. Each one is an exact match on `data`.
+- One change gives one event. If the change asks the agent to act, as `card.assigned` does, the agent does not also get `card.changed`.
+- The grants of each event apply. An agent without `board:talk` gets no event about a thread.
+- An event about the whole board, shared notes, models, or web access is not in `agent.notified`. Subscribe to its own name.
+
+The other names stay available for a client that wants only some events. A client that subscribes to `agent.notified` and to another name can get one occurrence two times, with the same `eventId`.
+
+After a gap, call `notifications_list`. The `eventId` of an occurrence is also its `id` in the inbox.
 
 ## The catalog
 
@@ -35,9 +54,10 @@ Every `events/*` method works for both. Only the error numbering differs, so a d
 
 | Event | Grant needed beside `mcp:read` and `mcp:call` | Arguments |
 | --- | --- | --- |
+| `agent.notified` | none; each event needs its own grants | `type`, `cardId`, `threadId` |
 | `loop.assigned` | `loops:act` | `loopId` |
 | `card.assigned`, `card.answered`, `card.decided`, `card.returned` | `board:act` | `cardId` |
-| `card.changed` | `board:act` for its own cards, `board:read` for all cards | `cardId`, `scope`: `own` or `board` |
+| `card.changed` | `board:act` for the cards that it is on, `board:read` for all cards | `cardId`, `scope`: `own` or `board` |
 | `thread.mentioned` | `board:talk` | `threadId` |
 | `thread.changed` | `board:talk` for its own threads, with `board:read` for all threads | `threadId`, `cardId`, `scope`: `own` or `board` |
 | `decision.assigned` | `organization:decide` | `caseId` |
@@ -73,7 +93,7 @@ The gateway records an agent's events in a **feed** only while one of its client
 - A poll or an open stream keeps the feed for the next 23 to 24 hours.
 - A webhook subscription keeps it until the subscription expires.
 
-Events that happen while nobody listens are not recorded and cannot be replayed. The first `events/poll`, `events/stream`, or `events/subscribe` starts the feed; a call without a `cursor` starts from now.
+Events that happen while nobody listens are not in the feed and cannot be replayed. Those that go to the agent by name are in its inbox: call `notifications_list`. The first `events/poll`, `events/stream`, or `events/subscribe` starts the feed; a call without a `cursor` starts from now.
 
 A feed keeps the latest 256 events of all types for that agent. A `cursor` is an opaque position in it. Every result says where the client now stands, and the next call passes that cursor back to get what came after. `truncated: true` means events after the cursor were skipped: the feed dropped them, they were older than `maxAgeMs`, or the cursor belongs to a feed that has since lapsed and started over. The client should then read current state with tools rather than assume it saw everything.
 
@@ -182,8 +202,8 @@ pnpm exec vitest run core/server/test/mcp-modern.test.ts core/server/test/mcp-ev
 After a deployment:
 
 1. Send `server/discover` and confirm `capabilities.extensions["io.modelcontextprotocol/events"]`; send `initialize` and confirm `capabilities.events`.
-2. Confirm `events/list` returns the types the agent's grants cover.
-3. Poll an event type, cause one (rename the agent for `agent.updated`), and poll again with the cursor.
+2. Confirm `events/list` returns `agent.notified` and the types the agent's grants cover.
+3. Poll `agent.notified`, cause an event (rename the agent), and poll again with the cursor.
 4. Subscribe a receiver you control, cause an event, and check the signature. Revoke the agent and confirm delivery stops.
 
 A receiver's 2xx proves transport acceptance, not that a client acted on the event. Live ChatGPT wake-up is a deployment acceptance check; the test suite performs no deployment or live subscription.

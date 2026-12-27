@@ -1,6 +1,14 @@
 # Agent notifications plan
 
-Status: **plan**. No code of this plan is in the repository yet.
+Status: **built**. Section 2 tells how the code worked before this plan. The user documents are [BOARD.md](BOARD.md#how-an-agent-hears-of-a-card), [MCP-EVENTS.md](MCP-EVENTS.md), and the [README](../README.md#webhooks-that-wake-an-agent).
+
+The build is different from the plan in these points:
+
+- `board_thread_read` marks the notifications of a thread as read only when the agent read to the end of the thread. A read of one part loses no notification.
+- `board_assignees` gives `wake: "webhook"` only when the active webhook has the groups `board` and `card-changes`. The status card gives `webhook` for each active webhook.
+- The hint on the card names what wakes the agent, the webhook or an MCP client.
+- The status card in the dashboard writes its own text for a person. The `advice` of the status is for the agent.
+- The tests in `core/server/test/notifications-mcp.test.ts` go through the gateway and own the contract of the inbox. No separate test file tests `inbox.ts`.
 
 This plan compares the agent notifications of Asterra with those of Autonomous.
 It then gives the work that makes Autonomous as robust, in one pull request.
