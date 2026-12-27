@@ -166,6 +166,10 @@ export function boardToolSet(
 		if (seen) await options.seen?.(agent, seen, before).catch(() => {});
 		return shown;
 	};
+	/**
+	 * Only for `board_read`: a tool that changes a card answers without the
+	 * files on it and the loop runs about it, so it does not show them.
+	 */
 	const showingCard = <T extends { id: string }>(
 		agent: McpAgent,
 		work: () => Promise<T>,
@@ -616,68 +620,58 @@ export function boardToolSet(
 			},
 			board_claim: (agent, args) => {
 				requireGrant(agent, "board:act");
-				return showingCard(agent, () =>
-					service.claim(caller(agent), String(args.card), {
-						run: args.run as string | undefined,
-					}),
-				);
+				return service.claim(caller(agent), String(args.card), {
+					run: args.run as string | undefined,
+				});
 			},
 			board_move: (agent, { card: id, ...input }) => {
 				requireGrant(agent, "board:act");
-				return showingCard(agent, () =>
-					service.move(caller(agent), String(id), {
-						expectedRevision: input.expectedRevision as number,
-						column: input.column as BoardColumn,
-						note: input.note as string | undefined,
-						question: input.question as string | undefined,
-						evidence: input.evidence as string | undefined,
-						costCents: input.costCents as number | undefined,
-						run: input.run as string | undefined,
-					}),
-				);
+				return service.move(caller(agent), String(id), {
+					expectedRevision: input.expectedRevision as number,
+					column: input.column as BoardColumn,
+					note: input.note as string | undefined,
+					question: input.question as string | undefined,
+					evidence: input.evidence as string | undefined,
+					costCents: input.costCents as number | undefined,
+					run: input.run as string | undefined,
+				});
 			},
 			board_verify: (agent, { card: id, ...input }) => {
 				requireGrant(agent, "board:act");
-				return showingCard(agent, () =>
-					service.verify(caller(agent), String(id), {
-						expectedRevision: input.expectedRevision as number,
-						result: input.result as "pass" | "fail",
-						evidence: input.evidence as string,
-						note: input.note as string | undefined,
-					}),
-				);
+				return service.verify(caller(agent), String(id), {
+					expectedRevision: input.expectedRevision as number,
+					result: input.result as "pass" | "fail",
+					evidence: input.evidence as string,
+					note: input.note as string | undefined,
+				});
 			},
 			board_note: (agent, args) => {
 				requireGrant(agent, "board:act");
-				return showingCard(agent, () =>
-					service.note(
-						caller(agent),
-						String(args.card),
-						args.text,
-						!readsAll(agent),
-						args.run,
-					),
+				return service.note(
+					caller(agent),
+					String(args.card),
+					args.text,
+					!readsAll(agent),
+					args.run,
 				);
 			},
 			board_ask_decision: async (agent, { card: id, ...input }) => {
 				requireGrant(agent, "board:act");
-				return showingCard(agent, async () =>
-					withLinks(
-						agent,
-						await service.askDecision(
-							caller(agent),
-							String(id),
-							{
-								expectedRevision: input.expectedRevision as number,
-								question: input.question as string,
-								decisionKey: input.decisionKey as string | undefined,
-								requesterPositionId: input.requesterPositionId as
-									| string
-									| undefined,
-								note: input.note as string | undefined,
-							},
-							true,
-						),
+				return withLinks(
+					agent,
+					await service.askDecision(
+						caller(agent),
+						String(id),
+						{
+							expectedRevision: input.expectedRevision as number,
+							question: input.question as string,
+							decisionKey: input.decisionKey as string | undefined,
+							requesterPositionId: input.requesterPositionId as
+								| string
+								| undefined,
+							note: input.note as string | undefined,
+						},
+						true,
 					),
 				);
 			},
@@ -700,16 +694,14 @@ export function boardToolSet(
 				const clear = clearedFields(input.clear);
 				const field = <K extends (typeof CLEARABLE)[number]>(key: K) =>
 					clear.has(key) ? null : input[key];
-				return showingCard(agent, () =>
-					service.code(caller(agent), String(id), {
-						expectedRevision: input.expectedRevision as number | undefined,
-						kind: input.kind as BoardCardKind | undefined,
-						pr: field("pr") as string | null | undefined,
-						prState: field("prState") as SetBoardCardCodeRequest["prState"],
-						diff: field("diff") as string | null | undefined,
-						run: input.run as string | undefined,
-					}),
-				);
+				return service.code(caller(agent), String(id), {
+					expectedRevision: input.expectedRevision as number | undefined,
+					kind: input.kind as BoardCardKind | undefined,
+					pr: field("pr") as string | null | undefined,
+					prState: field("prState") as SetBoardCardCodeRequest["prState"],
+					diff: field("diff") as string | null | undefined,
+					run: input.run as string | undefined,
+				});
 			},
 			...(files
 				? {

@@ -5,6 +5,7 @@ Status: **built**. Section 2 tells how the code worked before this plan. The use
 The build is different from the plan in these points:
 
 - `board_thread_read` marks the notifications of a thread as read only when the agent read to the end of the thread. A read of one part loses no notification.
+- Of the card tools, only `board_read` marks the notifications of a card as read. A tool that changes a card does not show its files or its loop runs.
 - `board_assignees` gives `wake: "webhook"` only when the active webhook has the groups `board` and `card-changes`. The status card gives `webhook` for each active webhook.
 - The hint on the card names what wakes the agent, the webhook or an MCP client.
 - The status card in the dashboard writes its own text for a person. The `advice` of the status is for the agent.

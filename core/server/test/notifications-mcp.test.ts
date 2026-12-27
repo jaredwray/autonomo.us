@@ -145,8 +145,12 @@ describe("notifications_list", () => {
 		await note("B-1", "The secret plan.");
 		await attach("B-1");
 		await openThread({ subject: "Music", text: "Which track?", card: "B-1" });
-		// The agent's own doing is not news to it.
-		await tool(scout.secret, "board_note", { card: "B-9", text: "None" });
+		// The agent's own doing is not news to it. Its note shows it no file on
+		// the card, so what it did not read stays unread.
+		expect(
+			(await tool(scout.secret, "board_note", { card: "B-1", text: "Mine." }))
+				.isError,
+		).toBeFalsy();
 
 		expect(await told()).toEqual([
 			"card.assigned B-1",
