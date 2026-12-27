@@ -1,4 +1,4 @@
-import type { AgentWakePayload } from "@autonomo.us/common";
+import type { AgentNotifications, AgentWakePayload } from "@autonomo.us/common";
 import { MongoClient } from "mongodb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -144,7 +144,7 @@ describe("MCP Events: events/list", () => {
 
 describe("MCP Events: events/poll", () => {
 	it("returns what happened after the cursor, once", async () => {
-		const { poll, rename, scout, ok } = await start();
+		const { poll, rename, scout, ok, tool } = await start();
 		const first = await poll({ name: "agent.updated" });
 		expect(first).toMatchObject({
 			resultType: "complete",
@@ -177,6 +177,15 @@ describe("MCP Events: events/poll", () => {
 			},
 		]);
 		expect(second.truncated).toBe(false);
+		// The agent's inbox gives the same occurrence the same id.
+		const { data } = await tool<AgentNotifications>(
+			scout.secret,
+			"notifications_list",
+		);
+		expect(data.notifications[0]).toMatchObject({
+			id: second.events[0].eventId,
+			name: "agent.updated",
+		});
 		// The same cursor reads the same events again; the new one reads none.
 		expect(
 			(await poll({ name: "agent.updated", cursor: first.cursor })).events,

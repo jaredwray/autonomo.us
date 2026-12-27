@@ -1,4 +1,8 @@
-import { WEB_LIMITS, type WebFetchResult } from "@autonomo.us/common";
+import {
+	type AgentWakeEvent,
+	WEB_LIMITS,
+	type WebFetchResult,
+} from "@autonomo.us/common";
 import cors from "@fastify/cors";
 import Fastify from "fastify";
 import packageJson from "../package.json" with { type: "json" };
@@ -77,6 +81,13 @@ import {
 import { ModelCatalogService } from "./model-catalog-service.js";
 import { modelToolSet } from "./models/mcp.js";
 import { controlPlaneConnection, mongoErrorDetails } from "./mongo.js";
+import { AgentInbox, type InboxOwner } from "./notifications/inbox.js";
+import {
+	MemoryInboxRepository,
+	MongoInboxRepository,
+} from "./notifications/inbox-repository.js";
+import { notificationsToolSet } from "./notifications/mcp.js";
+import { notificationStatus } from "./notifications/status.js";
 import { type OAuthAgents, OAuthService } from "./oauth/oauth.js";
 import { publicOrigin } from "./oauth/origin.js";
 import {
@@ -364,7 +375,45 @@ export function createServer(options: CreateServerOptions = {}) {
 			)
 		);
 	};
+	/**
+	 * What a webhook checks before it tells an agent, its MCP clients and its
+	 * inbox are held to as well: the card is still its own, the mention unread.
+	 */
+	const stillHolds = async (
+		w: string,
+		id: string,
+		event: AgentWakeEvent,
+	): Promise<boolean> => {
+		switch (event.type) {
+			case "loop.assigned":
+				return (
+					!!(await directory.resolve(w, { kind: "agent", id }))?.loopAct &&
+					assignments.mayNotify(w, id, event)
+				);
+			case "card.assigned":
+			case "card.answered":
+			case "card.decided":
+			case "card.returned":
+			case "card.changed":
+				return board.mayNotify(w, id, event);
+			case "thread.mentioned":
+			case "thread.changed":
+				return threads.mayNotify(w, id, event);
+			case "decision.assigned":
+			case "decision.outcome":
+				return organization.mayNotify(w, id, event);
+			default:
+				return true;
+		}
+	};
+	const inbox = new AgentInbox({
+		repository: mongo
+			? new MongoInboxRepository(mongo)
+			: new MemoryInboxRepository(),
+		mayDeliver: stillHolds,
+	});
 	const agentWebhooks: AgentWebhooks = new AgentWebhooks({
+		inbox,
 		// An agent's MCP clients are offered what its webhook can report.
 		feed: {
 			publish: async (w, id, notice) => mcpEvents?.publish(w, id, notice),
@@ -461,31 +510,7 @@ export function createServer(options: CreateServerOptions = {}) {
 						const agent = await agentTokens.find(agentId);
 						return agent?.status === "active" ? agent.permissions : null;
 					},
-					// What a webhook checks before it tells an agent, an MCP client is
-					// held to as well: the card is still its own, the mention unread.
-					mayDeliver: async (w, id, event) => {
-						switch (event.type) {
-							case "loop.assigned":
-								return (
-									!!(await directory.resolve(w, { kind: "agent", id }))
-										?.loopAct && assignments.mayNotify(w, id, event)
-								);
-							case "card.assigned":
-							case "card.answered":
-							case "card.decided":
-							case "card.returned":
-							case "card.changed":
-								return board.mayNotify(w, id, event);
-							case "thread.mentioned":
-							case "thread.changed":
-								return threads.mayNotify(w, id, event);
-							case "decision.assigned":
-							case "decision.outcome":
-								return organization.mayNotify(w, id, event);
-							default:
-								return true;
-						}
-					},
+					mayDeliver: stillHolds,
 					callback: new Callback(
 						eventTransport,
 						options.mcpEvents?.resolver ?? systemResolver,
@@ -729,10 +754,20 @@ export function createServer(options: CreateServerOptions = {}) {
 		(caller, id, runId, input) => loops.command(caller, id, runId, input),
 	);
 	board.useLoopSteps(loopCards);
+	/** How an agent hears of what concerns it, for its tool and the dashboard. */
+	const statusOf = (agent: InboxOwner) =>
+		notificationStatus(
+			{ webhooks: agentWebhooks, events: mcpEvents, inbox },
+			agent,
+		);
 	const toolSets = [
 		organizationToolSet(organization),
 		loopsToolSet(loops, assignments, loopsFeature),
-		boardToolSet(board, threads, files),
+		boardToolSet(board, threads, files, {
+			seen: (agent, about, before) =>
+				inbox.markRead(agent.actor.id, { ...about, before }),
+		}),
+		notificationsToolSet(inbox, statusOf),
 		synapseToolSet(synapse, {
 			features: knowledge,
 			// A capture that names a page reads it as `web_fetch` would.

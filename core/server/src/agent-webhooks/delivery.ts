@@ -279,7 +279,7 @@ export function wakeText(
 	const next = new Set(events.map(adviceFor));
 	if (omitted)
 		lines.push(
-			`- ${omitted} more ${omitted === 1 ? "update" : "updates"} did not fit here; the board, your proposals, and Synapse show them.`,
+			`- ${omitted} more ${omitted === 1 ? "update" : "updates"} did not fit here. Call notifications_list for what concerns you; the board and Synapse show the rest.`,
 		);
 	const total = events.length + omitted;
 	// In the order of `NEXT`, whatever order the events came in.

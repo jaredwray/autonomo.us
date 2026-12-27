@@ -895,6 +895,24 @@ export class McpEvents {
 		return this.options.feeds.listening(workspaceId, this.now());
 	}
 
+	/**
+	 * Until when the agent's events are recorded for a client, or null when no
+	 * client listened lately; and how many callback subscriptions it has.
+	 */
+	async status(
+		agentId: string,
+	): Promise<{ listenUntil: number | null; subscriptions: number }> {
+		const now = this.now();
+		const [feed, rows] = await Promise.all([
+			this.options.feeds.get(agentId),
+			this.options.repository.agent(agentId),
+		]);
+		return {
+			listenUntil: feed && feed.listenUntil > now ? feed.listenUntil : null,
+			subscriptions: rows.filter((row) => row.expiresAt > now).length,
+		};
+	}
+
 	catchUp() {
 		if (this.closing || this.working.size) return;
 		void this.sweep().catch(() => {});

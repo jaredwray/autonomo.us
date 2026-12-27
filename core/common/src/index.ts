@@ -1,4 +1,11 @@
 export {
+	AGENT_NOTIFICATION_LIMITS,
+	type AgentNotification,
+	type AgentNotificationStatus,
+	type AgentNotifications,
+	type AgentWake,
+} from "./agent-notifications.js";
+export {
 	AGENT_TOKEN_PERMISSIONS,
 	AGENT_TOKEN_TTLS,
 	type AgentToken,
@@ -11,6 +18,7 @@ export {
 	type CreateAgentTokenRequest,
 	DEFAULT_AGENT_TOKEN_PERMISSIONS,
 	LOOP_AGENT_PERMISSIONS,
+	RECOMMENDED_AGENT_PERMISSIONS,
 	type RollAgentTokenRequest,
 	type UpdateAgentTokenRequest,
 } from "./agent-tokens.js";

@@ -784,7 +784,7 @@ describe("webhook delivery", () => {
 				"autonomo.us woke Scout with 4 updates:",
 				'- Jared rejected your proposal to update "Ada Lovelace" in the shared Synapse.',
 				'- Jared (person) created "Brand" in the shared Synapse.',
-				"- 2 more updates did not fit here; the board, your proposals, and Synapse show them.",
+				"- 2 more updates did not fit here. Call notifications_list for what concerns you; the board and Synapse show the rest.",
 				"",
 				"Call synapse_proposals to see each decision and its reason, and follow up on rejected ones.",
 				'Read a note above with synapse_read (space "shared" for the shared and global Synapse) before relying on what you remember of it.',

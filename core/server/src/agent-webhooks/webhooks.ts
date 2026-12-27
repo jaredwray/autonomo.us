@@ -79,13 +79,16 @@ export type WebhookAgent = {
 /**
  * An event for one agent, with the key that recognizes it when the same
  * thing is reported twice. `unless`: the key of a notice that says the same
- * and more. A webhook that queued that one is not sent this one too; an MCP
- * client, which subscribes to each event type apart, is offered both.
+ * and more. A webhook that queued that one is not sent this one too, and an
+ * inbox that holds it does not keep this one; an MCP client that subscribes
+ * to each event type apart is offered both. `addressed`: it went to the agent
+ * by name, not to every agent that follows such events.
  */
 export type AgentNotice = {
 	event: AgentWakeEvent;
 	key: string;
 	unless?: string;
+	addressed?: true;
 };
 /** The event to queue for an agent, or null to leave that agent alone. */
 export type AgentNoticeFor = (
@@ -107,9 +110,19 @@ export type AgentEventFeed = {
 	listeners(workspaceId: string | null): Promise<string[]>;
 };
 
+/** Where what is sent to an agent by name is kept until the agent reads it. */
+export type AgentNoticeInbox = {
+	record(
+		workspaceId: string,
+		agentId: string,
+		notice: AgentNotice,
+	): Promise<void>;
+};
+
 export type AgentWebhooksOptions = {
 	/** MCP Events, where the deployment offers them. */
 	feed?: AgentEventFeed;
+	inbox?: AgentNoticeInbox;
 	mayDeliverLoopAssignment?(
 		workspaceId: string,
 		agentId: string,
@@ -542,9 +555,9 @@ export class AgentWebhooks {
 		agentId: string,
 		notice: AgentNotice,
 	) {
-		// Each way of telling the agent is tried whatever becomes of the other;
-		// a failure of either is still the source's to retry.
-		const [queued, published] = await Promise.allSettled([
+		// Each way of telling the agent is tried whatever becomes of the others;
+		// a failure of any is still the source's to retry.
+		const results = await Promise.allSettled([
 			(async () => {
 				const [webhook] = await this.options.repository.active(workspaceId, [
 					agentId,
@@ -552,10 +565,14 @@ export class AgentWebhooks {
 				if (webhook && wants(webhook, agentWakeEventGroup(notice.event)))
 					await this.enqueue(webhook, notice);
 			})(),
-			this.options.feed?.publish(workspaceId, agentId, notice),
+			this.options.feed?.publish(workspaceId, agentId, {
+				...notice,
+				addressed: true,
+			}),
+			this.options.inbox?.record(workspaceId, agentId, notice),
 		]);
-		if (queued.status === "rejected") throw queued.reason;
-		if (published.status === "rejected") throw published.reason;
+		for (const result of results)
+			if (result.status === "rejected") throw result.reason;
 	}
 
 	/**
@@ -660,9 +677,10 @@ export class AgentWebhooks {
 	}
 
 	/**
-	 * Queues an event for each of these agents whose webhook is active and
-	 * chose the event's group. Everything in the app that is not a message or
-	 * a proposal decision reports through here or `broadcast`.
+	 * Tells each of these agents of an event: it is kept in the agent's inbox,
+	 * and queued for its webhook when that is active and chose the event's
+	 * group. Everything in the app that is not a message or a proposal
+	 * decision reports through here or `broadcast`.
 	 */
 	async notify(
 		workspaceId: string,
@@ -671,17 +689,54 @@ export class AgentWebhooks {
 	): Promise<void> {
 		const ids = [...new Set(agentIds)];
 		if (!ids.length) return;
+		// One notice for each agent, so its id is the same wherever it is told.
+		const made = new Map<string, Promise<AgentNotice | null>>();
+		const once: AgentNoticeFor = (agentId) => {
+			const known = made.get(agentId);
+			if (known) return known;
+			const making = (async (): Promise<AgentNotice | null> => {
+				const own = await notice(agentId);
+				return own && { ...own, addressed: true };
+			})();
+			made.set(agentId, making);
+			return making;
+		};
 		await Promise.all([
 			this.options.repository
 				.active(workspaceId, ids)
-				.then((webhooks) => this.queueFor(webhooks, notice)),
-			this.feedFor(workspaceId, ids, notice),
+				.then((webhooks) => this.queueFor(webhooks, once)),
+			this.feedFor(workspaceId, ids, once),
+			this.keepFor(workspaceId, ids, once),
 		]);
+	}
+
+	/** One agent's trouble never keeps the event from the others, or a webhook. */
+	private async keepFor(
+		workspaceId: string,
+		agentIds: readonly string[],
+		notice: AgentNoticeFor,
+	): Promise<void> {
+		const { inbox } = this.options;
+		if (!inbox) return;
+		await Promise.all(
+			agentIds.map(async (agentId) => {
+				try {
+					const made = await notice(agentId);
+					if (made) await inbox.record(workspaceId, agentId, made);
+				} catch (error) {
+					this.options.log?.("An agent notification could not be kept.", {
+						error,
+						agentId,
+					});
+				}
+			}),
+		);
 	}
 
 	/**
 	 * Queues an event for every agent whose webhook chose `group`: those of
-	 * one workspace, or of every workspace when `workspaceId` is null.
+	 * one workspace, or of every workspace when `workspaceId` is null. No
+	 * inbox keeps it: it concerns no agent by name.
 	 */
 	async broadcast(
 		workspaceId: string | null,

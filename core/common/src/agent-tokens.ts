@@ -59,6 +59,17 @@ export const BOARD_AGENT_PERMISSIONS = [
 export type AgentTokenPermission = keyof typeof AGENT_TOKEN_PERMISSIONS;
 export const DEFAULT_AGENT_TOKEN_PERMISSIONS: readonly AgentTokenPermission[] =
 	[];
+/**
+ * What an agent needs to be given cards, and to hear of them and of the
+ * threads it is in. The dashboard selects them for a new agent; the API
+ * gives a new agent no grants unless the request names them.
+ */
+export const RECOMMENDED_AGENT_PERMISSIONS = [
+	"mcp:read",
+	"mcp:call",
+	"board:act",
+	"board:talk",
+] as const satisfies readonly AgentTokenPermission[];
 export type AgentToken = ApiToken<AgentTokenPermission>;
 export type AgentTokenTtl = ApiTokenTtl;
 export type AgentTokenAction = ApiTokenAction;

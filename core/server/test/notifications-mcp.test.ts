@@ -1,0 +1,310 @@
+import type {
+	AgentNotificationStatus,
+	AgentNotifications,
+	AgentWakePayload,
+	AgentWebhookSecret,
+	BoardCard,
+	BoardThread,
+} from "@autonomo.us/common";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	type CreateServerOptions,
+	settleBackgroundWork,
+} from "../src/server.js";
+import { startChannels } from "./channel-helpers.js";
+import { callbackReceiver } from "./mcp-events-helpers.js";
+
+const cleanups: Array<() => Promise<unknown>> = [];
+afterEach(async () => {
+	for (const close of cleanups.splice(0)) await close();
+});
+
+const CALLER = ["mcp:read", "mcp:call"];
+const WORKER = [...CALLER, "board:act", "board:talk"];
+
+/** A gateway with a board, and an agent that works cards and only calls tools. */
+async function start(options: Omit<CreateServerOptions, "config"> = {}) {
+	const hooks = callbackReceiver();
+	const gateway = await startChannels(
+		cleanups,
+		{},
+		{
+			agentWebhooks: {
+				transport: hooks.transport,
+				resolver: async () => [{ address: "8.8.8.8", family: 4 }],
+				timing: { gapMs: 20 },
+			},
+			...options,
+		},
+	);
+	const { ok, tool, origin, owner, workspaceId } = gateway;
+	const base = `/v1/${workspaceId}/board`;
+	const scout = await gateway.agent("Scout", WORKER);
+	const list = async (args: object = {}, secret = scout.secret) => {
+		await settleBackgroundWork(gateway.server);
+		return (await tool<AgentNotifications>(secret, "notifications_list", args))
+			.data;
+	};
+	/** What is unread, as `name about` lines. */
+	const told = async (args: object = {}, secret = scout.secret) =>
+		(await list(args, secret)).notifications.map(({ name, data }) => {
+			const about = data.threadId ?? data.cardId;
+			const what = data.changes ?? data.change;
+			return [name, about, what].flat().filter(Boolean).join(" ");
+		});
+	const card = (body: object = {}) =>
+		ok<BoardCard>(
+			"POST",
+			`${base}/cards`,
+			{
+				body: {
+					title: "Cut the trailer",
+					assignee: { kind: "agent", id: scout.id },
+					...body,
+				},
+			},
+			201,
+		);
+	const note = (id: string, text = "Mind the gap.") =>
+		ok<BoardCard>("POST", `${base}/cards/${id}/notes`, { body: { text } });
+	const openThread = (body: object) =>
+		ok<BoardThread>("POST", `${base}/threads`, { body }, 201);
+	const say = (id: string, text: string) =>
+		ok<BoardThread>("POST", `${base}/threads/${id}/messages`, {
+			body: { text },
+		});
+	const attach = async (id: string) => {
+		const response = await fetch(
+			`${origin}${base}/files?${new URLSearchParams({ name: "notes.txt", card: id })}`,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${owner.token}`,
+					"content-type": "application/octet-stream",
+				},
+				body: "Notes",
+			},
+		);
+		expect(response.status).toBe(201);
+	};
+	const hook = (agentId: string, body: object) =>
+		ok<AgentWebhookSecret>(
+			"POST",
+			`/v1/agents/${agentId}/webhook`,
+			{ body: { url: "https://hooks.example.com/secret-path", ...body } },
+			201,
+		);
+	/** Every event the receivers were sent. */
+	const posted = () =>
+		hooks.received.flatMap(
+			(post) => (post.body as unknown as AgentWakePayload).data.events,
+		);
+	const status = async (secret = scout.secret) =>
+		(await tool<AgentNotificationStatus>(secret, "notifications_status")).data;
+	return {
+		...gateway,
+		base,
+		scout,
+		list,
+		told,
+		card,
+		note,
+		openThread,
+		say,
+		attach,
+		hooks,
+		hook,
+		posted,
+		status,
+	};
+}
+
+describe("notifications_list", () => {
+	it("tells an agent that only calls tools of every change to its card", async () => {
+		const {
+			card,
+			note,
+			openThread,
+			attach,
+			told,
+			list,
+			ok,
+			tool,
+			base,
+			scout,
+		} = await start();
+		const made = await card();
+		// The assignment says it all: the change that made it is not told too.
+		expect(await told()).toEqual(["card.assigned B-1"]);
+
+		await ok("PATCH", `${base}/cards/B-1`, {
+			body: { expectedRevision: made.revision, title: "Cut the teaser" },
+		});
+		await note("B-1", "The secret plan.");
+		await attach("B-1");
+		await openThread({ subject: "Music", text: "Which track?", card: "B-1" });
+		// The agent's own doing is not news to it.
+		await tool(scout.secret, "board_note", { card: "B-9", text: "None" });
+
+		expect(await told()).toEqual([
+			"card.assigned B-1",
+			"card.changed B-1 edited",
+			"card.changed B-1 note",
+			"card.changed B-1 files",
+			"thread.changed T-1 opened",
+		]);
+		const { notifications, unread, hasMore } = await list({ card: "b-1" });
+		expect(notifications).toHaveLength(4);
+		expect({ unread, hasMore }).toEqual({ unread: 5, hasMore: false });
+		expect(notifications[2]).toMatchObject({
+			id: expect.stringMatching(/^evt_[0-9a-f]{40}$/),
+			read: false,
+			data: { title: "Cut the teaser", by: { name: "Founder" } },
+		});
+		// Where to look, never what was written.
+		expect(JSON.stringify(notifications)).not.toContain("secret plan");
+	});
+
+	it("keeps each notification until it is acknowledged, or its card or thread is read", async () => {
+		const { card, note, openThread, say, told, list, tool, scout } =
+			await start();
+		await card();
+		await openThread({ subject: "Music", text: "Which track?", card: "B-1" });
+		await note("B-1");
+		const first = await list({ limit: 2 });
+		expect(first).toMatchObject({ unread: 3, hasMore: true });
+		// An answer that is lost loses nothing.
+		expect(await list({ limit: 2 })).toEqual(first);
+
+		const rest = await told({ ack: [first.notifications[0].id, "unknown"] });
+		expect(rest).toEqual([
+			"thread.changed T-1 opened",
+			"card.changed B-1 note",
+		]);
+
+		// A read that shows a part of the thread leaves the rest to be told.
+		await say("T-1", "Or silence?");
+		await tool(scout.secret, "board_thread_read", { thread: "T-1", limit: 1 });
+		expect(await told()).toEqual([
+			"card.changed B-1 note",
+			"thread.changed T-1 message",
+		]);
+		await tool(scout.secret, "board_read", { card: "B-1" });
+		expect(await told()).toEqual(["thread.changed T-1 message"]);
+		await tool(scout.secret, "board_thread_read", { thread: "T-1" });
+		expect(await list()).toEqual({
+			notifications: [],
+			unread: 0,
+			hasMore: false,
+		});
+
+		const latest = await list({ unread: false, thread: "T-1" });
+		expect(latest.notifications).toHaveLength(0);
+		expect(await told({ unread: false, card: "B-1" })).toEqual([
+			"card.assigned B-1",
+			"card.changed B-1 note",
+		]);
+	});
+
+	it("leaves out what the agent may no longer hear, and what is not true any more", async () => {
+		const { card, note, openThread, told, list, ok, base, scout } =
+			await start();
+		await card();
+		await openThread({ subject: "Music", text: "Which track?", card: "B-1" });
+		await ok("PATCH", `/v1/agent-tokens/${scout.id}`, {
+			body: {
+				name: "Scout",
+				description: "",
+				permissions: [...CALLER, "board:act"],
+			},
+		});
+		expect(await told()).toEqual([
+			"card.assigned B-1",
+			"agent.permissions_changed",
+		]);
+
+		const noted = await note("B-1");
+		await ok("PATCH", `${base}/cards/B-1`, {
+			body: { expectedRevision: noted.revision, assignee: null },
+		});
+		expect(await told()).toEqual([
+			"agent.permissions_changed",
+			"card.changed B-1 unassigned",
+		]);
+		// What was left out does not come back, nor is it counted.
+		expect((await list()).unread).toBe(2);
+	});
+
+	it("holds what concerns the agent, not what happens on the whole board", async () => {
+		const { agent, card, note, told, hook, posted } = await start();
+		const reader = await agent("Reader", [...WORKER, "board:read"]);
+		await hook(reader.id, { events: ["board-changes"] });
+		await card();
+		await note("B-1");
+		expect(await told({}, reader.secret)).toEqual([]);
+		expect(await told()).toHaveLength(2);
+		// The webhook that follows the board heard of it all the same.
+		expect(posted().map((event) => event.type)).toContain("card.changed");
+	});
+
+	it("refuses an id that is not a card's or a thread's", async () => {
+		const { tool, scout } = await start();
+		expect(
+			await tool(scout.secret, "notifications_list", { card: "T-1" }),
+		).toMatchObject({ isError: true, text: expect.stringContaining("B-12") });
+	});
+});
+
+describe("notifications_status", () => {
+	it("says how the agent is woken, why it is not, and what to do", async () => {
+		const { status, ok, hook, agent, card, scout } = await start();
+		await card();
+		expect(await status()).toEqual({
+			wake: "none",
+			webhook: null,
+			events: {
+				offered: false,
+				listening: false,
+				listenUntil: null,
+				subscriptions: 0,
+			},
+			inbox: { unread: 1, oldestUnreadAt: expect.any(String) },
+			missingGrants: [],
+			advice: [expect.stringContaining("Nothing wakes you")],
+		});
+
+		await hook(scout.id, { events: ["board", "models"] });
+		const woken = await status();
+		expect(woken).toMatchObject({
+			wake: "webhook",
+			webhook: {
+				status: "active",
+				host: "hooks.example.com",
+				unheard: { models: ["models:chat"] },
+			},
+		});
+		expect(woken.advice).toEqual([
+			expect.stringContaining("Every change to its cards (card-changes)"),
+		]);
+
+		await ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
+			body: { enabled: false },
+		});
+		const paused = await status();
+		expect(paused).toMatchObject({
+			wake: "none",
+			webhook: { status: "paused" },
+		});
+		expect(paused.advice[0]).toContain("Your webhook is paused");
+		expect(JSON.stringify(paused)).not.toContain("secret-path");
+
+		const plain = await agent("Plain", CALLER);
+		expect(await status(plain.secret)).toMatchObject({
+			missingGrants: ["board:act", "board:talk"],
+			advice: [
+				expect.stringContaining("Board: Work cards (board:act)"),
+				expect.stringContaining("Nothing wakes you"),
+			],
+		});
+	});
+});
