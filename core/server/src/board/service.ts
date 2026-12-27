@@ -74,9 +74,13 @@ export type BoardThreadHooks = {
 	counts(
 		caller: BoardCaller & { readsAll: boolean },
 	): Promise<{ open: number; unread: number; perCard: Map<string, number> }>;
+	/** The agents in the open threads on a card. */
+	agentsIn(workspaceId: string, cardId: string): Promise<string[]>;
+	/** `agents`: those on the card before it was deleted, who are told. */
 	deleteByCard(
 		workspaceId: string,
-		card: { id: string; assignee: BoardMember | null },
+		cardId: string,
+		agents: readonly string[],
 		by: BoardActor,
 	): Promise<void>;
 };
@@ -501,23 +505,59 @@ export class BoardService {
 		const by = card.activity.at(-1)?.by;
 		// Nothing people see changed, as when an agent renews its hold.
 		if (!changes.size || !by) return;
-		await this.report(
-			card,
-			[...changes],
-			by,
-			`${card.revision}`,
+		await this.report(card, [...changes], by, `${card.revision}`, {
 			wakes,
-			was ?? undefined,
+			...(was ? { was } : {}),
+		});
+	}
+
+	/**
+	 * The agents on a card, who hear of every change to it and to its threads:
+	 * the one it is assigned to, and those in an open thread on it that may
+	 * read every card.
+	 */
+	private async onCard(
+		workspaceId: string,
+		card: { id: string; assignee: BoardMember | null },
+	): Promise<string[]> {
+		const holder = card.assignee?.kind === "agent" ? card.assignee.id : null;
+		const talking = (
+			(await this.threads?.agentsIn(workspaceId, card.id)) ?? []
+		).filter((id) => id !== holder);
+		const readers = await Promise.all(
+			talking.map(async (id) =>
+				(await this.directory.find(workspaceId, { kind: "agent", id }))?.canRead
+					? id
+					: null,
+			),
+		);
+		return [holder, ...readers].filter((id): id is string => id !== null);
+	}
+
+	/**
+	 * `onCard` for a report of a change that is saved: when the threads cannot
+	 * be read, the agent that has the card is still told.
+	 */
+	private audience(card: StoredCard): Promise<string[]> {
+		return this.onCard(card.workspaceId, card).catch(() =>
+			card.assignee?.kind === "agent" ? [card.assignee.id] : [],
 		);
 	}
 
+	/**
+	 * Tells the agents on the card of a change to it. `agents`: who they are,
+	 * for a card whose threads are gone.
+	 */
 	private async report(
 		card: StoredCard,
 		changes: AgentWakeCardChange[],
 		by: BoardActor,
 		keyed: string,
-		wakes: Wake[] = [],
-		was?: Before,
+		{
+			wakes = [],
+			was,
+			agents,
+		}: { wakes?: Wake[]; was?: Before; agents?: readonly string[] } = {},
 	) {
 		const { changed } = this.options;
 		if (!changed) return;
@@ -531,20 +571,24 @@ export class BoardService {
 			changes,
 			by,
 		};
+		// The agent that had the card hears that it lost it, and nothing that
+		// changed with that: it may not be able to read the card any more.
+		const lost =
+			was?.assignee?.kind === "agent" && !same(was.assignee, card.assignee)
+				? was.assignee.id
+				: null;
 		const own: Array<BoardChange["own"][number]> = [];
-		if (card.assignee?.kind === "agent") {
-			const { id } = card.assignee;
-			const wake = wakes.find((each) => each.agentId === id);
+		for (const agentId of agents ?? (await this.audience(card))) {
+			if (agentId === lost) continue;
+			const wake = wakes.find((each) => each.agentId === agentId);
 			own.push({
-				agentId: id,
+				agentId,
 				...(wake ? { asked: this.wakeKey(card, wake.type) } : {}),
 			});
 		}
-		// The agent that had the card hears that it lost it, and nothing that
-		// changed with that: it may not be able to read the card any more.
-		if (was?.assignee?.kind === "agent" && !same(was.assignee, card.assignee))
+		if (was && lost)
 			own.push({
-				agentId: was.assignee.id,
+				agentId: lost,
 				event: { ...event, title: was.title, changes: ["unassigned"] },
 			});
 		await changed(card.workspaceId, {
@@ -1645,6 +1689,7 @@ export class BoardService {
 					});
 				if (await this.repository.insert(fresh)) {
 					await this.tell(fresh, this.loopWakes(null, fresh, state), null);
+					await this.loopRunChanged(fresh, state);
 					return;
 				}
 				// Another gateway made it first: change that one.
@@ -1690,10 +1735,35 @@ export class BoardService {
 					this.loopWakes(before, card, state),
 					beforeOf(before),
 				);
+				if (before.loop?.status !== state.loop.status)
+					await this.loopRunChanged(card, state);
 				return;
 			}
 		}
 		throw conflict();
+	}
+
+	/**
+	 * A loop run started or ended: tells the agents on the card the run is
+	 * about, which the run itself does not change. A work id that is not a
+	 * card's is the common case, and a failure does not fail the run.
+	 */
+	private async loopRunChanged(
+		{ workspaceId, id }: StoredCard,
+		{ loop, actor }: LoopCardState,
+	): Promise<void> {
+		const number = boardCardNumber(loop.workId);
+		if (number === null || loop.workId === id) return;
+		const work = await this.repository
+			.get(workspaceId, number)
+			.catch(() => null);
+		if (!work) return;
+		await this.report(
+			{ ...work, updatedAt: iso(this.now()) },
+			["loop"],
+			actor,
+			`loop:${loop.runId}:${loop.status}`,
+		);
 	}
 
 	/** A loop step that became ready for an agent wakes it with card.assigned. */
@@ -1736,14 +1806,17 @@ export class BoardService {
 				"The person who created a card, or a workspace admin, deletes it.",
 				403,
 			);
+		// Read first: the threads that say who is on the card go with it.
+		const agents = await this.audience(card);
 		if (!(await this.repository.delete(workspaceId, card.number)))
 			throw notFound();
-		await this.threads?.deleteByCard(workspaceId, card, actor);
+		await this.threads?.deleteByCard(workspaceId, card.id, agents, actor);
 		await this.report(
 			{ ...card, updatedAt: iso(this.now()) },
 			["deleted"],
 			actor,
 			"deleted",
+			{ agents },
 		);
 	}
 
@@ -1772,15 +1845,12 @@ export class BoardService {
 		);
 	}
 
-	/** Who has a card, or null for a card nobody has or that is not there. */
-	async assigneeOf(
-		workspaceId: string,
-		id: string,
-	): Promise<BoardMember | null> {
+	/** The agents on a card (see `onCard`); none for a card that is not there. */
+	async agentsOn(workspaceId: string, id: string): Promise<string[]> {
 		const number = boardCardNumber(id);
 		const card =
 			number === null ? null : await this.repository.get(workspaceId, number);
-		return card?.assignee ?? null;
+		return card ? this.onCard(workspaceId, card) : [];
 	}
 
 	/** Whether a queued notice still says something true when it is sent. */
@@ -1798,7 +1868,8 @@ export class BoardService {
 			if (!card) return false;
 			// Whoever follows the whole board may read any card.
 			if (event.scope === "board") return true;
-			return event.changes.includes("unassigned") ? !own : own;
+			if (event.changes.includes("unassigned")) return !own;
+			return own || (await this.onCard(workspaceId, card)).includes(agentId);
 		}
 		if (!card || !own) return false;
 		if (event.type === "card.answered")

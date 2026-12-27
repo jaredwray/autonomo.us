@@ -945,7 +945,7 @@ describe("webhook delivery", () => {
 			'- Jared (person) assigned you card B-12, "Cut the trailer".',
 			'- Jared (person) answered your question on card B-12, "Cut the trailer".',
 			'- Jared (person) sent card B-12, "Cut the trailer", back to To do.',
-			'- Jared (person) changed your card B-12, "Cut the trailer": moved to In review, new note.',
+			'- Jared (person) changed a card you are on, B-12, "Cut the trailer": moved to In review, new note.',
 			'- Jared (person) changed card B-13, "Old idea": deleted.',
 			"- Decision case case-1 is assigned to you.",
 			"- Decision case case-1 received outcome out-1.",

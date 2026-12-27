@@ -56,7 +56,7 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 	"card-changes": {
 		area: "workspace",
 		label: "Every change to its cards",
-		hint: "Someone else changes a card assigned to this agent in any way: its text, column, assignee, notes, decisions, pull request, diff, or files, or deletes it. Only an agent with the Board: Work cards grant is woken.",
+		hint: "Someone else changes a card this agent is on in any way: its text, column, assignee, notes, decisions, loop runs, pull request, diff, or files, or deletes it. The agent is on a card when it is assigned to it, or when it is in an open thread on it and has the Board: Read grant. Only an agent with the Board: Work cards grant is woken.",
 		types: ["card.changed"],
 		grants: [...MCP_GRANTS, "board:act"],
 	},
@@ -70,7 +70,7 @@ export const AGENT_WEBHOOK_EVENT_GROUPS = {
 	"thread-changes": {
 		area: "workspace",
 		label: "Every change to its threads",
-		hint: "Someone else writes in, resolves, or reopens a board thread this agent is in, or one on a card assigned to it, with or without a mention. Only an agent with the Board: Talk in threads grant is woken.",
+		hint: "Someone else writes in, resolves, or reopens a board thread this agent is in, or one on a card it is on, with or without a mention. Only an agent with the Board: Talk in threads grant is woken.",
 		types: ["thread.changed"],
 		grants: [...MCP_GRANTS, "board:talk"],
 	},
@@ -654,15 +654,22 @@ export type AgentWakeActor = SynapseActor;
 export type AgentWakeSpace = "shared" | "global" | "agent";
 
 /**
- * Why an agent is told of a change on the board. `own`: the card is assigned
- * to it, or it is in the thread. `board`: it follows the whole board.
+ * Why an agent is told of a change on the board. `own`: it is on the card, or
+ * in the thread. An agent is on a card that is assigned to it, and on one with
+ * an open thread it is in when it may read every card. `board`: it follows the
+ * whole board.
  */
 export type AgentWakeScope = "own" | "board";
 /**
- * What was done to a card: the entries its activity gained, its deletion, or
- * `files`, when someone put a file on the card or removed one from it.
+ * What was done to a card: the entries its activity gained, its deletion,
+ * `files`, when someone put a file on the card or removed one from it, or
+ * `loop`, when a loop run about the card started or ended.
  */
-export type AgentWakeCardChange = BoardActivity["type"] | "deleted" | "files";
+export type AgentWakeCardChange =
+	| BoardActivity["type"]
+	| "deleted"
+	| "files"
+	| "loop";
 /** What was done to a thread. `continued`: a person let agents post again. */
 export type AgentWakeThreadChange =
 	| "opened"

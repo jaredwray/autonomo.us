@@ -302,6 +302,12 @@ export type BoardAssignee = BoardMember & {
 	 * person.
 	 */
 	canTalk: boolean;
+	/**
+	 * False for an agent that lacks the grants to read every card (`mcp:read`,
+	 * `mcp:call`, and `board:read`): it reads only the cards assigned to it.
+	 * Always true for a person.
+	 */
+	canRead: boolean;
 };
 export type BoardAssignees = { assignees: BoardAssignee[] };
 

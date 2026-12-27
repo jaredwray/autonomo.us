@@ -413,7 +413,7 @@ export function boardToolSet(
 						{
 							name: "board_inbox",
 							description:
-								"List the open threads you are in that have messages you have not read, mentions first. Requires board:talk.",
+								"List the open threads that have messages you have not read, among those you are in and those on the cards assigned to you, mentions first. Requires board:talk.",
 							inputSchema: schema({}),
 						},
 						{
@@ -568,12 +568,10 @@ export function boardToolSet(
 					requireGrant(agent, threads ? "board:talk" : "board:read");
 				const { assignees } = await service.assignees(caller(agent));
 				return {
-					assignees: assignees.map(({ kind, id, name, canAct, canTalk }) => ({
+					assignees: assignees.map(({ kind, id, ...rest }) => ({
 						assignee: `${kind}:${id}`,
 						kind,
-						name,
-						canAct,
-						canTalk,
+						...rest,
 					})),
 				};
 			},

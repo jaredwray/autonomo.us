@@ -113,6 +113,11 @@ function agentTurns(thread: Pick<StoredThread, "messages" | "continuedSeq">) {
 	return turns;
 }
 
+const agentsOf = (thread: Pick<StoredThreadSummary, "participants">) =>
+	thread.participants
+		.filter((member) => member.kind === "agent")
+		.map((member) => member.id);
+
 /** Works out what a list shows from the messages, before a save. */
 function settle(thread: StoredThread) {
 	const last = thread.messages.at(-1) ?? null;
@@ -134,7 +139,7 @@ export class BoardThreadsService {
 		private readonly repository: BoardThreadRepository,
 		private readonly board: Pick<
 			BoardService,
-			"read" | "assignments" | "assigneeOf"
+			"read" | "assignments" | "agentsOn"
 		>,
 		private readonly directory: BoardDirectory,
 		private readonly options: BoardThreadsOptions = {},
@@ -338,30 +343,28 @@ export class BoardThreadsService {
 	}
 
 	/**
-	 * Reports a change to the agents in the thread and the one that has its
-	 * card, mentioned or not, and to those that follow the whole board.
+	 * Reports a change to the agents in the thread and those on its card,
+	 * mentioned or not, and to those that follow the whole board.
 	 * `mentions`: whom the change mentioned, who were told of that already.
-	 * `assignee`: who had the card, for a card that is not there to ask.
+	 * `onCard`: the agents on the card, for a card that is not there to ask.
 	 */
 	private async report(
 		thread: StoredThreadSummary,
 		change: AgentWakeThreadChange,
 		by: BoardActor,
 		mentions: BoardMember[] = [],
-		assignee?: BoardMember | null,
+		onCard?: readonly string[],
 	) {
 		const { changed } = this.options;
 		if (!changed) return;
 		const { workspaceId, number, cardId } = thread;
-		const holder =
-			assignee === undefined && cardId
-				? await this.board.assigneeOf(workspaceId, cardId).catch(() => null)
-				: assignee;
-		const agents = new Set(
-			[...thread.participants, ...(holder ? [holder] : [])]
-				.filter((member) => member.kind === "agent")
-				.map((member) => member.id),
-		);
+		const agents = new Set([
+			...agentsOf(thread),
+			...(onCard ??
+				(cardId
+					? await this.board.agentsOn(workspaceId, cardId).catch(() => [])
+					: [])),
+		]);
 		await changed(workspaceId, {
 			key: `thread:changed:${workspaceId}:${number}:${change === "deleted" ? change : thread.revision}`,
 			event: {
@@ -456,15 +459,22 @@ export class BoardThreadsService {
 		};
 	}
 
-	/** Open threads with messages the caller has not read: mentions first. */
+	/**
+	 * Open threads with messages the caller has not read, among those it is in
+	 * and those on the cards assigned to it: mentions first.
+	 */
 	async inbox(caller: ThreadCaller): Promise<BoardThreads> {
-		const threads = await this.repository.list(caller.workspaceId, {
-			status: "open",
-			participant: actorKey(caller.actor),
-		});
-		const shown = (await this.present(caller, threads)).filter(
-			(thread) => thread.unread > 0,
-		);
+		const [open, { cards }] = await Promise.all([
+			this.repository.list(caller.workspaceId, { status: "open" }, null),
+			this.board.assignments(caller),
+		]);
+		const own = new Set(cards.map((card) => card.id));
+		const shown = (
+			await this.present(
+				caller,
+				open.filter((thread) => this.sees(caller, thread, own)),
+			)
+		).filter((thread) => thread.unread > 0);
 		shown.sort(
 			(a, b) =>
 				Number(b.mentioned) - Number(a.mentioned) ||
@@ -860,29 +870,35 @@ export class BoardThreadsService {
 
 	/**
 	 * Deletes a card's threads, and the files on the card and in them, with the
-	 * card, which `by` deleted. Tells the agents it concerns of each thread.
+	 * card, which `by` deleted. Tells the agents it concerns of each thread:
+	 * those in it, and `agents`, who were on the card.
 	 */
 	async deleteByCard(
 		workspaceId: string,
-		card: { id: string; assignee: BoardMember | null },
+		cardId: string,
+		agents: readonly string[],
 		by: BoardActor,
 	) {
 		// Only who is told depends on this: the threads go either way.
 		const threads = await this.repository
-			.list(workspaceId, { cardId: card.id }, null)
+			.list(workspaceId, { cardId }, null)
 			.catch(() => []);
-		await this.drop(workspaceId, card.id);
+		await this.drop(workspaceId, cardId);
 		const updatedAt = iso(this.now());
 		// One at a time: each report changes the queues of the same webhooks, and
 		// many at once would give up on some of them.
 		for (const thread of threads)
-			await this.report(
-				{ ...thread, updatedAt },
-				"deleted",
-				by,
-				[],
-				card.assignee,
-			);
+			await this.report({ ...thread, updatedAt }, "deleted", by, [], agents);
+	}
+
+	/** The agents in the open threads on a card. */
+	async agentsIn(workspaceId: string, cardId: string): Promise<string[]> {
+		const threads = await this.repository.list(
+			workspaceId,
+			{ status: "open", cardId },
+			null,
+		);
+		return [...new Set(threads.flatMap(agentsOf))];
 	}
 
 	/** Deletes a card's threads, and the files on the card and in them. */
@@ -914,7 +930,9 @@ export class BoardThreadsService {
 				!inThread &&
 				!(
 					thread.cardId &&
-					same(await this.board.assigneeOf(workspaceId, thread.cardId), agent)
+					(await this.board.agentsOn(workspaceId, thread.cardId)).includes(
+						agentId,
+					)
 				)
 			)
 				return false;

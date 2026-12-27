@@ -730,7 +730,12 @@ describe("decisions on a board card", () => {
 		const scout = { kind: "agent" as const, id: "a1", name: "Scout" };
 		const founder = { kind: "user" as const, id: "u1", name: "Founder" };
 		const service = new BoardService(new MemoryBoardRepository(), {
-			find: async () => ({ ...scout, canAct: true, canTalk: true }),
+			find: async () => ({
+				...scout,
+				canAct: true,
+				canTalk: true,
+				canRead: true,
+			}),
 			list: async () => [],
 		});
 		const workspaceId = "w1";

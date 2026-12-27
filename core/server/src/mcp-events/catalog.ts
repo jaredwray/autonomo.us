@@ -77,11 +77,11 @@ const scope = {
 	type: "string",
 	enum: ["own", "board"],
 	description:
-		"own: the card is assigned to this agent, or it is in the thread. board: it reads the whole board.",
+		"own: this agent is on the card (it is assigned to it, or it is in an open thread on it and reads the whole board), or it is in the thread. board: it reads the whole board.",
 };
 const scopeFilter = {
 	scope: filter(
-		"own: only cards assigned to this agent, or threads it is in. board: only the rest of the board, for an agent that reads all of it.",
+		"own: only cards this agent is on, and the threads it is in or that are on those cards. board: only the rest of the board, for an agent that reads all of it.",
 		["own", "board"],
 	),
 };
@@ -155,7 +155,7 @@ const TYPES: Record<
 	},
 	"card.changed": {
 		description:
-			"Someone else changed a card assigned to this agent or, for an agent that reads the whole board, any card. It carries no note or brief: read the card with board_read.",
+			"Someone else changed a card this agent is on or, for an agent that reads the whole board, any card. A card is one it is on when it is assigned to it, or when it is in an open thread on it and reads the whole board. It carries no note or brief: read the card with board_read.",
 		filters: { ...cardFilter, ...scopeFilter },
 		payload: payload({
 			scope,
@@ -163,7 +163,12 @@ const TYPES: Record<
 			title: string,
 			column: string,
 			revision: { type: "integer" },
-			changes: { type: "array", items: string },
+			changes: {
+				type: "array",
+				items: string,
+				description:
+					"What was done: the entries the card's activity gained, files, loop (a loop run about the card started or ended), or deleted.",
+			},
 			by: actor,
 		}),
 	},
@@ -181,7 +186,7 @@ const TYPES: Record<
 	},
 	"thread.changed": {
 		description:
-			"Someone else wrote in, resolved, reopened, or deleted a thread this agent is in or that is on its card or, for an agent that reads the whole board, any thread. It carries no message text: read the thread with board_thread_read.",
+			"Someone else wrote in, resolved, reopened, or deleted a thread this agent is in or that is on a card it is on or, for an agent that reads the whole board, any thread. It carries no message text: read the thread with board_thread_read.",
 		filters: {
 			threadId: filter("Only this thread, such as T-7."),
 			cardId: filter("Only threads on this card, such as B-12."),

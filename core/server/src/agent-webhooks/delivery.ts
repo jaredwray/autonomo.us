@@ -130,7 +130,9 @@ const cardChange = (
 		created: "created",
 		edited: "edited",
 		assigned: "assigned",
-		unassigned: event.scope === "own" ? "no longer yours" : "unassigned",
+		// Also told to an agent in a thread on the card, which never had it.
+		unassigned:
+			event.scope === "own" ? "no longer assigned to who had it" : "unassigned",
 		claimed: "claimed",
 		moved: `moved to ${BOARD_COLUMNS[event.column]}`,
 		note: "new note",
@@ -141,6 +143,7 @@ const cardChange = (
 		linked: "pull request link changed",
 		diff: "diff changed",
 		files: "files changed",
+		loop: "a loop run about it started or ended",
 		deleted: "deleted",
 	})[change];
 
@@ -179,7 +182,7 @@ export function eventLine(event: AgentWakeEvent): string {
 		case "card.returned":
 			return `${who(event.by)} sent card ${line(event.cardId)}, "${line(event.title)}", back to ${BOARD_COLUMNS[event.column]}.`;
 		case "card.changed":
-			return `${who(event.by)} changed ${event.scope === "own" ? "your card" : "card"} ${line(event.cardId)}, "${line(event.title)}": ${event.changes.map((change) => cardChange(change, event)).join(", ")}.`;
+			return `${who(event.by)} changed ${event.scope === "own" && !event.changes.includes("unassigned") ? "a card you are on, " : "card "}${line(event.cardId)}, "${line(event.title)}": ${event.changes.map((change) => cardChange(change, event)).join(", ")}.`;
 		case "thread.changed":
 			return `${who(event.by)} ${THREAD_CHANGE[event.change]} thread ${line(event.threadId)}, "${line(event.subject)}"${event.cardId ? ` on card ${line(event.cardId)}` : ""}.`;
 		case "thread.mentioned":
