@@ -22,7 +22,7 @@ import type { BoardChange } from "../agent-webhooks/app-events.js";
 import type { AgentNotice } from "../agent-webhooks/webhooks.js";
 import { ServiceError } from "../service-error.js";
 import type { BoardDirectory } from "./directory.js";
-import type { BoardCaller, BoardService } from "./service.js";
+import type { AgentOnCard, BoardCaller, BoardService } from "./service.js";
 import {
 	actorKey,
 	type BoardThreadRepository,
@@ -139,7 +139,7 @@ export class BoardThreadsService {
 		private readonly repository: BoardThreadRepository,
 		private readonly board: Pick<
 			BoardService,
-			"read" | "assignments" | "agentsOn"
+			"read" | "assignments" | "agentsOn" | "readsEveryCard"
 		>,
 		private readonly directory: BoardDirectory,
 		private readonly options: BoardThreadsOptions = {},
@@ -353,32 +353,37 @@ export class BoardThreadsService {
 		change: AgentWakeThreadChange,
 		by: BoardActor,
 		mentions: BoardMember[] = [],
-		onCard?: readonly string[],
+		onCard?: readonly AgentOnCard[],
 	) {
 		const { changed } = this.options;
 		if (!changed) return;
 		const { workspaceId, number, cardId } = thread;
-		const agents = new Set([
-			...agentsOf(thread),
-			...(onCard ??
+		const inThread = agentsOf(thread);
+		const agents = [
+			...inThread.map((agentId) => ({ agentId, reader: false })),
+			...(
+				onCard ??
 				(cardId
 					? await this.board.agentsOn(workspaceId, cardId).catch(() => [])
-					: [])),
-		]);
+					: [])
+			).filter(({ agentId }) => !inThread.includes(agentId)),
+		];
+		const event = {
+			type: "thread.changed" as const,
+			at: thread.updatedAt,
+			threadId: thread.id,
+			cardId,
+			subject: thread.subject,
+			change,
+			seq: thread.messageCount,
+			by,
+		};
 		await changed(workspaceId, {
 			key: `thread:changed:${workspaceId}:${number}:${change === "deleted" ? change : thread.revision}`,
-			event: {
-				type: "thread.changed",
-				at: thread.updatedAt,
-				threadId: thread.id,
-				cardId,
-				subject: thread.subject,
-				change,
-				seq: thread.messageCount,
-				by,
-			},
-			own: [...agents].map((agentId) => ({
+			event,
+			own: agents.map(({ agentId, reader }) => ({
 				agentId,
+				...(reader ? { event: { ...event, reader } } : {}),
 				...(mentions.some((m) => m.kind === "agent" && m.id === agentId)
 					? { asked: this.mentionKey(thread, thread.messageCount, agentId) }
 					: {}),
@@ -876,7 +881,7 @@ export class BoardThreadsService {
 	async deleteByCard(
 		workspaceId: string,
 		cardId: string,
-		agents: readonly string[],
+		agents: readonly AgentOnCard[],
 		by: BoardActor,
 	) {
 		// Only who is told depends on this: the threads go either way.
@@ -918,7 +923,12 @@ export class BoardThreadsService {
 			number === null ? null : await this.repository.get(workspaceId, number);
 		const agent = { kind: "agent", id: agentId };
 		if (event.type === "thread.changed" && event.change === "deleted")
-			return !thread;
+			return (
+				!thread &&
+				// Nothing is left to say that it was on the card but its grant.
+				(!event.reader ||
+					(await this.board.readsEveryCard(workspaceId, agentId)))
+			);
 		if (!thread) return false;
 		const inThread = thread.participants.some((p) => same(p, agent));
 		if (event.type === "thread.mentioned") {
@@ -930,8 +940,8 @@ export class BoardThreadsService {
 				!inThread &&
 				!(
 					thread.cardId &&
-					(await this.board.agentsOn(workspaceId, thread.cardId)).includes(
-						agentId,
+					(await this.board.agentsOn(workspaceId, thread.cardId)).some(
+						(each) => each.agentId === agentId,
 					)
 				)
 			)

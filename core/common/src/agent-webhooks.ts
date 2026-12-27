@@ -745,6 +745,11 @@ export type AgentWakeEvent =
 			type: "card.changed";
 			at: string;
 			scope: AgentWakeScope;
+			/**
+			 * The agent is only on the card through a thread, and hears of this
+			 * because it may read every card.
+			 */
+			reader?: true;
 			cardId: string;
 			title: string;
 			column: BoardColumn;
@@ -758,6 +763,11 @@ export type AgentWakeEvent =
 			type: "thread.changed";
 			at: string;
 			scope: AgentWakeScope;
+			/**
+			 * The agent is not in the thread, and hears of this because it is on
+			 * the thread's card as a reader (see `card.changed`).
+			 */
+			reader?: true;
 			threadId: string;
 			cardId: string | null;
 			subject: string;

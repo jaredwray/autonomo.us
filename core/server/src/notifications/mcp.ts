@@ -68,7 +68,7 @@ export function notificationsToolSet(
 			{
 				name: "notifications_list",
 				description:
-					"List what happened that concerns you and that you did not read, oldest first: changes to the cards you are on and the threads you are in, decisions, and proposals. Each notification says what happened and where, never the content: read the card with board_read or the thread with board_thread_read. A read of a card marks its notifications as read, and so does a read of a thread to its end. Give the ids of the others in ack on your next call. Pass unread false for the latest notifications, read or not.",
+					"List what happened that concerns you and that you did not read, oldest first: changes to the cards you are on and the threads you are in, decisions, and proposals. Each notification says what happened and where, never the content: read the card with board_read or the thread with board_thread_read. A read of a card marks its notifications as read, and so does a read of a thread to its end. Give the ids of the others in ack on your next call. Pass unread false for the latest notifications, read or not. A notification that is not true any more is left out, such as a message that you read since.",
 				inputSchema: schema({
 					ack: {
 						type: "array",

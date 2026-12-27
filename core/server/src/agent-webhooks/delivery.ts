@@ -130,9 +130,9 @@ const cardChange = (
 		created: "created",
 		edited: "edited",
 		assigned: "assigned",
-		// Also told to an agent in a thread on the card, which never had it.
+		// A reader never had it.
 		unassigned:
-			event.scope === "own" ? "no longer assigned to who had it" : "unassigned",
+			event.scope === "own" && !event.reader ? "no longer yours" : "unassigned",
 		claimed: "claimed",
 		moved: `moved to ${BOARD_COLUMNS[event.column]}`,
 		note: "new note",

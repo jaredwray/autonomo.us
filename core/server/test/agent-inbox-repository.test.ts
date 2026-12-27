@@ -4,6 +4,7 @@ import { MongoClient } from "mongodb";
 import { afterAll, describe, expect, it } from "vitest";
 import {
 	type InboxItem,
+	type InboxQuery,
 	type InboxRepository,
 	MemoryInboxRepository,
 	MongoInboxRepository,
@@ -77,11 +78,11 @@ describe.each(contracts)("%s agent inbox repository", (_name, make) => {
 			expect(await repository.insert(each)).toBe(true);
 		const other = item("e1", card("B-1"), 1, randomUUID());
 		await repository.insert(other);
-		const ids = async (query: Partial<{ unread: boolean; limit: number }>) =>
+		const ids = async (query: Partial<InboxQuery>) =>
 			(
 				await repository.list(agentId, { unread: true, limit: 10, ...query })
 			).map((found) => found.eventId);
-		return { repository, agentId, first, other, ids };
+		return { repository, agentId, first, second, item, other, ids };
 	};
 
 	it("keeps an event once, and lists what is unread oldest first", async () => {
@@ -103,6 +104,14 @@ describe.each(contracts)("%s agent inbox repository", (_name, make) => {
 		});
 		expect(await repository.has(agentId, "e3")).toBe(true);
 		expect(await repository.has(other.agentId, "e3")).toBe(false);
+	});
+
+	it("goes on after an item, in either order, through items of one time", async () => {
+		const { repository, second, item, ids } = await filled();
+		await repository.insert(item("e2b", card("B-1"), 2));
+
+		expect(await ids({ after: second })).toEqual(["e2b", "e3"]);
+		expect(await ids({ after: second, unread: false })).toEqual(["e1"]);
 	});
 
 	it("marks as read by id, card, thread, and time, for one agent", async () => {

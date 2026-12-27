@@ -264,6 +264,71 @@ describe("notifications_list", () => {
 		]);
 	});
 
+	it("tells an agent on a card through a thread nothing more once it may not read the card", async () => {
+		const { agent, card, openThread, told, ok, base, scout } = await start();
+		const reader = await agent("Reader", [...WORKER, "board:read"]);
+		const through = async (id: string, subject: string) =>
+			openThread({
+				subject,
+				text: "See this.",
+				card: id,
+				mention: [{ kind: "agent", id: reader.id }],
+			});
+		await card();
+		await through("B-1", "Look");
+		await ok("PATCH", `${base}/cards/B-1`, {
+			body: { expectedRevision: 1, title: "Not for Reader", assignee: null },
+		});
+		await card({ title: "Gone soon" });
+		await through("B-2", "Look here");
+		await openThread({ subject: "Aside", text: "Not this.", card: "B-2" });
+		await ok("DELETE", `${base}/cards/B-2`, {}, 204);
+		// The inbox keeps each of these for an agent that can still read them.
+		const changes = [
+			"card.changed B-1 edited unassigned",
+			"thread.changed T-2 deleted",
+			"thread.changed T-3 deleted",
+			"card.changed B-2 deleted",
+		];
+		const latest = await told({ unread: false }, reader.secret);
+		expect(latest.filter((line) => changes.includes(line)).sort()).toEqual(
+			[...changes].sort(),
+		);
+
+		await ok("PATCH", `/v1/agent-tokens/${reader.id}`, {
+			body: { name: "Reader", description: "", permissions: WORKER },
+		});
+		// Left are the threads that it was in. The rest was on cards it only read.
+		expect(
+			(await told({ unread: false }, reader.secret)).filter((line) =>
+				changes.includes(line),
+			),
+		).toEqual(["thread.changed T-2 deleted"]);
+		// The agent that had the cards needs no board:read to hear the same.
+		expect(await told({}, scout.secret)).toEqual(
+			expect.arrayContaining([
+				"card.changed B-1 unassigned",
+				"thread.changed T-3 deleted",
+				"card.changed B-2 deleted",
+			]),
+		);
+	});
+
+	it("looks past any number of latest notices that no longer hold", async () => {
+		const { card, openThread, say, told, list, tool, scout } = await start();
+		await card();
+		await openThread({ subject: "Music", text: "Which track?", card: "B-1" });
+		for (let n = 0; n < 4; n++) await say("T-1", `Track ${n}?`);
+		await list();
+		// What was read in the thread is no news any more.
+		await tool(scout.secret, "board_thread_read", { thread: "T-1" });
+
+		expect(await told({ unread: false, limit: 1 })).toEqual([
+			"card.assigned B-1",
+		]);
+		expect((await list({ unread: false, limit: 1 })).hasMore).toBe(false);
+	});
+
 	it("holds what concerns the agent, not what happens on the whole board", async () => {
 		const { agent, card, note, told, hook, posted } = await start();
 		const reader = await agent("Reader", [...WORKER, "board:read"]);

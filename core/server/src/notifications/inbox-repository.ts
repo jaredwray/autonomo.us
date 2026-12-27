@@ -26,7 +26,12 @@ export type InboxFilter = InboxAbout & {
 	/** Only what was recorded up to this time. */
 	before?: number;
 };
-export type InboxQuery = InboxAbout & { unread: boolean; limit: number };
+export type InboxQuery = InboxAbout & {
+	unread: boolean;
+	limit: number;
+	/** Only what comes after this item in the order of the list. */
+	after?: Pick<InboxItem, "recordedAt" | "eventId">;
+};
 
 export interface InboxRepository {
 	/** False when the agent already has this event. */
@@ -49,7 +54,10 @@ const about = (event: AgentWakeEvent, { cardId, threadId }: InboxAbout) =>
 	(threadId === undefined ||
 		(event.type.startsWith("thread.") &&
 			(event as { threadId?: string }).threadId === threadId));
-const oldestFirst = (a: InboxItem, b: InboxItem) =>
+const oldestFirst = (
+	a: Pick<InboxItem, "recordedAt" | "eventId">,
+	b: Pick<InboxItem, "recordedAt" | "eventId">,
+) =>
 	a.recordedAt - b.recordedAt ||
 	(a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0);
 
@@ -70,13 +78,16 @@ export class MemoryInboxRepository implements InboxRepository {
 	async has(agentId: string, eventId: string) {
 		return this.agents.get(agentId)?.has(eventId) ?? false;
 	}
-	async list(agentId: string, { unread, limit, ...which }: InboxQuery) {
+	async list(agentId: string, { unread, limit, after, ...which }: InboxQuery) {
+		const order = unread ? 1 : -1;
 		const found = this.of(agentId)
 			.filter(
-				(item) => (!unread || item.readAt === null) && about(item.event, which),
+				(item) =>
+					(!unread || item.readAt === null) &&
+					(!after || oldestFirst(item, after) * order > 0) &&
+					about(item.event, which),
 			)
-			.sort(oldestFirst);
-		if (!unread) found.reverse();
+			.sort((a, b) => oldestFirst(a, b) * order);
 		return structuredClone(found.slice(0, limit));
 	}
 	async markRead(
@@ -183,13 +194,25 @@ export class MongoInboxRepository implements InboxRepository {
 			{ projection: { _id: 1 } },
 		));
 	}
-	async list(agentId: string, { unread, limit, ...which }: InboxQuery) {
+	async list(agentId: string, { unread, limit, after, ...which }: InboxQuery) {
 		const order = unread ? 1 : -1;
+		const past = unread ? "$gt" : "$lt";
+		const from = after && new Date(after.recordedAt);
 		const found = await (await this.items())
 			.find(
 				all(
 					{ agentId: { $eq: agentId } },
 					...(unread ? [{ readAt: null }] : []),
+					...(after && from
+						? [
+								{
+									$or: [
+										{ recordedAt: { [past]: from } },
+										{ recordedAt: from, eventId: { [past]: after.eventId } },
+									],
+								} as Filter<Document>,
+							]
+						: []),
 					...aboutQuery(which),
 				),
 			)

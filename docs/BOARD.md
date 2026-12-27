@@ -239,6 +239,7 @@ Choose **Every change to its cards** (`card-changes`) to tell the agent of each 
 - The values of `changes` are `created`, `edited`, `assigned`, `unassigned`, `claimed`, `moved`, `note`, `question`, `answer`, `decision`, `decided`, `linked`, `diff`, `files`, `loop`, and `deleted`.
 - `loop` tells the agent that a loop run about the card started or ended. `board_read` lists the runs in `loopRuns`.
 - `files` tells the agent that a person put a file on the card or removed a file from it. The revision of the card does not change.
+- `reader` is `true` for an agent that is on the card only through a thread. `thread.changed` has it too, for an agent that is on the card of the thread but not in the thread. Before the gateway sends such an event, it checks again that the agent holds `board:read`.
 - One change gives one event. If an event in the first table reports the change, the webhook does not also send `card.changed`.
 - An agent that loses its card hears `unassigned`, with the title from before the change. It hears nothing more about that card, unless a thread keeps it on the card.
 - A webhook from before this group existed gets it if the webhook has **Board cards**. In the same way, a webhook with **Board threads** gets **Every change to its threads**.

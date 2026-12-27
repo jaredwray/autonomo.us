@@ -32,8 +32,6 @@ export type InboxOptions = {
 };
 
 const L = AGENT_NOTIFICATION_LIMITS;
-/** Notices that no longer hold are skipped, so a read looks past a page. */
-const LOOK_AHEAD = 3;
 
 /**
  * What was sent to each agent by name, kept until the agent reads it. It is
@@ -107,18 +105,19 @@ export class AgentInbox {
 			);
 		const unread = query.unread ?? true;
 		const limit = Math.min(Math.max(1, query.limit ?? L.page), L.maxPage);
-		const found = await repository.list(agentId, {
-			unread,
-			cardId,
-			threadId,
-			limit: limit * LOOK_AHEAD,
-		});
 		const kept: InboxItem[] = [];
 		const stale: string[] = [];
-		let looked = 0;
-		// A page and one more at a time, since each check can read the board.
-		while (looked < found.length && kept.length <= limit) {
-			const next = found.slice(looked, looked + limit + 1);
+		let next: InboxItem[] = [];
+		// A page and one more at a time, since each check can read the board. It
+		// goes on past the notices that no longer hold, however many they are.
+		do {
+			next = await repository.list(agentId, {
+				unread,
+				cardId,
+				threadId,
+				limit: limit + 1,
+				after: next.at(-1),
+			});
 			const checks = await Promise.all(
 				next.map((item) => this.holds(owner, item)),
 			);
@@ -126,8 +125,7 @@ export class AgentInbox {
 				if (checks[index]) kept.push(item);
 				else if (item.readAt === null) stale.push(item.eventId);
 			});
-			looked += next.length;
-		}
+		} while (next.length > limit && kept.length <= limit);
 		if (stale.length)
 			await repository.markRead(agentId, { ids: stale }, this.now());
 		const page = kept.slice(0, limit);
@@ -144,7 +142,7 @@ export class AgentInbox {
 				};
 			}),
 			unread: (await repository.unread(agentId)).count,
-			hasMore: kept.length > limit || found.length === limit * LOOK_AHEAD,
+			hasMore: kept.length > limit,
 		};
 	}
 

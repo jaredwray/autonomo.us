@@ -48,9 +48,9 @@ const actor = {
 	},
 	required: ["kind", "id", "name"],
 };
-const payload = (properties: Json): Json => ({
+const payload = (properties: Json, optional: Json = {}): Json => ({
 	type: "object",
-	properties,
+	properties: { ...properties, ...optional },
 	required: Object.keys(properties),
 });
 const filter = (
@@ -79,6 +79,13 @@ const scope = {
 	enum: ["own", "board"],
 	description:
 		"own: this agent is on the card (it is assigned to it, or it is in an open thread on it and reads the whole board), or it is in the thread. board: it reads the whole board.",
+};
+const reader = {
+	reader: {
+		type: "boolean",
+		description:
+			"True when this agent hears of it because it is in an open thread on the card and reads the whole board. The card is not assigned to it.",
+	},
 };
 const scopeFilter = {
 	scope: filter(
@@ -158,20 +165,23 @@ const TYPES: Record<
 		description:
 			"Someone else changed a card this agent is on or, for an agent that reads the whole board, any card. A card is one it is on when it is assigned to it, or when it is in an open thread on it and reads the whole board. It carries no note or brief: read the card with board_read.",
 		filters: { ...cardFilter, ...scopeFilter },
-		payload: payload({
-			scope,
-			cardId: { type: "string", description: "As board_read takes it." },
-			title: string,
-			column: string,
-			revision: { type: "integer" },
-			changes: {
-				type: "array",
-				items: string,
-				description:
-					"What was done: the entries the card's activity gained, files, loop (a loop run about the card started or ended), or deleted.",
+		payload: payload(
+			{
+				scope,
+				cardId: { type: "string", description: "As board_read takes it." },
+				title: string,
+				column: string,
+				revision: { type: "integer" },
+				changes: {
+					type: "array",
+					items: string,
+					description:
+						"What was done: the entries the card's activity gained, files, loop (a loop run about the card started or ended), or deleted.",
+				},
+				by: actor,
 			},
-			by: actor,
-		}),
+			reader,
+		),
 	},
 	"thread.mentioned": {
 		description:
@@ -193,25 +203,28 @@ const TYPES: Record<
 			cardId: filter("Only threads on this card, such as B-12."),
 			...scopeFilter,
 		},
-		payload: payload({
-			scope,
-			threadId: string,
-			cardId: nullableString,
-			subject: string,
-			change: {
-				type: "string",
-				enum: [
-					"opened",
-					"message",
-					"resolved",
-					"reopened",
-					"continued",
-					"deleted",
-				],
+		payload: payload(
+			{
+				scope,
+				threadId: string,
+				cardId: nullableString,
+				subject: string,
+				change: {
+					type: "string",
+					enum: [
+						"opened",
+						"message",
+						"resolved",
+						"reopened",
+						"continued",
+						"deleted",
+					],
+				},
+				seq: { type: "integer" },
+				by: actor,
 			},
-			seq: { type: "integer" },
-			by: actor,
-		}),
+			reader,
+		),
 	},
 	"decision.assigned": {
 		description: "A case needs this agent's review. Retrieve the case.",
