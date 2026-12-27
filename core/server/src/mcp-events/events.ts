@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AgentWakeEvent } from "@autonomo.us/common";
 import { mayHear } from "../agent-webhooks/state.js";
+import type { AgentNotice } from "../agent-webhooks/webhooks.js";
 import {
 	argumentProblem,
 	type McpAgent,
@@ -20,7 +21,7 @@ import {
 	isCatalogEvent,
 	matches,
 	mayHearType,
-	occurrence,
+	occurrenceAs,
 	wakeEvent,
 } from "./catalog.js";
 import {
@@ -28,6 +29,7 @@ import {
 	cursorOf,
 	FEED_SIZE,
 	type Feed,
+	type FeedEvent,
 	type FeedRepository,
 	head,
 	mutateFeed,
@@ -352,9 +354,9 @@ export class McpEvents {
 		const found = scan(
 			feed,
 			from,
-			(event) =>
-				matches(wanted.definition.name, wanted.args, event) &&
-				mayHear(event, permissions),
+			(entry) =>
+				matches(wanted.definition.name, wanted.args, entry, feed.seen) &&
+				mayHear(entry.event, permissions),
 			limit,
 			wanted.maxAgeMs === undefined ? undefined : this.now() - wanted.maxAgeMs,
 		);
@@ -387,7 +389,7 @@ export class McpEvents {
 		);
 		return {
 			events: found.events.map((entry) =>
-				occurrence(entry.eventId, entry.event),
+				occurrenceAs(wanted.definition.name, entry.eventId, entry.event),
 			),
 			cursor: cursorOf(found.position),
 			truncated: found.truncated,
@@ -485,7 +487,7 @@ export class McpEvents {
 			for (;;) {
 				for (const entry of read.events)
 					send("notifications/events/event", {
-						...occurrence(entry.eventId, entry.event),
+						...occurrenceAs(wanted.definition.name, entry.eventId, entry.event),
 						cursor: cursorOf({ epoch: read.epoch, seq: entry.seq }),
 					});
 				const position = read.position;
@@ -672,7 +674,7 @@ export class McpEvents {
 			verifiedUntil,
 			active: true,
 			queue: (replay?.events ?? []).map((entry) =>
-				pending(feed.epoch, entry.seq, entry.eventId, entry.event, now),
+				pending(name, feed.epoch, entry, now),
 			),
 			seen: (replay?.events ?? []).map((entry) => entry.eventId),
 			leaseId: null,
@@ -782,7 +784,7 @@ export class McpEvents {
 				queue: [
 					...stored.queue,
 					...added.map((entry) =>
-						pending(latest.epoch, entry.seq, entry.eventId, entry.event, now),
+						pending(wanted.definition.name, latest.epoch, entry, now),
 					),
 				].sort((a, b) => a.seq - b.seq),
 			};
@@ -837,7 +839,7 @@ export class McpEvents {
 	async publish(
 		workspaceId: string,
 		agentId: string,
-		notice: { event: AgentWakeEvent; key: string },
+		notice: AgentNotice,
 	): Promise<void> {
 		if (this.closing || !isCatalogEvent(notice.event)) return;
 		const now = this.now();
@@ -845,7 +847,12 @@ export class McpEvents {
 		const listening = (feed: Feed | null): feed is Feed =>
 			!!feed && feed.workspaceId === workspaceId && feed.listenUntil > now;
 		const added = await mutateFeed(this.options.feeds, agentId, (current) =>
-			listening(current) ? appended(current, id, notice.event) : null,
+			listening(current)
+				? appended(current, id, notice.event, {
+						addressed: notice.addressed,
+						unless: notice.unless && eventId(agentId, notice.unless),
+					})
+				: null,
 		);
 		// An event reported again is already in the feed. Its subscriptions are
 		// still looked at: the first report may have failed before reaching them.
@@ -856,14 +863,14 @@ export class McpEvents {
 		if (added) this.wake(agentId);
 		// Filters apply to the event as it was recorded, which is what is sent:
 		// a second report under the same key can word it otherwise.
-		const entry = pending(feed.epoch, recorded.seq, id, recorded.event, now);
 		let queued = false;
 		for (const row of await this.options.repository.agent(agentId)) {
 			if (
 				row.expiresAt <= now ||
-				!matches(row.name, row.arguments, recorded.event)
+				!matches(row.name, row.arguments, recorded, feed.seen)
 			)
 				continue;
+			const entry = pending(row.name, feed.epoch, recorded, now);
 			const updated = await mutate(
 				this.options.repository,
 				row.id,
@@ -1105,14 +1112,17 @@ const ownerOf = (agent: McpAgent): Owner => ({
 
 /** An event as it waits in a subscription's queue, with the position after it. */
 function pending(
+	/** The event the subscription named. */
+	name: string,
 	epoch: string,
-	seq: number,
-	id: string,
-	event: AgentWakeEvent,
+	{ seq, eventId: id, event }: FeedEvent,
 	dueAt: number,
 ): Pending {
 	return {
-		event: { ...occurrence(id, event), cursor: cursorOf({ epoch, seq }) },
+		event: {
+			...occurrenceAs(name, id, event),
+			cursor: cursorOf({ epoch, seq }),
+		},
 		seq,
 		attempts: 0,
 		dueAt,

@@ -96,6 +96,7 @@ describe("MCP Events: events/list", () => {
 			"agent.token_rolled",
 			"agent.app_connected",
 			"agent.app_disconnected",
+			"agent.notified",
 		]);
 		expect(listed.events[2]).toEqual({
 			name: "synapse.note_created",
@@ -126,7 +127,7 @@ describe("MCP Events: events/list", () => {
 			worker.secret,
 			"events/list",
 		);
-		expect(all.events).toHaveLength(22);
+		expect(all.events).toHaveLength(23);
 		expect(all.events.map((event) => event.name)).toEqual(
 			expect.arrayContaining([
 				"decision.assigned",
@@ -757,5 +758,114 @@ describe.skipIf(!mongoIsAvailable)("MCP Events kept in MongoDB", () => {
 		]);
 		expect(pushed.params?.eventId).toBe(post.body.eventId);
 		expect(pushed.params?.cursor).toBe(polled.cursor);
+	});
+});
+
+describe("MCP Events: agent.notified", () => {
+	const WORKER = [
+		"mcp:read",
+		"mcp:call",
+		"board:act",
+		"board:talk",
+		"board:read",
+	];
+	/** An agent, and a person who works on its card and on one that is not its own. */
+	const working = async () => {
+		const gateway = await start({}, WORKER);
+		const { ok, scout, workspaceId, server } = gateway;
+		const base = `/v1/${workspaceId}/board`;
+		const card = async (assignee: object | null) => {
+			const body = { title: "Cut the trailer", assignee };
+			await ok("POST", `${base}/cards`, { body }, 201);
+		};
+		const note = (id: string) =>
+			ok("POST", `${base}/cards/${id}/notes`, { body: { text: "Mind it." } });
+		const work = async () => {
+			await card({ kind: "agent", id: scout.id });
+			await card(null);
+			await note("B-1");
+			await note("B-2");
+			const about = { subject: "Music", text: "Which track?", card: "B-1" };
+			await ok("POST", `${base}/threads`, { body: about }, 201);
+			await settleBackgroundWork(server);
+		};
+		return { ...gateway, base, work };
+	};
+	const said = (events: Occurrence[]) =>
+		events.map(({ name, data }) => [name, data.type, data.cardId]);
+
+	it("tells one subscription of all that concerns the agent, each once", async () => {
+		const { poll, work, stream, scout } = await working();
+		const { cursor } = await poll({ name: "agent.notified" });
+		await work();
+
+		const all = await poll({ name: "agent.notified", cursor });
+		// Not that the assignment changed the card too, and nothing of B-2.
+		expect(said(all.events)).toEqual([
+			["agent.notified", "card.assigned", "B-1"],
+			["agent.notified", "card.changed", "B-1"],
+			["agent.notified", "thread.changed", "B-1"],
+		]);
+		const changes = await poll({ name: "card.changed", cursor });
+		expect(changes.events).toHaveLength(4);
+		// One occurrence has one id, under either name.
+		expect(changes.events.map((event) => event.eventId)).toContain(
+			all.events[1].eventId,
+		);
+
+		const open = await stream(scout.secret, "events/stream", {
+			name: "agent.notified",
+			cursor,
+		});
+		const { params } = await open.until("notifications/events/event");
+		open.hangUp();
+		expect(params).toMatchObject(all.events[0]);
+
+		const filtered = async (args: object) =>
+			said(
+				(await poll({ name: "agent.notified", cursor, arguments: args }))
+					.events,
+			).map(([, type]) => type);
+		expect(await filtered({ type: "card.changed" })).toEqual(["card.changed"]);
+		expect(await filtered({ threadId: "T-1" })).toEqual(["thread.changed"]);
+		expect(await filtered({ cardId: "B-2" })).toEqual([]);
+	});
+
+	it("sends them to a callback, and holds each to the agent's grants", async () => {
+		const { result, scout, work, callbacks, ok, server, base } =
+			await working();
+		await result<Subscribed>(scout.secret, "events/subscribe", {
+			name: "agent.notified",
+			delivery: {
+				mode: "webhook",
+				url: "https://client.example.com/events",
+				secret: callbackSecret(),
+			},
+		});
+		await work();
+		await waitFor(() => expect(callbacks.received).toHaveLength(3));
+		expect(
+			said(callbacks.received.map((post) => post.body as Occurrence)),
+		).toEqual([
+			["agent.notified", "card.assigned", "B-1"],
+			["agent.notified", "card.changed", "B-1"],
+			["agent.notified", "thread.changed", "B-1"],
+		]);
+
+		await ok("PATCH", `/v1/agent-tokens/${scout.id}`, {
+			body: {
+				name: "Scout",
+				description: "",
+				permissions: WORKER.filter((grant) => grant !== "board:talk"),
+			},
+		});
+		await ok("POST", `${base}/threads/T-1/messages`, {
+			body: { text: "Or silence?" },
+		});
+		await settleBackgroundWork(server);
+		await waitFor(() => expect(callbacks.received).toHaveLength(4));
+		expect(callbacks.received[3].body).toMatchObject({
+			data: { type: "agent.permissions_changed" },
+		});
 	});
 });

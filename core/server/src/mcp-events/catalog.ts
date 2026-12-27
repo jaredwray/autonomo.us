@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AgentWakeEvent } from "@autonomo.us/common";
 import { mayHear } from "../agent-webhooks/state.js";
 import { type JsonSchema, type PropertySchema, schema } from "../mcp/server.js";
+import type { FeedEvent, FeedNote } from "./feed.js";
 
 /** How an event type can reach a client: all three modes of the extension. */
 export const DELIVERY_MODES = ["webhook", "push", "poll"] as const;
@@ -317,16 +318,43 @@ const TYPES: Record<
 	},
 };
 
+/**
+ * The event that covers all that concerns the agent, so one subscription is
+ * enough: whatever went to it by name, once, with the type in `data`. It is no
+ * type of its own: nothing is recorded under this name.
+ */
+export const NOTIFIED = "agent.notified";
+const names = Object.keys(TYPES) as CatalogEvent["type"][];
+
 /** Every event type, in the order `events/list` returns them. */
-export const EVENT_DEFINITIONS: readonly EventDefinition[] = (
-	Object.keys(TYPES) as CatalogEvent["type"][]
-).map((name) => ({
-	name,
-	description: TYPES[name].description,
-	delivery: DELIVERY_MODES,
-	inputSchema: schema(TYPES[name].filters ?? {}),
-	payloadSchema: TYPES[name].payload,
-}));
+export const EVENT_DEFINITIONS: readonly EventDefinition[] = [
+	...names.map((name) => ({
+		name,
+		description: TYPES[name].description,
+		delivery: DELIVERY_MODES,
+		inputSchema: schema(TYPES[name].filters ?? {}),
+		payloadSchema: TYPES[name].payload,
+	})),
+	{
+		name: NOTIFIED,
+		description:
+			"Something happened that concerns this agent: a change to a card it is on or a thread it is in, a decision, a proposal, or its own settings. Subscribe to this one event to hear of all of them, each once. data.type names the event, and the rest of data is that event's payload.",
+		delivery: DELIVERY_MODES,
+		inputSchema: schema({
+			type: filter("Only events of this type.", names),
+			cardId: filter("Only this card and the threads on it, such as B-12."),
+			threadId: filter("Only this thread, such as T-7."),
+		}),
+		payloadSchema: {
+			type: "object",
+			properties: {
+				type: { type: "string", enum: names, description: "What happened." },
+			},
+			required: ["type"],
+			additionalProperties: true,
+		},
+	},
+];
 
 export function eventDefinition(name: unknown): EventDefinition | undefined {
 	return EVENT_DEFINITIONS.find((definition) => definition.name === name);
@@ -363,13 +391,20 @@ export function mayHearType(
 	);
 }
 
-/** Whether an event is one this subscription asked for. */
+/**
+ * Whether an event is one this subscription asked for. `seen`: the ids the
+ * feed knows, so that `agent.notified` leaves out an event when one that says
+ * the same and more is there.
+ */
 export function matches(
 	name: string,
 	args: EventArguments,
-	event: AgentWakeEvent,
+	{ event, addressed, unless }: Pick<FeedEvent, "event"> & FeedNote,
+	seen: readonly string[] = [],
 ): boolean {
-	if (event.type !== name) return false;
+	if (name === NOTIFIED) {
+		if (!addressed || (unless && seen.includes(unless))) return false;
+	} else if (event.type !== name) return false;
 	const fields = event as unknown as Record<string, unknown>;
 	return Object.entries(args).every(([key, value]) => fields[key] === value);
 }
@@ -390,11 +425,27 @@ export function occurrence(id: string, event: AgentWakeEvent): EventOccurrence {
 	return { eventId: id, name: type, timestamp: at, data };
 }
 
+/** An event as a subscription to `name` is sent it. */
+export function occurrenceAs(
+	name: string,
+	id: string,
+	event: AgentWakeEvent,
+): EventOccurrence {
+	const own = occurrence(id, event);
+	return name === NOTIFIED
+		? { ...own, name, data: { type: own.name, ...own.data } }
+		: own;
+}
+
 /** The event an occurrence was made from. */
-export function wakeEvent(occurrence: EventOccurrence): AgentWakeEvent {
+export function wakeEvent({
+	name,
+	timestamp,
+	data,
+}: EventOccurrence): AgentWakeEvent {
 	return {
-		...occurrence.data,
-		type: occurrence.name,
-		at: occurrence.timestamp,
+		...data,
+		type: name === NOTIFIED ? data.type : name,
+		at: timestamp,
 	} as unknown as AgentWakeEvent;
 }

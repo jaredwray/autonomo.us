@@ -4,7 +4,18 @@ import type { MongoConnection } from "../mongo.js";
 import { isDuplicateKey } from "../mongo.js";
 
 /** One event in an agent's feed, at its position. */
-export type FeedEvent = { seq: number; eventId: string; event: AgentWakeEvent };
+export type FeedEvent = {
+	seq: number;
+	eventId: string;
+	event: AgentWakeEvent;
+} & FeedNote;
+/** How an event reached the feed, for the event that covers all the others. */
+export type FeedNote = {
+	/** It went to the agent by name, not to every agent that follows such events. */
+	addressed?: true;
+	/** The id of an event that says the same and more. */
+	unless?: string;
+};
 
 /**
  * What happened to one agent lately, for the MCP clients that listen for it.
@@ -180,14 +191,22 @@ export function appended(
 	feed: Feed,
 	eventId: string,
 	event: AgentWakeEvent,
+	{ addressed, unless }: FeedNote = {},
 ): Feed | null {
 	if (feed.seen.includes(eventId)) return null;
 	return {
 		...feed,
 		next: feed.next + 1,
-		events: [...feed.events, { seq: feed.next, eventId, event }].slice(
-			-FEED_SIZE,
-		),
+		events: [
+			...feed.events,
+			{
+				seq: feed.next,
+				eventId,
+				event,
+				...(addressed ? { addressed } : {}),
+				...(unless ? { unless } : {}),
+			},
+		].slice(-FEED_SIZE),
 		seen: [...feed.seen, eventId].slice(-SEEN),
 	};
 }
@@ -238,7 +257,7 @@ export type Scan = {
 export function scan(
 	feed: Feed,
 	from: Position | null,
-	wanted: (event: AgentWakeEvent) => boolean,
+	wanted: (entry: FeedEvent) => boolean,
 	limit: number,
 	floor = Number.NEGATIVE_INFINITY,
 ): Scan {
@@ -257,7 +276,7 @@ export function scan(
 	const events: FeedEvent[] = [];
 	let seq = start.seq;
 	for (const entry of feed.events) {
-		if (entry.seq <= from.seq || !wanted(entry.event)) continue;
+		if (entry.seq <= from.seq || !wanted(entry)) continue;
 		if (Date.parse(entry.event.at) < floor) {
 			truncated = true;
 			continue;
