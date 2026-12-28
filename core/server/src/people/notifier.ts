@@ -6,7 +6,7 @@ import {
 	PUSH_LIMITS,
 } from "@autonomo.us/common";
 import { personMessage } from "./message.js";
-import type { PersonNoticeQueue, StoredPersonNotice } from "./queue.js";
+import type { PersonNoticeQueue } from "./queue.js";
 import type { PersonSettings } from "./settings.js";
 
 /** A way to reach people outside the dashboard, such as browser push. */
@@ -195,7 +195,12 @@ export class PeopleNotifier {
 			personMessage(workspaceId, notice),
 			{
 				targets: claimed.remaining,
-				quiet: await this.rang(claimed),
+				// One sound for a burst about the same thing.
+				quiet: !(await queue.takeSound(
+					claimed,
+					this.at(),
+					this.at(-PUSH_LIMITS.quietSeconds * 1000),
+				)),
 				signal: this.stop.signal,
 			},
 		);
@@ -211,14 +216,6 @@ export class PeopleNotifier {
 			remaining: retry,
 			sentAt: last,
 		});
-	}
-
-	/** Whether the person heard a sound about the same thing just now. */
-	private rang(notice: StoredPersonNotice) {
-		return this.options.queue.sentSince(
-			notice,
-			this.at(-PUSH_LIMITS.quietSeconds * 1000),
-		);
 	}
 
 	/** Sends each notice that is due: retries, and what a stopped process left. */

@@ -467,6 +467,17 @@ describe("how a notice arrives", () => {
 		expect(await hand()).toEqual([false]);
 		await g.later(PUSH_LIMITS.quietSeconds + 1);
 		expect(await hand()).toEqual([true]);
+		// Two that are sent at the same time.
+		await g.later(PUSH_LIMITS.quietSeconds + 1);
+		await g.edit("B-1", { title: "Write the long post" });
+		g.service.answers.push({ status: 503 }, { status: 503 });
+		await hand();
+		await hand();
+		await g.later(60);
+		expect((await g.toMember()).map((each) => each.renotify).sort()).toEqual([
+			false,
+			true,
+		]);
 	});
 
 	it("never stops the change that it tells of", async () => {

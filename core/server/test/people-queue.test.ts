@@ -123,18 +123,23 @@ describe.each(contracts)("%s notices of people", (_name, make) => {
 		).toMatchObject({ attempts: 2, remaining: ["one"], sentAt: at(-80_000) });
 	});
 
-	it("know what the person heard about the same thing just now", async () => {
+	it("let one notice about the same thing make a sound", async () => {
 		const queue = make();
 		const userId = randomUUID();
-		const heard = notice({ userId, sentAt: at(10) });
-		await queue.insert(heard);
-		const next = notice({ userId });
-		expect(await queue.sentSince(next, at(9))).toBe(true);
-		expect(await queue.sentSince(next, at(10))).toBe(false);
-		expect(await queue.sentSince(heard, at(9))).toBe(false);
-		expect(await queue.sentSince(notice(), at(9))).toBe(false);
-		expect(
-			await queue.sentSince(notice({ userId, tag: "card:w:B-2" }), at(9)),
-		).toBe(false);
+		const [a, b] = [notice({ userId }), notice({ userId })];
+		const take = (one: StoredPersonNotice, now: number) =>
+			queue.takeSound(one, at(now), at(now - 60));
+		// They arrive at the same time, in two processes.
+		const got = await Promise.all([take(a, 0), take(b, 0)]);
+		expect(got.filter(Boolean)).toHaveLength(1);
+		const [first, second] = got[0] ? [a, b] : [b, a];
+		// The first one keeps the sound for a retry.
+		expect(await take(first, 10)).toBe(true);
+		expect(await take(second, 69)).toBe(false);
+		expect(await take(second, 70)).toBe(true);
+		expect(await take(first, 71)).toBe(false);
+		// Another person, and another thing.
+		expect(await take(notice(), 71)).toBe(true);
+		expect(await take(notice({ userId, tag: "card:w:B-2" }), 71)).toBe(true);
 	});
 });

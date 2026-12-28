@@ -14,6 +14,7 @@ The work is different from the plan in these points:
 - `App.tsx` calls `turnOffPush()` before `signOut()`. `api.ts` does not, because `push.ts` imports it.
 - A browser that lost its subscription subscribes again at the next load, if the permission is still granted.
 - The removal of a person from the team deletes their subscriptions and settings. Section 7.3 had no hook for this.
+- `queue.takeSound` replaces `queue.sentSince`. It is one atomic write to `gateway_person_sounds`, so two notices that are sent at the same time make one sound.
 - The card shows its state and the result of a test in one status line.
 
 This plan gives people notifications outside the dashboard. The first channel is browser push (Web Push).
