@@ -43,6 +43,7 @@ import { useOverview } from "./overview-state.js";
 import type { Attention } from "./PageTabs.js";
 import { ProfileView } from "./ProfileView.js";
 import { ProxiesView } from "./ProxiesView.js";
+import { isNavigation, syncPush, turnOffPush } from "./push.js";
 import { SynapseView } from "./SynapseView.js";
 
 const logoMark = new URL("./assets/logo-mark.svg", import.meta.url).href;
@@ -303,6 +304,20 @@ export function App() {
 		window.addEventListener("hashchange", navigate);
 		return () => window.removeEventListener("hashchange", navigate);
 	}, []);
+	// A click on a notification opens its route in the tab that is open.
+	useEffect(() => {
+		const worker = navigator.serviceWorker;
+		const open = (event: MessageEvent) => {
+			if (isNavigation(event.data)) window.location.hash = event.data.url;
+		};
+		worker?.addEventListener("message", open);
+		return () => worker?.removeEventListener("message", open);
+	}, []);
+	const userId = gate.state === "ready" ? gate.session.user.id : null;
+	useEffect(() => {
+		// The dashboard works the same when this browser cannot be renewed.
+		if (userId) syncPush().catch(() => {});
+	}, [userId]);
 	const go = (
 		next: View,
 		workspaceId: string | null = route.workspaceId,
@@ -681,6 +696,8 @@ export function App() {
 								title={collapsed ? "Sign out" : undefined}
 								onClick={async () => {
 									setAccountOpen(false);
+									// First, while the session can still say so.
+									await turnOffPush();
 									await signOut();
 									void load();
 								}}
