@@ -30,6 +30,7 @@ import type { OrganizationDirectory, OrgPrincipal } from "./directory.js";
 import {
 	type CaseFilter,
 	type CaseNotice,
+	type CaseTask,
 	type OrganizationRepository,
 	type OrgGraph,
 	type StoredCase,
@@ -77,6 +78,12 @@ export class OrganizationService extends OrganizationChart {
 				workspaceId: string,
 				row: Pick<StoredCase, "id" | "cardId" | "requester">,
 				notice: CaseNotice,
+			) => void;
+			/** Tells the admins that nobody can decide a case. It never fails. */
+			tellAdmins?: (
+				workspaceId: string,
+				row: Pick<StoredCase, "id" | "cardId" | "requester">,
+				notice: CaseTask,
 			) => void;
 			/**
 			 * Tells the board that a case asked from one of its cards was
@@ -192,6 +199,12 @@ export class OrganizationService extends OrganizationChart {
 			"No eligible position remains. A workspace admin can assign a reviewer.",
 			by,
 		);
+		if (this.options.tellAdmins)
+			row.notices.push({
+				key: `${row.id}:${row.history.length}:decision.unassigned`,
+				type: "decision.unassigned",
+				at: row.updatedAt,
+			});
 	}
 	private graphFor(row: StoredCase) {
 		return this.repo.select(row.workspaceId, {
@@ -251,13 +264,20 @@ export class OrganizationService extends OrganizationChart {
 		});
 		return sameActor(graph.positions[0]?.occupant, actor);
 	}
+	/** Whether a case still waits for an admin to choose who decides. */
+	async unassigned(workspaceId: string, caseId: string): Promise<boolean> {
+		return (await this.repo.getCase(workspaceId, caseId))?.status === "triage";
+	}
 	private async deliver(row: StoredCase) {
-		const { notify, tellPerson, cardDecided } = this.options;
+		const { notify, tellPerson, tellAdmins, cardDecided } = this.options;
 		for (const n of row.notices) {
 			if (n.type === "card.decided") {
 				if (!cardDecided) continue;
 				if (row.cardId && row.outcome)
 					await cardDecided(row.workspaceId, row.cardId, row.outcome);
+			} else if (n.type === "decision.unassigned") {
+				if (!tellAdmins) continue;
+				tellAdmins(row.workspaceId, row, n);
 			} else {
 				// An inbox-only process leaves any previously queued push for a capable worker.
 				const person = n.recipient.kind === "user";

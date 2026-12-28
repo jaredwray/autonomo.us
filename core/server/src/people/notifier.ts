@@ -101,7 +101,12 @@ export class PeopleNotifier {
 		to: readonly string[] | "admins",
 		{ key, ...notice }: PersonNotice & { key: string },
 	) {
-		const via = to === "admins" ? "admin" : "direct";
+		const via =
+			to === "admins"
+				? "admin"
+				: notice.type === "thread.replied"
+					? "threads"
+					: "direct";
 		const people =
 			to === "admins" ? await this.options.admins(workspaceId) : to;
 		await Promise.all(

@@ -45,7 +45,8 @@ describe("browser push routes", () => {
 			available: true,
 			publicKey: expect.stringMatching(/^[A-Za-z0-9_-]{87}$/),
 			subscriptions: [],
-			muted: [],
+			// Agents can write a lot in a thread: a person asks for replies.
+			muted: ["threads"],
 			admin: true,
 		});
 		expect((await g.refused("POST", "/v1/push/test")).status).toBe(409);
@@ -297,6 +298,26 @@ describe("browser push routes", () => {
 			expect(await ids("gateway_person_settings", "_id")).toEqual([
 				g.owner.user.id,
 			]);
+		},
+	);
+
+	it.skipIf(!mongo)(
+		"keep replies off for a choice made before they existed",
+		async () => {
+			const mongodbUrl = uniqueMongoUrl("pushold");
+			const client = new MongoClient(mongodbUrl);
+			cleanups.push(async () => {
+				await client.db().dropDatabase();
+				await client.close();
+			});
+			const g = await startPush(cleanups, {}, { mongodbUrl });
+			await client
+				.db()
+				.collection<{ _id: string }>("gateway_person_settings")
+				.insertOne({ _id: g.owner.user.id, muted: ["admin"] } as never);
+			expect((await g.status()).muted.sort()).toEqual(["admin", "threads"]);
+			await g.ok("PUT", "/v1/push/settings", { body: { muted: ["admin"] } });
+			expect((await g.status()).muted).toEqual(["admin"]);
 		},
 	);
 

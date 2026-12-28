@@ -60,7 +60,7 @@ export type BoardThreadsOptions = {
 	): Promise<void>;
 	/** Reports every change to a thread. The thread has already changed when it runs. */
 	changed?(workspaceId: string, change: BoardChange): Promise<void>;
-	/** Tells mentioned people. It never fails and never waits. */
+	/** Tells the people of a thread. It never fails and never waits. */
 	people?: TellPeople;
 	now?: () => number;
 };
@@ -413,13 +413,20 @@ export class BoardThreadsService {
 			seq: message.seq,
 			by: message.by,
 		};
+		const keyed = `${thread.workspaceId}:${thread.id}:${message.seq}`;
 		people?.(
 			thread.workspaceId,
 			message.mentions.flatMap((m) => (m.kind === "user" ? [m.id] : [])),
-			{
-				...mentioned,
-				key: `thread:mention:${thread.workspaceId}:${thread.id}:${message.seq}`,
-			},
+			{ ...mentioned, key: `thread:mention:${keyed}` },
+		);
+		people?.(
+			thread.workspaceId,
+			thread.participants.flatMap((p) =>
+				p.kind === "user" && !message.mentions.some((m) => same(m, p))
+					? [p.id]
+					: [],
+			),
+			{ ...mentioned, type: "thread.replied", key: `thread:reply:${keyed}` },
 		);
 		if (!notify) return;
 		await Promise.all(
@@ -924,8 +931,8 @@ export class BoardThreadsService {
 		await this.files?.deleteByCard(workspaceId, cardId);
 	}
 
-	/** Whether a mention of a person still waits for them when it is sent. */
-	async mentionUnread(
+	/** Whether a message still waits for a person when they are told of it. */
+	async messageUnread(
 		workspaceId: string,
 		userId: string,
 		threadId: string,

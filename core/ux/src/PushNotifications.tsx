@@ -1,4 +1,8 @@
-import type { PushStatus, PushTestResult } from "@autonomo.us/common";
+import type {
+	PersonNoticeGroup,
+	PushStatus,
+	PushTestResult,
+} from "@autonomo.us/common";
 import { useEffect, useRef, useState } from "react";
 import {
 	fetchPushStatus,
@@ -90,6 +94,29 @@ export function PushNotifications() {
 		}
 	};
 
+	const choice = (group: PersonNoticeGroup, text: string) => {
+		const muted = status?.muted ?? [];
+		return (
+			<label className="push-choice">
+				<input
+					type="checkbox"
+					checked={!muted.includes(group)}
+					disabled={!!busy}
+					onChange={(event) => {
+						const on = event.target.checked;
+						void run(group, async () => {
+							await setMutedNotices([
+								...muted.filter((each) => each !== group),
+								...(on ? [] : [group]),
+							]);
+							return undefined;
+						});
+					}}
+				/>
+				<span>{text}</span>
+			</label>
+		);
+	};
 	const current = status?.subscriptions.find((each) => each.current);
 	const others = status?.subscriptions.filter((each) => !each.current) ?? [];
 	const blocked = status && obstacle(status);
@@ -106,7 +133,7 @@ export function PushNotifications() {
 							blocked ||
 							(current
 								? "Notifications are on for this browser."
-								: "Get a notification when an agent asks you a question, when a card is assigned to you, when someone mentions you, and when a decision waits for you.")}
+								: "Get a notification when an agent asks you a question, when a card is ready for your review or assigned to you, when someone mentions you, and when a decision waits for you.")}
 					</p>
 					{!blocked &&
 						(current ? (
@@ -200,29 +227,17 @@ export function PushNotifications() {
 							</ul>
 						</>
 					)}
-					{status.admin && status.available && (
-						<label className="push-admin">
-							<input
-								type="checkbox"
-								checked={!status.muted.includes("admin")}
-								disabled={!!busy}
-								onChange={(event) => {
-									const on = event.target.checked;
-									void run("admin", async () => {
-										await setMutedNotices([
-											...status.muted.filter((group) => group !== "admin"),
-											...(on ? [] : (["admin"] as const)),
-										]);
-										return undefined;
-									});
-								}}
-							/>
-							<span>
-								Also tell me what waits for a workspace admin, such as a Synapse
-								proposal.
-							</span>
-						</label>
-					)}
+					{status.available &&
+						choice(
+							"threads",
+							"Also tell me of each reply in my threads, without a mention.",
+						)}
+					{status.available &&
+						status.admin &&
+						choice(
+							"admin",
+							"Also tell me what waits for a workspace admin, such as a Synapse proposal or a budget that is used up.",
+						)}
 				</>
 			)}
 			{error && (

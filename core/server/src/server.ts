@@ -108,6 +108,7 @@ import { OrganizationService } from "./organization/organization.js";
 import {
 	MemoryOrganizationRepository,
 	MongoOrganizationRepository,
+	type StoredCase,
 } from "./organization/repository.js";
 import { PeopleNotifier } from "./people/notifier.js";
 import {
@@ -293,6 +294,13 @@ export type CreateServerOptions = {
 	 */
 	dashboardDir?: string;
 };
+
+/** Who does what no person or agent does, as people are told of it. */
+const GATEWAY = {
+	kind: "system",
+	id: "gateway",
+	name: "The gateway",
+} as const;
 
 export function createServer(options: CreateServerOptions = {}) {
 	const config = options.config ?? configFromEnv();
@@ -530,10 +538,24 @@ export function createServer(options: CreateServerOptions = {}) {
 			if (!member || (via === "admin" && member.role !== "admin")) return false;
 			switch (notice.type) {
 				case "card.question":
+				case "card.review":
 				case "card.assigned":
 					return board.personNoticeHolds(w, userId, notice);
 				case "thread.mentioned":
-					return threads.mentionUnread(w, userId, notice.threadId, notice.seq);
+				case "thread.replied":
+					return threads.messageUnread(w, userId, notice.threadId, notice.seq);
+				case "decision.unassigned":
+					return organization.unassigned(w, notice.caseId);
+				case "budget.used_up":
+					return (
+						Date.parse(notice.resetsAt) > Date.now() &&
+						budgets.limits(w, notice)
+					);
+				case "agent.token_expiring":
+					return (
+						(await agentTokens.find(notice.agentId))?.expiresAt ===
+						notice.expiresAt
+					);
 				case "decision.assigned":
 					return organization.mayNotify(
 						w,
@@ -749,6 +771,19 @@ export function createServer(options: CreateServerOptions = {}) {
 		onReached: async (reached) => {
 			const key = `budget:${reached.key}`;
 			if (!(await reminders.unmarked([key])).size) return;
+			const { workspaceId, policy, percent, resetsAt } = reached;
+			if (percent === 100)
+				people.tell(workspaceId, "admins", {
+					key,
+					type: "budget.used_up",
+					at: new Date().toISOString(),
+					budgetId: policy.id,
+					covers: policy.covers,
+					limitUsd: policy.limitUsd,
+					period: policy.period,
+					resetsAt,
+					by: GATEWAY,
+				});
 			await appEvents.onBudgetReached(reached);
 			await reminders.mark(key, Date.parse(reached.resetsAt));
 		},
@@ -785,6 +820,16 @@ export function createServer(options: CreateServerOptions = {}) {
 		botRepository,
 		oauth,
 	);
+	/** A case, and who asks for the decision, as people are told. */
+	const askedFor = ({
+		id,
+		cardId,
+		requester,
+	}: Pick<StoredCase, "id" | "cardId" | "requester">) => ({
+		caseId: id,
+		cardId: cardId ?? null,
+		by: { kind: requester.kind, id: requester.id, name: requester.name },
+	});
 	const organization: OrganizationService = new OrganizationService(
 		orgRepository,
 		directory,
@@ -804,18 +849,19 @@ export function createServer(options: CreateServerOptions = {}) {
 				}),
 			...(pushAvailable
 				? {
+						tellAdmins: (w, row, notice) =>
+							people.tell(w, "admins", {
+								key: notice.key,
+								type: "decision.unassigned",
+								at: notice.at,
+								...askedFor(row),
+							}),
 						tellPerson: (w, row, notice) =>
 							people.tell(w, [notice.recipient.id], {
 								key: notice.key,
 								type: "decision.assigned",
 								at: notice.at,
-								caseId: row.id,
-								cardId: row.cardId ?? null,
-								by: {
-									kind: row.requester.kind,
-									id: row.requester.id,
-									name: row.requester.name,
-								},
+								...askedFor(row),
 							}),
 					}
 				: {}),
@@ -952,7 +998,19 @@ export function createServer(options: CreateServerOptions = {}) {
 	// What no change reports: only time passed.
 	const watch = new AgentWatch({
 		reminders,
-		tell: (w, id, notice) => agentWebhooks.onReminder(w, id, notice),
+		tell: async (w, id, { event, ...notice }) => {
+			if (event.type === "agent.token_expiring")
+				people.tell(w, "admins", {
+					key: notice.key,
+					type: event.type,
+					at: event.at,
+					agentId: id,
+					name: (await agentTokens.find(id))?.name ?? "an agent",
+					expiresAt: event.expiresAt,
+					by: GATEWAY,
+				});
+			await agentWebhooks.onReminder(w, id, { ...notice, event });
+		},
 		agents: async () => {
 			const home = await workspaces.defaultWorkspaceId();
 			return (await agentTokens.active()).map((agent) => ({

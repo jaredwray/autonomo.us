@@ -201,21 +201,21 @@ const isColumn = (value: unknown): value is BoardColumn =>
 	typeof value === "string" && Object.hasOwn(BOARD_COLUMNS, value);
 
 /**
- * Who a question on a card is for: the person who made the card, and the
- * person who last gave it to the agent that asks. With no such person it is
- * for the admins, because the agent waits until someone answers.
+ * The people of a card that `by` works on: the person who made it, and the
+ * person who last gave it to `by`. An agent waits for a person, so with no
+ * such person the admins hear of its card.
  */
-function askedOf(card: StoredCard): string[] | "admins" {
+function peopleOf(card: StoredCard, by: BoardActor): string[] | "admins" {
 	const gave = card.activity.findLast(
 		(entry) =>
 			entry.type === "assigned" &&
 			entry.by.kind === "user" &&
-			same(entry.assignee, card.question?.by),
+			same(entry.assignee, by),
 	);
 	const people = [card.createdBy, gave?.by]
 		.filter((each) => each?.kind === "user")
 		.map((each) => (each as BoardActor).id);
-	return people.length ? [...new Set(people)] : "admins";
+	return people.length || by.kind !== "agent" ? [...new Set(people)] : "admins";
 }
 
 /** Text a caller wrote, trimmed and within its limit; "" when left out. */
@@ -540,15 +540,29 @@ export class BoardService {
 		});
 	}
 
-	/** Tells people of a question that waits for them, and of a card they got. */
+	/** Tells people of a card that waits for them, and of a card they got. */
 	private tellPeople(card: StoredCard, entries: BoardActivity[]) {
 		const { people } = this.options;
 		if (!people) return;
 		const { workspaceId, id: cardId, revision, title, question } = card;
 		const about = { cardId, revision, title };
-		for (const { type, at, by, assignee } of entries) {
+		for (const { type, at, by, assignee, to } of entries) {
+			// A loop gives its step in In review to who verifies it, by name.
+			if (
+				type === "moved" &&
+				to === "in_review" &&
+				card.column === to &&
+				!card.loop
+			)
+				people(workspaceId, peopleOf(card, by), {
+					...about,
+					key: `card:review:${workspaceId}:${cardId}:${revision}`,
+					type: "card.review",
+					at: card.movedAt,
+					by,
+				});
 			if (type === "question" && question)
-				people(workspaceId, askedOf(card), {
+				people(workspaceId, peopleOf(card, question.by), {
 					...about,
 					key: `card:question:${workspaceId}:${cardId}:${revision}`,
 					type: "card.question",
@@ -575,16 +589,23 @@ export class BoardService {
 	async personNoticeHolds(
 		workspaceId: string,
 		userId: string,
-		notice: Extract<PersonNotice, { type: "card.question" | "card.assigned" }>,
+		notice: Extract<PersonNotice, { cardId: string; revision: number }>,
 	): Promise<boolean> {
 		const number = boardCardNumber(notice.cardId);
 		const card =
 			number === null ? null : await this.repository.get(workspaceId, number);
 		if (!card) return false;
-		return notice.type === "card.question"
-			? card.column === "needs_you" && card.question?.at === notice.at
-			: card.column !== "done" &&
-					same(card.assignee, { kind: "user", id: userId });
+		switch (notice.type) {
+			case "card.question":
+				return card.column === "needs_you" && card.question?.at === notice.at;
+			case "card.review":
+				return card.column === "in_review" && card.movedAt === notice.at;
+			case "card.assigned":
+				return (
+					card.column !== "done" &&
+					same(card.assignee, { kind: "user", id: userId })
+				);
+		}
 	}
 
 	/**

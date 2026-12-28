@@ -45,8 +45,15 @@ export type CaseNotice = {
 	at: string;
 	outcomeId: string | null;
 };
-/** The outcome of a case asked from a board card, not yet told to the board. */
-export type CardNotice = { key: string; type: "card.decided"; at: string };
+/**
+ * What is owed to no agent. `card.decided`: the outcome of a case asked from a
+ * board card, not yet told to the board. `decision.unassigned`: nobody can
+ * decide, not yet told to the admins of the workspace.
+ */
+export type CaseTask = { key: string; at: string } & (
+	| { type: "card.decided" }
+	| { type: "decision.unassigned" }
+);
 export type StoredCase = Omit<DecisionCase, "canAct" | "canHandoff"> & {
 	/** Set only when the gateway opens a case for an executable loop run. */
 	loopOwned?: true;
@@ -54,7 +61,7 @@ export type StoredCase = Omit<DecisionCase, "canAct" | "canHandoff"> & {
 	stepIndex: number;
 	checkAt: string | null;
 	/** What is still owed about the case. Each is kept until it is done. */
-	notices: Array<CaseNotice | CardNotice>;
+	notices: Array<CaseNotice | CaseTask>;
 	/** Identifies a prepared transition even if a different process helps it finish. */
 	changeIds: string[];
 };
