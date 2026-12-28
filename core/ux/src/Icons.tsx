@@ -37,9 +37,11 @@ export function Icon({
 		| "pull"
 		| "attach"
 		| "file"
-		| "download";
+		| "download"
+		| "bell";
 }) {
 	const paths = {
+		bell: "M6 16V10a6 6 0 0 1 12 0v6l2 2H4z M10 21h4",
 		check: "m5 12 4 4 10-10",
 		back: "M19 12H5 M11 6l-6 6 6 6",
 		forward: "m9 6 6 6-6 6",

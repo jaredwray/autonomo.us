@@ -242,7 +242,8 @@ describe("notifications in Profile settings", () => {
 		const card = await openCard();
 		expect(await card.findByText(/This deployment cannot send/)).toBeTruthy();
 		expect(card.queryByRole("button")).toBeNull();
-		expect(card.queryByRole("checkbox")).toBeNull();
+		// They also decide what the list of the sidebar has.
+		expect(card.getAllByRole("checkbox")).toHaveLength(2);
 	});
 
 	it("leave no half of a subscription when the gateway refuses it", async () => {

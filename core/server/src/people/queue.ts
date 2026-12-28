@@ -17,7 +17,8 @@ export type StoredPersonNotice = {
 	notice: PersonNotice;
 	/** The tag of the message, for `takeSound`. */
 	tag: string;
-	status: "queued" | "sent" | "dropped" | "failed";
+	/** `listed`: no browser was on, so only the dashboard shows it. */
+	status: "queued" | "sent" | "dropped" | "failed" | "listed";
 	createdAt: string;
 	/** When the next attempt is due, while the status is `queued`. */
 	dueAt: string | null;
@@ -30,9 +31,13 @@ export type StoredPersonNotice = {
 	remaining: string[] | null;
 	/** When a push service last accepted it. */
 	sentAt: string | null;
+	/** When the person read it. A record from before this field has none. */
+	readAt?: string | null;
 	/** A TTL index deletes the record then. */
 	purgeAt: Date;
 };
+/** The workspaces that a person can open now, and those they are an admin of. */
+export type NoticeScope = { workspaceIds: string[]; adminOf: string[] };
 /** The notice that last took the sound of a tag, for one person. */
 type StoredSound = {
 	/** `<user id>:<tag>`. */
@@ -55,6 +60,12 @@ export type NoticeResult = Pick<
 	StoredPersonNotice,
 	"status" | "dueAt" | "remaining" | "sentAt"
 >;
+
+/** The notices to read: some of them, or each one up to a time. */
+export type NoticesToRead = { ids: string[] } | { upTo: string };
+
+/** The most unread notices that a count looks at: a badge shows 99+. */
+const UNREAD_LIMIT = 100;
 
 /**
  * Storage for the notices of people. The memory and MongoDB implementations
@@ -87,6 +98,18 @@ export interface PersonNoticeQueue {
 		now: string,
 		since: string,
 	): Promise<boolean>;
+	/** What a person was told, the newest first. */
+	list(
+		userId: string,
+		scope: NoticeScope,
+		limit: number,
+	): Promise<StoredPersonNotice[]>;
+	/** How many of those they did not read, up to 100. */
+	unread(userId: string, scope: NoticeScope): Promise<number>;
+	/** A notice that was read before keeps its time. */
+	markRead(userId: string, which: NoticesToRead, now: string): Promise<void>;
+	/** Deletes all of a person who left the gateway. */
+	removeUser(userId: string): Promise<void>;
 }
 
 /** Kept in process memory, until restart. */
@@ -140,6 +163,40 @@ export class MemoryPersonNoticeQueue implements PersonNoticeQueue {
 		this.sounds.set(sound._id, sound);
 		return true;
 	}
+	private seen(userId: string, { workspaceIds, adminOf }: NoticeScope) {
+		return [...this.notices.values()].filter(
+			(notice) =>
+				notice.userId === userId &&
+				(notice.via === "admin" ? adminOf : workspaceIds).includes(
+					notice.workspaceId,
+				),
+		);
+	}
+	async list(userId: string, scope: NoticeScope, limit: number) {
+		return this.seen(userId, scope)
+			.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+			.slice(0, limit)
+			.map((notice) => structuredClone(notice));
+	}
+	async unread(userId: string, scope: NoticeScope) {
+		const unread = this.seen(userId, scope).filter(({ readAt }) => !readAt);
+		return Math.min(unread.length, UNREAD_LIMIT);
+	}
+	async markRead(userId: string, which: NoticesToRead, now: string) {
+		for (const notice of this.notices.values())
+			if (
+				notice.userId === userId &&
+				!notice.readAt &&
+				("ids" in which
+					? which.ids.includes(notice._id)
+					: notice.createdAt <= which.upTo)
+			)
+				notice.readAt = now;
+	}
+	async removeUser(userId: string) {
+		for (const [id, notice] of this.notices)
+			if (notice.userId === userId) this.notices.delete(id);
+	}
 }
 
 export class MongoPersonNoticeQueue implements PersonNoticeQueue {
@@ -154,6 +211,7 @@ export class MongoPersonNoticeQueue implements PersonNoticeQueue {
 		this.indexed ??= items
 			.createIndexes([
 				{ key: { status: 1, dueAt: 1 }, name: "due" },
+				{ key: { userId: 1, createdAt: -1 }, name: "person" },
 				{ key: { purgeAt: 1 }, name: "purge", expireAfterSeconds: 0 },
 			])
 			.catch((error) => {
@@ -228,5 +286,45 @@ export class MongoPersonNoticeQueue implements PersonNoticeQueue {
 			if (isDuplicateKey(error)) return false;
 			throw error;
 		}
+	}
+	private static seen(
+		userId: string,
+		{ workspaceIds, adminOf }: NoticeScope,
+	): Filter<StoredPersonNotice> {
+		return {
+			userId: { $eq: userId },
+			$or: [
+				{ via: { $ne: "admin" }, workspaceId: { $in: workspaceIds } },
+				{ via: "admin", workspaceId: { $in: adminOf } },
+			],
+		};
+	}
+	async list(userId: string, scope: NoticeScope, limit: number) {
+		return (await this.items())
+			.find(MongoPersonNoticeQueue.seen(userId, scope))
+			.sort({ createdAt: -1 })
+			.limit(limit)
+			.toArray();
+	}
+	async unread(userId: string, scope: NoticeScope) {
+		return (await this.items()).countDocuments(
+			{ ...MongoPersonNoticeQueue.seen(userId, scope), readAt: null },
+			{ limit: UNREAD_LIMIT },
+		);
+	}
+	async markRead(userId: string, which: NoticesToRead, now: string) {
+		await (await this.items()).updateMany(
+			{
+				userId: { $eq: userId },
+				readAt: null,
+				...("ids" in which
+					? { _id: { $in: which.ids } }
+					: { createdAt: { $lte: which.upTo } }),
+			},
+			{ $set: { readAt: now } },
+		);
+	}
+	async removeUser(userId: string) {
+		await (await this.items()).deleteMany({ userId: { $eq: userId } });
 	}
 }

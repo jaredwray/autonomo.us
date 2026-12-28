@@ -178,7 +178,12 @@ without credentials still get 401.
 
 ### Notifications for people
 
-A browser can show a notification when something waits for you, also when the
+**Notifications** in the sidebar lists what you were told in the last 30 days,
+from each workspace that you can open. The number is how many you did not read.
+A click opens the page that a notification is about, and marks it as read. A
+visit to that page does the same. There is nothing to turn on.
+
+A browser can also show a notification when something waits for you, when the
 dashboard is not open. To turn it on:
 
 1. Open your name in the sidebar, and choose **Profile settings**.
@@ -207,10 +212,11 @@ You get a notification in these cases:
   thread subjects. It never has the text of a question, a message or a note.
 - **A click** opens the card, the thread, the decision, the proposals, the
   budget policies or the agent.
-- **A notification that is out of date is not sent**, for example when you read
-  the message first.
+- **A notification that is out of date is not sent** to a browser, for example
+  when you read the message first. The list keeps it.
 - **Profile settings** also has the choices: replies in your threads, which are
-  off at the start, and the notifications for admins, which are on.
+  off at the start, and the notifications for admins, which are on. The choices
+  are for the list and for each browser.
 - **On an iPhone or iPad**, first add autonomo.us to the Home Screen: tap
   **Share**, then **Add to Home Screen**. Open it from there and sign in.
 - **A browser gets notifications while its session is live.** They stop when
@@ -228,7 +234,8 @@ only that browser can decrypt it. If a push service does not answer, the gateway
 tries again four times, after at least 10 seconds, 1 minute, 5 minutes and 30
 minutes. With MongoDB, subscriptions are in `gateway_push_subscriptions` and
 notifications in `gateway_person_notices`. The gateway keeps a notification
-for 7 days. Without MongoDB, turn notifications on again after each restart.
+for 30 days, with the names and titles in it. Without MongoDB, a restart deletes
+the list, and you must turn browser notifications on again.
 
 ## Workspaces
 
@@ -383,6 +390,7 @@ through environment variables:
 - `POST /v1/setup` — while setup is open: `{ email, name, password, data? }` creates an owner and returns `{ token, expiresAt, user }`. Requires `Authorization: Bearer <SETUP_TOKEN>` when it is set; returns 409 once setup is complete and the token is spent. `data` is `keep` (default) or `clear`; with the setup token, `keep` recovers an existing account with that email, and `clear` deletes the gateway's data first (403 without `SETUP_TOKEN`, 409 without MongoDB). `GET /v1/setup/token` checks a setup token before the form is shown and returns `{ existing, canClear }`: counts of `accounts`, `invites`, `connections`, `tokens`, `workspaces` (besides Default), `notes`, and `usageEvents`.
 - `POST /v1/auth/session` — public sign-in with `{ email, password }`; returns `{ token, expiresAt, user }`. Send `Authorization: Bearer <token>` on later requests. `GET` returns the current identity; `DELETE` signs out that session.
 - `PUT /v1/auth/password` — signed-in member: `{ currentPassword, newPassword }`.
+- `GET /v1/notifications` — signed-in member: `{ unread, notifications }`, the member's own [list](#notifications-for-people). It has the 50 newest, each with `{ id, at, workspaceId, title, body, url, read }`. `unread` counts all of them, up to 100. `POST /v1/notifications/read` marks some as read with `{ ids }`, or each one up to a time with `{ upTo }`, and returns the new list. No API token can call these routes.
 - `GET /v1/push` — signed-in member: `{ available, publicKey, subscriptions, muted, admin }`, the member's own [browser notifications](#notifications-for-people). It never returns an endpoint. No API token can call the `/v1/push` routes.
 - `POST /v1/push/subscriptions` — turn on the browser of this session: `{ endpoint, keys: { p256dh, auth }, applicationServerKey }`. `PUT /v1/push/subscriptions/current` takes the same with an optional `previousEndpoint`, and renews a browser that is on; it returns 404 for one that is not.
 - `DELETE /v1/push/subscriptions/:id` — turn off one of the member's browsers. The id `current` is the browser of this session.

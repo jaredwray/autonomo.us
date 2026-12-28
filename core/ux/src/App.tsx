@@ -37,6 +37,7 @@ import { Dashboard } from "./Dashboard.js";
 import { Icon } from "./Icons.js";
 import { LoadingBanner } from "./LoadingBanner.js";
 import { ModelsView } from "./ModelsView.js";
+import { NotificationBell } from "./NotificationBell.js";
 import { OrganizationView } from "./OrganizationView.js";
 import { overviewBadges } from "./overview-items.js";
 import { useOverview } from "./overview-state.js";
@@ -660,6 +661,11 @@ export function App() {
 						),
 					)}
 				</nav>
+				<NotificationBell
+					key={user.id}
+					collapsed={collapsed}
+					workspaces={workspaces}
+				/>
 				<div className="sidebar-account" ref={accountRef}>
 					<button
 						type="button"

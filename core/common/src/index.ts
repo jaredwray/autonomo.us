@@ -266,6 +266,12 @@ export type {
 	PublishLoopWorkflow,
 } from "./loops.js";
 export { LOOP_DEFAULTS } from "./loops.js";
+export {
+	NOTIFICATION_LIST_LIMIT,
+	type PersonNotification,
+	type PersonNotifications,
+	type ReadNotificationsRequest,
+} from "./notifications.js";
 export type {
 	ActOnDecision,
 	DecisionAction,

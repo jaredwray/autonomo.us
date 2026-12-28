@@ -221,7 +221,7 @@ A notification says what happened and where, and never gives the content. `board
 
 ## How a person hears of a card
 
-A person who turned on [browser notifications](../README.md#notifications-for-people) gets one in these cases:
+A person gets a [notification](../README.md#notifications-for-people) in these cases. The list in the sidebar has each one. A browser shows it too, if the person turned that on.
 
 | Case | Who gets it |
 | --- | --- |
@@ -233,7 +233,7 @@ A person who turned on [browser notifications](../README.md#notifications-for-pe
 | Nobody can make a decision on a card. | The workspace admins. |
 | A decision on a card waits for a person. | That person, if a different person or an agent asked for it. |
 
-The gateway examines each notification again just before it sends it. It does not send one about a question that has an answer, a card that is no longer assigned to the person, or a message that the person read.
+The gateway examines each notification again just before it sends it to a browser. It does not send one about a question that has an answer, a card that is no longer assigned to the person, or a message that the person read.
 
 ## Wake an agent about its cards
 

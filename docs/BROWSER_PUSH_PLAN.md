@@ -16,6 +16,7 @@ The work is different from the plan in these points:
 - The removal of a person from the team deletes their subscriptions and settings. Section 7.3 had no hook for this.
 - `queue.takeSound` replaces `queue.sentSince`. It is one atomic write to `gateway_person_sounds`, so two notices that are sent at the same time make one sound.
 - A later change added these events: `card.review`, `thread.replied`, `decision.unassigned`, `budget.used_up` and `agent.token_expiring`. `thread.replied` has its own group, `threads`, which is off until the person turns it on.
+- A later change added a list in the dashboard, `GET /v1/notifications`. `gateway_person_notices` thus has a record for each person, with or without a browser that is on. A record with the status `listed` is never sent. The gateway keeps each record for 30 days, not 7.
 - The card shows its state and the result of a test in one status line.
 
 This plan gives people notifications outside the dashboard. The first channel is browser push (Web Push).
@@ -26,7 +27,7 @@ The owner made this request:
 - Today only agents get notifications. People see a change only when they open the dashboard.
 - Browser push is the first channel for people.
 - It must be really easy to turn on, and it must be robust.
-- It must leave room for email and Slack. Do not build them now.
+- It must leave room for email and Slack. Do not build them now. (The owner later decided against both.)
 - Build the smallest version that works end to end.
 
 File references use the form `path:line`. Paths without a prefix are below `core/server/src/`.
@@ -1116,5 +1117,4 @@ Chrome or Edge on a desktop, Firefox, Safari on macOS, Chrome on Android, and Sa
 
 ## 18. Later
 
-- A list of recent notices in the dashboard, from `gateway_person_notices`.
 - A public route that lets a service worker report a new endpoint with the old endpoint as its proof.

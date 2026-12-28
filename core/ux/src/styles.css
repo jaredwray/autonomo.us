@@ -963,8 +963,27 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .link-button:hover { background: transparent; text-decoration: underline; }
 @media (max-width: 480px) { .auth-card { padding: 22px 18px; } }
 
+/* The bell above the account, and the list that it opens */
+.notices { position: relative; margin-top: auto; }
+.notices > .nav-item { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.notices > .nav-item:hover, .notices > .nav-item[aria-expanded="true"] { background: var(--page); }
+.notices-menu { position: absolute; bottom: calc(100% + 8px); left: 0; width: min(360px, calc(100vw - 28px)); max-height: min(480px, 60vh); overflow-y: auto; padding: 6px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface-1); box-shadow: 0 8px 24px #0003; }
+.notices-menu header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; }
+.notices-menu h2 { margin: 0; font-size: 14px; }
+.notices-menu header button { padding: 0; border: 0; background: transparent; color: var(--series-1); font: inherit; font-size: 13px; cursor: pointer; }
+.notices-menu ul { margin: 0; padding: 0; list-style: none; }
+.notices-menu a { display: grid; gap: 2px; padding: 10px; border-radius: 6px; color: var(--text-secondary); font-size: 13px; text-decoration: none; overflow-wrap: anywhere; }
+.notices-menu a:hover { background: var(--page); }
+.notices-menu a strong { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.notices-menu a.unread strong { color: var(--text-primary); font-weight: 650; }
+.app-shell .notices-menu .nav-attention { position: static; flex: none; margin-left: auto; }
+/* A short window has room for the bell and the account. */
+@media (max-height: 700px) { .sidebar { padding-top: 16px; } .sidebar-brand { margin-bottom: 16px; } .sidebar nav { gap: 2px; } }
+.notices-menu small { color: var(--text-muted); }
+.notices-note { margin: 0; padding: 4px 10px 12px; color: var(--text-secondary); font-size: 13px; }
+
 /* Signed-in account in the sidebar */
-.sidebar-account { position: relative; margin-top: auto; padding-top: 18px; border-top: 1px solid var(--hairline); }
+.sidebar-account { position: relative; margin-top: 12px; padding-top: 18px; border-top: 1px solid var(--hairline); }
 .sidebar-account .sidebar-lock { margin-top: 0; }
 .sidebar-user { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 4px; }
 .sidebar-avatar { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--series-1) 14%, var(--surface-1)); color: var(--series-1); font-weight: 650; }
