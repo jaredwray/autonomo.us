@@ -205,7 +205,8 @@ You get a notification in these cases:
 
 - **The screen lock** can show a notification. It has names, card titles and
   thread subjects. It never has the text of a question, a message or a note.
-- **A click** opens the card, the thread, the decision or the proposals.
+- **A click** opens the card, the thread, the decision, the proposals, the
+  budget policies or the agent.
 - **A notification that is out of date is not sent**, for example when you read
   the message first.
 - **Profile settings** also has the choices: replies in your threads, which are
