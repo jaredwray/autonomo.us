@@ -107,17 +107,25 @@ describe("a person's list of notifications", () => {
 			g.ok("PUT", `/v1/${other.id}/members/${g.member.user.id}`, {
 				body: { role },
 			});
+		await g.ok("PUT", "/v1/push/settings", {
+			token: admin.token,
+			body: { muted: ["admin"] },
+		});
 		await role("admin");
-		await g.assign("Cut the trailer", other.id);
+		const card = await g.assign("Cut the trailer", other.id);
+		await g.ok(
+			"POST",
+			`/v1/${other.id}/board/cards/B-1/decisions`,
+			{
+				body: { question: "May I?", expectedRevision: card.revision },
+			},
+			201,
+		);
 		await g.assign("Ship it");
 		const scout = await g.agent("Scout", ["mcp:read", "mcp:call", "board:act"]);
 		await g.tool(scout.secret, "board_create", { title: "Rotate the logs" });
 		const claimed = await g.tool<BoardCard>(scout.secret, "board_claim", {
 			card: "B-2",
-		});
-		await g.ok("PUT", "/v1/push/settings", {
-			token: admin.token,
-			body: { muted: ["admin"] },
 		});
 		await g.tool(scout.secret, "board_move", {
 			card: "B-2",
@@ -128,10 +136,14 @@ describe("a person's list of notifications", () => {
 		expect(await g.titles(g.owner.token)).toEqual(["B-2 is ready for review"]);
 		expect(await g.titles(admin.token)).toEqual([]);
 
+		const assigned = ["B-1 is assigned to you", "B-1 is assigned to you"];
 		expect((await g.titles()).sort()).toEqual([
-			"B-1 is assigned to you",
-			"B-1 is assigned to you",
+			"A decision waits for an admin",
+			...assigned,
 		]);
+		await role("member");
+		expect((await g.list()).unread).toBe(2);
+		expect(await g.titles()).toEqual(assigned);
 		await g.ok("DELETE", `/v1/${other.id}/members/${g.member.user.id}`);
 		expect(await g.list()).toMatchObject({
 			unread: 1,
@@ -160,7 +172,12 @@ describe("a person's list of notifications", () => {
 					(await g.refused(method, path, { token: as, body })).status,
 					`${method} ${path}`,
 				).toBe(status);
-		for (const body of [{}, { ids: [] }, { upTo: "later" }])
+		for (const body of [
+			{},
+			{ ids: [] },
+			{ upTo: "later" },
+			{ upTo: "2026-12-31T23:59:60Z" },
+		])
 			expect((await g.refused("POST", READ, { body })).status).toBe(400);
 	});
 });

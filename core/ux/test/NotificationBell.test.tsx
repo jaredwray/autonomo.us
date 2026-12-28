@@ -59,7 +59,13 @@ async function boot(questions: number) {
 		name: "Scout",
 		description: "",
 		ttlDays: 7,
-		permissions: ["mcp:read", "mcp:call", "board:act", "board:read"],
+		permissions: [
+			"mcp:read",
+			"mcp:call",
+			"board:act",
+			"board:read",
+			"board:talk",
+		],
 	});
 	const tool = async (name: string, args: object) => {
 		const answer = await fetch(`${url}/mcp`, {
@@ -90,7 +96,7 @@ async function boot(questions: number) {
 	}
 	const list = () => api<PersonNotifications>("/v1/notifications");
 	await waitFor(async () => expect((await list()).unread).toBe(questions));
-	return { base: `#/w/${id}`, list };
+	return { base: `#/w/${id}`, list, tool, api };
 }
 const show = async () => {
 	render(
@@ -137,11 +143,22 @@ describe("the bell", () => {
 
 	it("marks as read what the page on screen is about", async () => {
 		const g = await boot(2);
+		const { user } = await g.api<{ user: { id: string } }>("/v1/auth/session");
+		await g.tool("board_thread_open", {
+			subject: "Release plan",
+			text: "Ready?",
+			mention: [`user:${user.id}`],
+		});
+		await waitFor(async () => expect((await g.list()).unread).toBe(3));
+		// The board is the address of that thread, and does not show it.
+		window.location.hash = `${g.base}/board`;
+		const bell = await show();
+		expect(await within(bell).findByText("3")).toBeTruthy();
 		// As a click on a browser notification does.
 		window.location.hash = `${g.base}/board/B-1`;
-		await show();
 		await waitFor(async () =>
 			expect((await g.list()).notifications.map(({ read }) => read)).toEqual([
+				false,
 				false,
 				true,
 			]),

@@ -181,7 +181,8 @@ without credentials still get 401.
 **Notifications** in the sidebar lists what you were told in the last 30 days,
 from each workspace that you can open. The number is how many you did not read.
 A click opens the page that a notification is about, and marks it as read. A
-visit to that page does the same. There is nothing to turn on.
+visit to that page does the same, except for a thread that is on no card. There
+is nothing to turn on.
 
 A browser can also show a notification when something waits for you, when the
 dashboard is not open. To turn it on:

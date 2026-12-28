@@ -7,6 +7,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { signedInMember } from "../auth/access.js";
 import { personMessage } from "../people/message.js";
 import type { NoticeScope, PersonNoticeQueue } from "../people/queue.js";
+import { ServiceError } from "../service-error.js";
 import type { WorkspaceStore } from "../workspaces/store.js";
 import { agentRouteErrors } from "./agents.js";
 import { accessibleWorkspaces } from "./workspaces.js";
@@ -96,11 +97,12 @@ export async function notificationRoutes(
 		},
 		async (request) => {
 			const { body } = request;
+			const upTo = "upTo" in body ? Date.parse(body.upTo) : 0;
+			// The schema lets a leap second pass.
+			if (Number.isNaN(upTo)) throw new ServiceError("That is not a time.");
 			await notices.markRead(
 				signedInMember(request).id,
-				"ids" in body
-					? body
-					: { upTo: new Date(Date.parse(body.upTo)).toISOString() },
+				"ids" in body ? body : { upTo: new Date(upTo).toISOString() },
 				new Date().toISOString(),
 			);
 			return list(request);

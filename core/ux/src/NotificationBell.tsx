@@ -11,6 +11,13 @@ import { Icon } from "./Icons.js";
 export const notificationTimings = { intervalMs: 60_000 };
 
 /**
+ * A thread that is on no card has only the address of the board, which shows
+ * much more: a visit there does not say that the person saw the thread.
+ */
+const isShown = (url: string) =>
+	url === window.location.hash && !url.endsWith("/board");
+
+/**
  * The person's own notifications, from each workspace they can open. A visit
  * to the page that a notification is about marks it as read, also when a
  * browser notification or a link led there.
@@ -53,7 +60,7 @@ function useNotifications() {
 		const visit = () => {
 			if (document.hidden) return;
 			const ids = (data?.notifications ?? []).flatMap((each) =>
-				!each.read && each.url === window.location.hash ? [each.id] : [],
+				!each.read && isShown(each.url) ? [each.id] : [],
 			);
 			if (ids.length) void read({ ids });
 		};
