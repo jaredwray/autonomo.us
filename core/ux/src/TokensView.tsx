@@ -42,6 +42,8 @@ export type TokenViewConfig<Permission extends string> = {
 	connectionNote?: string;
 	permissionHint: string;
 	permissions: Record<Permission, string>;
+	/** What a new record starts with; nothing when left out. */
+	defaultPermissions?: readonly Permission[];
 	permissionGroups: readonly {
 		resource: string;
 		label: string;
@@ -154,7 +156,7 @@ export function TokenForm<Permission extends string>({
 	const [name, setName] = useState(token?.name ?? "");
 	const [description, setDescription] = useState(token?.description ?? "");
 	const [permissions, setPermissions] = useState<Permission[]>(() => [
-		...(token?.permissions ?? []),
+		...(token?.permissions ?? config.defaultPermissions ?? []),
 	]);
 	const [ttl, setTtl] = useState<ApiTokenTtl>(token?.ttlDays ?? 30);
 	const [overlap, setOverlap] = useState("86400");

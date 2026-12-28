@@ -26,6 +26,8 @@ export const MAX_COMMITMENTS = 500;
 const MAX_EVIDENCE_LENGTH = 500;
 const MAX_EVENT_TEXT = 1000;
 const WRITE_ATTEMPTS = 3;
+/** Notes read at a time to find every overdue commitment. */
+const PAGE = 200;
 const EVENT_KINDS: readonly SynapseCommitmentEvent["kind"][] = [
 	"message",
 	"meeting",
@@ -36,6 +38,13 @@ const EVENT_KINDS: readonly SynapseCommitmentEvent["kind"][] = [
 
 const label = (status: SynapseCommitmentStatus) =>
 	`${status[0].toUpperCase()}${status.slice(1)}`;
+
+export type OverdueCommitment = {
+	noteId: string;
+	title: string;
+	owner: string[];
+	due: string;
+};
 
 /** A commitment note read as a record. `today` decides whether it is overdue. */
 export function commitmentOf(
@@ -131,6 +140,42 @@ export class SynapseCommitments {
 					(filter.overdue === undefined || item.overdue === filter.overdue),
 			)
 			.sort(byUrgency);
+	}
+
+	/**
+	 * Every commitment of the space itself that is overdue today and was due on
+	 * `since` or later, by note.
+	 */
+	async overdue(
+		space: SynapseSpaceId,
+		since: string,
+	): Promise<OverdueCommitment[]> {
+		const today = this.synapse.today();
+		const found: OverdueCommitment[] = [];
+		for (let offset = 0; ; offset += PAGE) {
+			const notes = await this.synapse.repository.findNotes(
+				{ space, categoryKey: COMMITMENTS_KEY },
+				{ sort: { by: "titleKey", direction: "asc" }, limit: PAGE, offset },
+			);
+			for (const note of notes) {
+				const { overdue, owner, due, title } = commitmentOf(note, today);
+				if (overdue && due && due >= since)
+					found.push({ noteId: note.id, title, owner, due });
+			}
+			if (notes.length < PAGE) return found;
+		}
+	}
+
+	/** Whether the commitment is still overdue, and due the same day. */
+	async stillOverdue(
+		space: SynapseSpaceId,
+		title: string,
+		due: string,
+	): Promise<boolean> {
+		const note = await this.synapse.repository.getNote(space, titleKey(title));
+		if (!note?.categoryKeys.includes(COMMITMENTS_KEY)) return false;
+		const commitment = commitmentOf(note, this.synapse.today());
+		return commitment.overdue && commitment.due === due;
 	}
 
 	/** Evidence as it is stored: a link when it names a note of the space, else the reference as given. */

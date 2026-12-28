@@ -141,11 +141,7 @@ describe.each(backends)("the thread repository on %s", (_name, make, run) => {
 			{} as never,
 			{ changed: async (_workspace, change) => void told.add(change.key) },
 		);
-		await threads.deleteByCard(
-			workspace,
-			{ id: "B-3", assignee: null },
-			founder,
-		);
+		await threads.deleteByCard(workspace, "B-3", [], founder);
 		expect(told.size).toBe(total);
 		expect(await count(null)).toBe(0);
 	});

@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { SynapseProposal } from "@autonomo.us/common";
+import type {
+	AgentWebhookEventGroup,
+	SynapseProposal,
+} from "@autonomo.us/common";
 import { describe, expect, it, vi } from "vitest";
 import type {
 	WebhookRequest,
@@ -401,6 +404,95 @@ describe("agent webhook delivery in process", () => {
 			}),
 		).rejects.toThrow("not a signature style");
 		await webhooks.close();
+	});
+
+	it("reads a webhook from before the groups for every change as having them, until someone clears one", async () => {
+		const repository = new MemoryAgentWebhookRepository();
+		const { webhooks } = setUp({ repository });
+		const cardChanged = {
+			type: "card.changed" as const,
+			at: new Date().toISOString(),
+			scope: "own" as const,
+			cardId: "B-1",
+			title: "Cut the trailer",
+			column: "todo" as const,
+			revision: 2,
+			changes: ["note" as const],
+			by: { kind: "user" as const, id: "u1", name: "Jared" },
+		};
+		const threadChanged = {
+			type: "thread.changed" as const,
+			at: cardChanged.at,
+			scope: "own" as const,
+			threadId: "T-1",
+			cardId: "B-1",
+			subject: "Which cut?",
+			change: "message" as const,
+			seq: 2,
+			by: cardChanged.by,
+		};
+		/** Saves a webhook as the release before the groups did. */
+		const old = async (events: AgentWebhookEventGroup[]) => {
+			const agentId = randomUUID();
+			await webhooks.create(
+				WORKSPACE,
+				agentId,
+				{ url: "https://hooks.example.com/x", events },
+				"Producer",
+			);
+			const saved = await repository.get(WORKSPACE, agentId);
+			if (!saved) throw new Error("not saved");
+			const { eventsVersion: _version, ...before } = saved;
+			await repository.replace({ ...before, version: 2 }, 1);
+			return agentId;
+		};
+		/** The events queued for the agent when a card and a thread change. */
+		const queued = async (agentId: string, key: string) => {
+			for (const event of [cardChanged, threadChanged])
+				await webhooks.notify(WORKSPACE, [agentId], () => ({
+					event,
+					key: `${event.type}:${key}`,
+				}));
+			const { queue = [] } = (await repository.get(WORKSPACE, agentId)) ?? {};
+			return queue.map((event) => event.type);
+		};
+		try {
+			const worker = await old(["board", "threads"]);
+			expect((await webhooks.get(WORKSPACE, worker))?.events).toEqual([
+				"board",
+				"card-changes",
+				"threads",
+				"thread-changes",
+			]);
+			expect(await queued(worker, "1")).toEqual([
+				"card.changed",
+				"thread.changed",
+			]);
+			// One that never heard of cards or threads does not start to.
+			const proposer = await old(["proposals"]);
+			expect(await queued(proposer, "1")).toEqual([]);
+
+			// A group someone clears stays cleared, through later saves too.
+			const picky = await old(["board", "threads"]);
+			await webhooks.update(WORKSPACE, picky, {
+				events: ["board", "threads", "thread-changes"],
+			});
+			await webhooks.update(WORKSPACE, picky, {
+				url: "https://hooks.example.com/y",
+			});
+			expect(await queued(picky, "1")).toEqual(["thread.changed"]);
+			// A save that names no groups keeps the ones the webhook was read with.
+			const moved = await old(["board"]);
+			await webhooks.update(WORKSPACE, moved, {
+				url: "https://hooks.example.com/y",
+			});
+			expect((await repository.get(WORKSPACE, moved))?.events).toEqual([
+				"board",
+				"card-changes",
+			]);
+		} finally {
+			await webhooks.close();
+		}
 	});
 
 	it("stops waiting for a host lookup that never answers", async () => {

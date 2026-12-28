@@ -113,7 +113,7 @@ describe("an agent's event feed", () => {
 		});
 		// Events of another kind are passed over without ending the read early.
 		expect(
-			scan(feed, at(0), (event) => event.type === "web.changed", 2),
+			scan(feed, at(0), ({ event }) => event.type === "web.changed", 2),
 		).toMatchObject({ events: [], position: at(5), hasMore: false });
 		// A position of another feed, or ahead of this one, cannot be resumed.
 		for (const from of [{ epoch: "other", seq: 2 }, at(9)])
@@ -184,11 +184,19 @@ for (const kind of ["memory", "mongodb"] as const) {
 
 describe("the event catalog", () => {
 	it("matches an event by type and by each argument", () => {
-		expect(matches("synapse.note_created", {}, noted("shared"))).toBe(true);
 		expect(
-			matches("synapse.note_created", { space: "agent" }, noted("shared")),
+			matches("synapse.note_created", {}, { event: noted("shared") }),
+		).toBe(true);
+		expect(
+			matches(
+				"synapse.note_created",
+				{ space: "agent" },
+				{ event: noted("shared") },
+			),
 		).toBe(false);
-		expect(matches("synapse.note_updated", {}, noted("shared"))).toBe(false);
+		expect(
+			matches("synapse.note_updated", {}, { event: noted("shared") }),
+		).toBe(false);
 	});
 
 	it("offers a type only to an agent whose grants could ever hear it", () => {

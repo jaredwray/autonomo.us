@@ -1,3 +1,4 @@
+import type { AgentWake } from "./agent-notifications.js";
 import type { BoardFileRef } from "./board-files.js";
 
 /**
@@ -302,6 +303,18 @@ export type BoardAssignee = BoardMember & {
 	 * person.
 	 */
 	canTalk: boolean;
+	/**
+	 * False for an agent that lacks the grants to read every card (`mcp:read`,
+	 * `mcp:call`, and `board:read`): it reads only the cards assigned to it.
+	 * Always true for a person.
+	 */
+	canRead: boolean;
+	/**
+	 * For an agent in a list: what wakes it when a card it is on changes.
+	 * `webhook`: its webhook is sent each change. `listening`: an MCP client
+	 * of its listened lately. `none`: it finds changes when it next asks.
+	 */
+	wake?: AgentWake;
 };
 export type BoardAssignees = { assignees: BoardAssignee[] };
 

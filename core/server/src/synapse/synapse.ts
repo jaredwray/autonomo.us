@@ -15,6 +15,7 @@ import {
 	type SynapseDaily,
 	type SynapseEvidence,
 	type SynapseExport,
+	type SynapseFlag,
 	type SynapseGraph,
 	type SynapseGraphNode,
 	type SynapseHistory,
@@ -337,6 +338,14 @@ export type SynapseChange = {
 	| { kind: "imported"; created: number; updated: number }
 );
 
+/** A flag that was filed, or settled by someone. */
+export type SynapseFlagChange = {
+	kind: "filed" | "settled";
+	flag: SynapseFlag;
+	actor: SynapseActor;
+	at: string;
+};
+
 export type SynapseServiceOptions = {
 	/** IANA time zone deciding "today" for templates, daily notes, and the log. */
 	timeZone: string;
@@ -347,6 +356,8 @@ export type SynapseServiceOptions = {
 	 * (category notes, links rewritten by a rename) are not reported.
 	 */
 	onChange?: (change: SynapseChange) => unknown;
+	/** Called after a flag is filed or settled. A failure here never fails that. */
+	onFlag?: (change: SynapseFlagChange) => unknown;
 };
 
 /** Synapse's behavior over a repository; see docs/SYNAPSE.md. */
@@ -354,6 +365,7 @@ export class SynapseService {
 	readonly timeZone: string;
 	private readonly clock: () => number;
 	private readonly onChange: SynapseServiceOptions["onChange"];
+	private readonly onFlag: SynapseServiceOptions["onFlag"];
 	constructor(
 		readonly repository: SynapseRepository,
 		options: SynapseServiceOptions,
@@ -361,6 +373,19 @@ export class SynapseService {
 		this.timeZone = options.timeZone;
 		this.clock = options.now ?? Date.now;
 		this.onChange = options.onChange;
+		this.onFlag = options.onFlag;
+	}
+	/** Tells whoever listens that a flag was filed or settled. */
+	async reportFlag(
+		kind: SynapseFlagChange["kind"],
+		flag: SynapseFlag,
+		actor: SynapseActor,
+	) {
+		try {
+			await this.onFlag?.({ kind, flag, actor, at: this.now() });
+		} catch {
+			// Whoever listens handles its own trouble.
+		}
 	}
 	/** Tells whoever listens what a write did. The write stands whatever they do. */
 	private async report(
@@ -1257,8 +1282,8 @@ export class SynapseService {
 			{ proposalId, status: "proposed" },
 			MAX_FLAGS_PER_PROPOSAL,
 		);
-		for (const flag of flags)
-			await this.repository.setFlagState(
+		for (const flag of flags) {
+			const moved = await this.repository.setFlagState(
 				flag.id,
 				{ status: ["proposed"], proposalId },
 				approved
@@ -1271,6 +1296,13 @@ export class SynapseService {
 						}
 					: { status: "open" },
 			);
+			if (approved && moved)
+				await this.reportFlag(
+					"settled",
+					{ ...flag, status: "resolved" },
+					actor,
+				);
+		}
 	}
 
 	/** Retries a compare-and-set change against a fresh copy of the note. */

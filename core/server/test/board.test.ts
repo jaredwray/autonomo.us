@@ -256,10 +256,12 @@ describe("the board for people", () => {
 	});
 
 	it("gives a card only to someone who can work it", async () => {
-		const { create, base, ok, refused, agent, owner, join } = await start();
+		const { create, base, ok, refused, agent, owner, join, listen } =
+			await start();
 		const member = await join("reviewer@board.example");
 		const scout = await agent("Scout", WORKER);
 		const idle = await agent("Idle", ["mcp:read", "mcp:call"]);
+		await listen(scout.id, ["board", "card-changes"]);
 		const { assignees } = await ok<BoardAssignees>("GET", `${base}/assignees`);
 		expect(assignees).toEqual([
 			{
@@ -268,6 +270,7 @@ describe("the board for people", () => {
 				name: "Founder",
 				canAct: true,
 				canTalk: true,
+				canRead: true,
 			},
 			{
 				kind: "user",
@@ -275,6 +278,7 @@ describe("the board for people", () => {
 				name: expect.any(String),
 				canAct: true,
 				canTalk: true,
+				canRead: true,
 			},
 			{
 				kind: "agent",
@@ -282,6 +286,8 @@ describe("the board for people", () => {
 				name: "Idle",
 				canAct: false,
 				canTalk: false,
+				canRead: false,
+				wake: "none",
 			},
 			{
 				kind: "agent",
@@ -289,8 +295,17 @@ describe("the board for people", () => {
 				name: "Scout",
 				canAct: true,
 				canTalk: false,
+				canRead: false,
+				wake: "webhook",
 			},
 		]);
+		// A webhook that is sent no changes to cards does not wake it for them.
+		await ok("PATCH", `/v1/agents/${scout.id}/webhook`, {
+			body: { events: ["board"] },
+		});
+		expect(
+			(await ok<BoardAssignees>("GET", `${base}/assignees`)).assignees.at(-1),
+		).toMatchObject({ name: "Scout", wake: "none" });
 		expect(
 			await refused("POST", `${base}/cards`, {
 				body: { title: "For Idle", assignee: { kind: "agent", id: idle.id } },
@@ -724,6 +739,8 @@ describe("the board for agents over MCP", () => {
 			name: "Scout",
 			canAct: true,
 			canTalk: false,
+			canRead: false,
+			wake: "none",
 		});
 		expect(people.data.assignees).toContainEqual({
 			assignee: `user:${owner.user.id}`,
@@ -731,6 +748,7 @@ describe("the board for agents over MCP", () => {
 			name: "Founder",
 			canAct: true,
 			canTalk: true,
+			canRead: true,
 		});
 		const made = await tool<BoardCard>(captain.secret, "board_create", {
 			title: "Split out the exporter",
@@ -1046,6 +1064,54 @@ describe("board notices to an agent's webhook", () => {
 		// It is Captain's own card and on the board: that is one notice.
 		expect(await woken()).toMatchObject([
 			{ type: "card.changed", scope: "own", changes: ["assigned"] },
+		]);
+	});
+
+	it("tells an agent in an open thread on a card of every change to the card, when it may read it", async () => {
+		const { agent, create, act, ok, base, listen, woken } = await start();
+		const captain = await agent("Captain", [...READER, "board:talk"]);
+		const scout = await agent("Scout", [...WORKER, "board:talk"]);
+		await listen(captain.id, ["card-changes"]);
+		await listen(scout.id, ["card-changes"]);
+		const card = await create({ title: "Theirs" });
+		const open = () =>
+			ok<{ id: string }>(
+				"POST",
+				`${base}/threads`,
+				{
+					body: {
+						subject: "Plan",
+						text: "Look here.",
+						card: card.id,
+						mention: [captain, scout].map(({ id }) => ({ kind: "agent", id })),
+					},
+				},
+				201,
+			);
+		const thread = await open();
+		await act(card.id, "notes", { text: "One." });
+		// Scout reads only the cards assigned to it, so it hears nothing of this one.
+		expect(await woken()).toMatchObject([
+			{
+				type: "card.changed",
+				scope: "own",
+				cardId: card.id,
+				changes: ["note"],
+			},
+		]);
+
+		// The agent leaves the card with its last open thread on it: a change that
+		// waits to be sent is dropped, and the next is not queued.
+		await act(card.id, "notes", { text: "Two." });
+		await ok("POST", `${base}/threads/${thread.id}/resolve`, { body: {} });
+		await act(card.id, "notes", { text: "Three." });
+		expect(await woken()).toEqual([]);
+
+		// Whoever was on a card is told that it is gone, though its threads go too.
+		await open();
+		await ok("DELETE", `${base}/cards/${card.id}`, {}, 204);
+		expect(await woken()).toMatchObject([
+			{ type: "card.changed", scope: "own", changes: ["deleted"] },
 		]);
 	});
 });

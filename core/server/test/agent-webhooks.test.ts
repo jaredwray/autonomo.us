@@ -164,6 +164,11 @@ describe("agent webhook settings", () => {
 				"threads",
 				"thread-changes",
 				"proposals",
+				"flags",
+				"commitments",
+				"agent",
+				"videos",
+				"budgets",
 			],
 			hasAuthKey: true,
 			headerNames: ["anthropic-version"],
@@ -209,7 +214,7 @@ describe("agent webhook settings", () => {
 			.map((action) => action.detail);
 		expect(history).toEqual(
 			expect.arrayContaining([
-				"Webhook added: POSTs to api.anthropic.com on decisions, board cards, every change to its cards, board threads, every change to its threads, proposal decisions.",
+				"Webhook added: POSTs to api.anthropic.com on decisions, board cards, every change to its cards, board threads, every change to its threads, proposal decisions, flags, overdue commitments, agent settings, its videos, budgets.",
 				"Webhook changed: wakes on board cards; auth key removed; paused.",
 				"Webhook signing secret replaced. The old one no longer verifies.",
 			]),
@@ -790,11 +795,12 @@ describe("the delivery log", () => {
 	});
 
 	it("says when a grant was taken away, or news went stale, before the first POST", async () => {
-		const api = await logged({ gapMs: 500 }, {}, [
-			"mcp:read",
-			"mcp:call",
-			"board:act",
-		]);
+		// Without the agent's settings, which would tell it of the lost grant.
+		const api = await logged(
+			{ gapMs: 500 },
+			{ events: ["board", "card-changes"] },
+			["mcp:read", "mcp:call", "board:act"],
+		);
 		const { ok, hooks, settle, scout, log, workspaceId } = api;
 		const base = `/v1/${workspaceId}/board/cards`;
 		const give = (title: string) =>

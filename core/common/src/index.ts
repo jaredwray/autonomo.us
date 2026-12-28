@@ -1,4 +1,11 @@
 export {
+	AGENT_NOTIFICATION_LIMITS,
+	type AgentNotification,
+	type AgentNotificationStatus,
+	type AgentNotifications,
+	type AgentWake,
+} from "./agent-notifications.js";
+export {
 	AGENT_TOKEN_PERMISSIONS,
 	AGENT_TOKEN_TTLS,
 	type AgentToken,
@@ -11,6 +18,7 @@ export {
 	type CreateAgentTokenRequest,
 	DEFAULT_AGENT_TOKEN_PERMISSIONS,
 	LOOP_AGENT_PERMISSIONS,
+	RECOMMENDED_AGENT_PERMISSIONS,
 	type RollAgentTokenRequest,
 	type UpdateAgentTokenRequest,
 } from "./agent-tokens.js";
@@ -19,6 +27,7 @@ export {
 	AGENT_WEBHOOK_EVENT_GROUPS,
 	AGENT_WEBHOOK_EVENT_HINTS,
 	AGENT_WEBHOOK_EVENTS,
+	AGENT_WEBHOOK_EVENTS_VERSION,
 	AGENT_WEBHOOK_LIMITS,
 	AGENT_WEBHOOK_RESERVED_HEADER_PREFIXES,
 	AGENT_WEBHOOK_RESERVED_HEADERS,
@@ -53,8 +62,11 @@ export {
 	agentWebhookHeaderValueProblem,
 	agentWebhookSignatureStyle,
 	agentWebhookUrlProblem,
+	BUDGET_MARKS,
+	type BudgetMark,
 	CLAUDE_ROUTINE_HEADER,
 	type CreateAgentWebhookRequest,
+	currentAgentWebhookGroups,
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
 	DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
 	isAgentWebhookSignatureStyle,

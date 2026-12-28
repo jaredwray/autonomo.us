@@ -3,6 +3,7 @@ import {
 	type AgentTokenPermission,
 	type OAuthSignIn,
 	type OAuthSignInDecision,
+	RECOMMENDED_AGENT_PERMISSIONS,
 	redirectUriProblem,
 	type WorkspaceAccess,
 } from "@autonomo.us/common";
@@ -107,8 +108,7 @@ export function AuthorizeView({
 	const [name, setName] = useState<string | null>(null);
 	const [description, setDescription] = useState("");
 	const [permissions, setPermissions] = useState<AgentTokenPermission[]>([
-		"mcp:read",
-		"mcp:call",
+		...RECOMMENDED_AGENT_PERMISSIONS,
 	]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");

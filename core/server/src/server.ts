@@ -1,4 +1,9 @@
-import { WEB_LIMITS, type WebFetchResult } from "@autonomo.us/common";
+import {
+	type AgentWake,
+	type AgentWakeEvent,
+	WEB_LIMITS,
+	type WebFetchResult,
+} from "@autonomo.us/common";
 import cors from "@fastify/cors";
 import Fastify from "fastify";
 import packageJson from "../package.json" with { type: "json" };
@@ -16,7 +21,11 @@ import {
 	MemoryAgentWebhookRepository,
 	MongoAgentWebhookRepository,
 } from "./agent-webhooks/repository.js";
-import { cardDecidedRef, type WebhookTiming } from "./agent-webhooks/state.js";
+import {
+	cardDecidedRef,
+	type WebhookTiming,
+	wants,
+} from "./agent-webhooks/state.js";
 import { AgentWebhooks } from "./agent-webhooks/webhooks.js";
 import {
 	registerApiAccess,
@@ -77,6 +86,16 @@ import {
 import { ModelCatalogService } from "./model-catalog-service.js";
 import { modelToolSet } from "./models/mcp.js";
 import { controlPlaneConnection, mongoErrorDetails } from "./mongo.js";
+import { AgentInbox, type InboxOwner } from "./notifications/inbox.js";
+import {
+	MemoryInboxRepository,
+	MongoInboxRepository,
+} from "./notifications/inbox-repository.js";
+import { notificationsToolSet } from "./notifications/mcp.js";
+import { OwnWebhook } from "./notifications/own-webhook.js";
+import { Reminders } from "./notifications/reminders.js";
+import { notificationStatus } from "./notifications/status.js";
+import { AgentWatch } from "./notifications/watch.js";
 import { type OAuthAgents, OAuthService } from "./oauth/oauth.js";
 import { publicOrigin } from "./oauth/origin.js";
 import {
@@ -133,7 +152,11 @@ import { synapseFeatures } from "./synapse/features.js";
 import { synapseToolSet } from "./synapse/mcp.js";
 import { MemorySynapseRepository } from "./synapse/memory-repository.js";
 import { MongoSynapseRepository } from "./synapse/mongo-repository.js";
-import { SynapseService } from "./synapse/synapse.js";
+import {
+	agentSpaceId,
+	SynapseService,
+	sharedSpaceId,
+} from "./synapse/synapse.js";
 import { MongoTelemetrySink } from "./telemetry/mongo.js";
 import { TelemetryService } from "./telemetry/telemetry.js";
 import { VideoJobStore } from "./video/jobs.js";
@@ -320,6 +343,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		timeZone: config.synapseTimeZone ?? "UTC",
 		// Agents hear of notes that change around them through their webhooks.
 		onChange: (change) => appEvents.onSynapseChanged(change),
+		onFlag: (change) => appEvents.onFlag(change),
 	});
 	// What is built on the notes: capture, retrieval, commitments, briefings,
 	// and the maintenance job the background sweep runs.
@@ -364,7 +388,77 @@ export function createServer(options: CreateServerOptions = {}) {
 			)
 		);
 	};
+	/**
+	 * What a webhook checks before it tells an agent, its MCP clients and its
+	 * inbox are held to as well: the card is still its own, the mention unread.
+	 */
+	const stillHolds = async (
+		w: string,
+		id: string,
+		event: AgentWakeEvent,
+	): Promise<boolean> => {
+		switch (event.type) {
+			case "loop.assigned":
+				return (
+					!!(await directory.resolve(w, { kind: "agent", id }))?.loopAct &&
+					assignments.mayNotify(w, id, event)
+				);
+			case "card.assigned":
+			case "card.answered":
+			case "card.decided":
+			case "card.returned":
+			case "card.hold_ended":
+			case "card.changed":
+				return board.mayNotify(w, id, event);
+			case "thread.mentioned":
+			case "thread.changed":
+				return threads.mayNotify(w, id, event);
+			case "decision.assigned":
+			case "decision.outcome":
+			case "decision.reassigned":
+			case "decision.waiting":
+				return organization.mayNotify(w, id, event);
+			case "flag.filed":
+				return (
+					(await synapseRepository.getFlag(event.flagId))?.status === "open"
+				);
+			case "commitment.overdue": {
+				const workspace = await workspaces.get(w);
+				return (
+					!!workspace &&
+					knowledge.commitments.stillOverdue(
+						event.space === "agent"
+							? agentSpaceId(id)
+							: event.space === "global"
+								? event.space
+								: sharedSpaceId(workspace),
+						event.title,
+						event.due,
+					)
+				);
+			}
+			case "agent.token_expiring":
+				return (await agentTokens.find(id))?.expiresAt === event.expiresAt;
+			case "webhook.stopped":
+				return (await agentWebhookRepository.get(w, id))?.status === "disabled";
+			case "budget.reached":
+				return (
+					Date.parse(event.resetsAt) > Date.now() && budgets.limits(w, event)
+				);
+			case "video.finished":
+				return video.unseen(w, event.jobId);
+			default:
+				return true;
+		}
+	};
+	const inbox = new AgentInbox({
+		repository: mongo
+			? new MongoInboxRepository(mongo)
+			: new MemoryInboxRepository(),
+		mayDeliver: stillHolds,
+	});
 	const agentWebhooks: AgentWebhooks = new AgentWebhooks({
+		inbox,
 		// An agent's MCP clients are offered what its webhook can report.
 		feed: {
 			publish: async (w, id, notice) => mcpEvents?.publish(w, id, notice),
@@ -380,6 +474,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),
 		mayDeliverCard: (w, id, event) => board.mayNotify(w, id, event),
 		mayDeliverThread: (w, id, event) => threads.mayNotify(w, id, event),
+		mayDeliver: stillHolds,
 		repository: agentWebhookRepository,
 		deliveryLog: mongo
 			? new MongoAgentWebhookLog(mongo)
@@ -406,7 +501,12 @@ export function createServer(options: CreateServerOptions = {}) {
 		webhooks: agentWebhooks,
 		agents: webhookAgents,
 		workspaces,
+		active: async (workspaceId) => {
+			const workspace = await workspaces.get(workspaceId);
+			return workspace ? agentTokens.active(workspace) : [];
+		},
 	});
+	const reminders = new Reminders(mongo);
 	// An app that signs in to an agent with OAuth is recorded in that agent's
 	// history; the agent's own record decides what the app may do.
 	const oauthAgents: OAuthAgents = {
@@ -444,11 +544,19 @@ export function createServer(options: CreateServerOptions = {}) {
 		: new MemoryOAuthRepository();
 	const oauth = new OAuthService(oauthRepository, oauthAgents);
 	const eventTransport = options.mcpEvents?.transport ?? webhookTransport;
+	const eventResolver =
+		options.mcpEvents?.resolver ??
+		options.agentWebhooks?.resolver ??
+		systemResolver;
+	// POSTs to a URL that a client or an agent names, which it proves first.
+	const callback = eventTransport.pinsAddress
+		? new Callback(eventTransport, eventResolver)
+		: undefined;
 	const eventRepository =
 		options.mcpEvents?.repository ??
 		(mongo ? new MongoEventRepository(mongo) : undefined);
 	const mcpEvents: McpEvents | undefined =
-		eventRepository && eventTransport.pinsAddress
+		eventRepository && callback
 			? new McpEvents({
 					repository: eventRepository,
 					feeds:
@@ -461,35 +569,8 @@ export function createServer(options: CreateServerOptions = {}) {
 						const agent = await agentTokens.find(agentId);
 						return agent?.status === "active" ? agent.permissions : null;
 					},
-					// What a webhook checks before it tells an agent, an MCP client is
-					// held to as well: the card is still its own, the mention unread.
-					mayDeliver: async (w, id, event) => {
-						switch (event.type) {
-							case "loop.assigned":
-								return (
-									!!(await directory.resolve(w, { kind: "agent", id }))
-										?.loopAct && assignments.mayNotify(w, id, event)
-								);
-							case "card.assigned":
-							case "card.answered":
-							case "card.decided":
-							case "card.returned":
-							case "card.changed":
-								return board.mayNotify(w, id, event);
-							case "thread.mentioned":
-							case "thread.changed":
-								return threads.mayNotify(w, id, event);
-							case "decision.assigned":
-							case "decision.outcome":
-								return organization.mayNotify(w, id, event);
-							default:
-								return true;
-						}
-					},
-					callback: new Callback(
-						eventTransport,
-						options.mcpEvents?.resolver ?? systemResolver,
-					),
+					mayDeliver: stillHolds,
+					callback,
 					authorized: async (subscription) => {
 						const agent = await agentTokens.find(subscription.agentId);
 						if (
@@ -558,6 +639,13 @@ export function createServer(options: CreateServerOptions = {}) {
 		knownAgents: (workspace) => agentIds.ids(workspace),
 		onChargeError: (error) =>
 			console.error("gateway.budget_charge_failed", mongoErrorDetails(error)),
+		// Every gateway process sees the spend pass a mark; one report is enough.
+		onReached: async (reached) => {
+			const key = `budget:${reached.key}`;
+			if (!(await reminders.unmarked([key])).size) return;
+			await appEvents.onBudgetReached(reached);
+			await reminders.mark(key, Date.parse(reached.resetsAt));
+		},
 	});
 	// Every priced language model call counts on the budgets that cover it.
 	telemetry.setSpendListener((spend) =>
@@ -577,6 +665,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		budgets,
 		knownAgents: (workspace) => agentIds.ids(workspace),
 		disabled: config.video?.disabled ?? false,
+		onFinished: (job) => appEvents.onVideoFinished(job),
 	});
 	// The operator's off switch removes the tools, as it does `web_fetch`.
 	const videoTools = video.available ? videoToolSet(video) : undefined;
@@ -663,7 +752,33 @@ export function createServer(options: CreateServerOptions = {}) {
 			});
 		return orgSweep;
 	};
-	const boardPeople = boardDirectory(workspaces, accounts, agentTokens);
+	const boardPeople = boardDirectory(
+		workspaces,
+		accounts,
+		agentTokens,
+		async (workspaceId, agentIds) => {
+			const [webhooks, listeners] = await Promise.all([
+				agentWebhookRepository.active(workspaceId, agentIds),
+				mcpEvents ? mcpEvents.listeners(workspaceId) : ([] as string[]),
+			]);
+			// A webhook that did not choose the changes says nothing of them.
+			const told = new Set(
+				webhooks
+					.filter((webhook) => wants(webhook, "card-changes"))
+					.map((webhook) => webhook.agentId),
+			);
+			return new Map(
+				agentIds.map((id): [string, AgentWake] => [
+					id,
+					told.has(id)
+						? "webhook"
+						: listeners.includes(id)
+							? "listening"
+							: "none",
+				]),
+			);
+		},
+	);
 	const board: BoardService = new BoardService(
 		mongo ? new MongoBoardRepository(mongo) : new MemoryBoardRepository(),
 		boardPeople,
@@ -709,6 +824,34 @@ export function createServer(options: CreateServerOptions = {}) {
 		{ now: options.boardNow },
 	);
 	threads.useFiles(files);
+	// What no change reports: only time passed.
+	const watch = new AgentWatch({
+		reminders,
+		tell: (w, id, notice) => agentWebhooks.onReminder(w, id, notice),
+		agents: async () => {
+			const home = await workspaces.defaultWorkspaceId();
+			return (await agentTokens.active()).map((agent) => ({
+				id: agent.id,
+				name: agent.name,
+				workspaceId: agent.workspaceId ?? home,
+				expiresAt: agent.expiresAt,
+				ttlDays: agent.ttlDays,
+			}));
+		},
+		holdsEnded: (since, limit) => board.holdsEnded(since, limit),
+		spaces: async () =>
+			(await synapseRepository.listSpaceRecords()).map(({ id }) => id),
+		overdue: (space, since) => knowledge.commitments.overdue(space, since),
+		workspaceOf: async (space) =>
+			space === "global"
+				? null
+				: space === "shared"
+					? workspaces.defaultWorkspaceId()
+					: space.slice("shared-".length),
+		videos: () => video.sweep(),
+		now: options.boardNow,
+		log: (message, details) => server.log.error(details, message),
+	});
 	// A decision asked on a card is an organization case about the card.
 	const asker = ({ workspaceId, actor }: BoardCaller) => ({
 		workspaceId,
@@ -729,10 +872,40 @@ export function createServer(options: CreateServerOptions = {}) {
 		(caller, id, runId, input) => loops.command(caller, id, runId, input),
 	);
 	board.useLoopSteps(loopCards);
+	const ownWebhook =
+		callback &&
+		new OwnWebhook({
+			webhooks: agentWebhooks,
+			verify: (id, url, secret) =>
+				callback.verify({ id, url, secret }, Date.now()),
+			note: (agent, detail) =>
+				agentTokens.note(
+					agent.workspace,
+					agent.actor.id,
+					"updated",
+					detail,
+					`${agent.actor.name} (agent)`,
+				),
+		});
+	/** How an agent hears of what concerns it, for its tool and the dashboard. */
+	const statusOf = (agent: InboxOwner) =>
+		notificationStatus(
+			{
+				webhooks: agentWebhooks,
+				events: mcpEvents,
+				inbox,
+				selfService: !!ownWebhook,
+			},
+			agent,
+		);
 	const toolSets = [
 		organizationToolSet(organization),
 		loopsToolSet(loops, assignments, loopsFeature),
-		boardToolSet(board, threads, files),
+		boardToolSet(board, threads, files, {
+			seen: (agent, about, before) =>
+				inbox.markRead(agent.actor.id, { ...about, before }),
+		}),
+		notificationsToolSet(inbox, statusOf, ownWebhook),
 		synapseToolSet(synapse, {
 			features: knowledge,
 			// A capture that names a page reads it as `web_fetch` would.
@@ -889,6 +1062,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				webhooks: agentWebhooks,
 				agentTokens,
 				bots,
+				status: statusOf,
 			});
 			scoped.register(memberRoutes, { accounts });
 			scoped.register(synapseRoutes, {
@@ -1054,6 +1228,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				sweepOrganization().catch(() => {});
 				agentWebhooks.sweep().catch(() => {});
 				knowledge.maintenance.sweep().catch(() => {});
+				watch.sweep().catch(() => {});
 				mcpEvents?.catchUp();
 			}, BOT_SWEEP_INTERVAL_MS);
 			sweeper.unref();
@@ -1064,6 +1239,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			await agentWebhooks.idle();
 			await mcpEvents?.idle();
 			await knowledge.maintenance.idle();
+			await watch.idle();
 			// Budget charges for calls this request made.
 			await budgets.idle();
 		},
@@ -1073,12 +1249,14 @@ export function createServer(options: CreateServerOptions = {}) {
 				agentWebhooks.sweep(),
 				mcpEvents?.sweep(maxMcpEvents),
 				knowledge.maintenance.sweep(),
+				watch.sweep(),
 			]);
 		},
 		catchUp: () => {
 			if (Date.now() >= nextOrgSweep) {
 				nextOrgSweep = Date.now() + BOT_SWEEP_INTERVAL_MS;
 				sweepOrganization().catch(() => {});
+				watch.sweep().catch(() => {});
 			}
 			agentWebhooks.catchUp();
 			mcpEvents?.catchUp();
@@ -1091,6 +1269,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			agentWebhooks.close(),
 			mcpEvents?.close(),
 			knowledge.maintenance.close(),
+			watch.idle(),
 		]);
 		return backgroundClosing;
 	};

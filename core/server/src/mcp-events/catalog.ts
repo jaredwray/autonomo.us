@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
-import type { AgentWakeEvent } from "@autonomo.us/common";
+import {
+	type AgentWakeEvent,
+	BUDGET_MARKS,
+	BUDGET_PERIODS,
+	SYNAPSE_FLAG_KINDS,
+} from "@autonomo.us/common";
 import { mayHear } from "../agent-webhooks/state.js";
 import { type JsonSchema, type PropertySchema, schema } from "../mcp/server.js";
+import type { FeedEvent, FeedNote } from "./feed.js";
 
 /** How an event type can reach a client: all three modes of the extension. */
 export const DELIVERY_MODES = ["webhook", "push", "poll"] as const;
@@ -47,9 +53,9 @@ const actor = {
 	},
 	required: ["kind", "id", "name"],
 };
-const payload = (properties: Json): Json => ({
+const payload = (properties: Json, optional: Json = {}): Json => ({
 	type: "object",
-	properties,
+	properties: { ...properties, ...optional },
 	required: Object.keys(properties),
 });
 const filter = (
@@ -77,11 +83,18 @@ const scope = {
 	type: "string",
 	enum: ["own", "board"],
 	description:
-		"own: the card is assigned to this agent, or it is in the thread. board: it reads the whole board.",
+		"own: this agent is on the card (it is assigned to it, or it is in an open thread on it and reads the whole board), or it is in the thread. board: it reads the whole board.",
+};
+const reader = {
+	reader: {
+		type: "boolean",
+		description:
+			"True when this agent hears of it because it is in an open thread on the card and reads the whole board. The card is not assigned to it.",
+	},
 };
 const scopeFilter = {
 	scope: filter(
-		"own: only cards assigned to this agent, or threads it is in. board: only the rest of the board, for an agent that reads all of it.",
+		"own: only cards this agent is on, and the threads it is in or that are on those cards. board: only the rest of the board, for an agent that reads all of it.",
 		["own", "board"],
 	),
 };
@@ -97,6 +110,7 @@ const spaceFilter = {
 		["shared", "global", "agent"],
 	),
 };
+const flagKind = { type: "string", enum: SYNAPSE_FLAG_KINDS };
 const decisionPayload = payload({ caseId: string, outcomeId: nullableString });
 const caseFilter = { caseId: filter("Only this case.") };
 
@@ -153,19 +167,39 @@ const TYPES: Record<
 		filters: cardFilter,
 		payload: cardPayload,
 	},
-	"card.changed": {
+	"card.hold_ended": {
 		description:
-			"Someone else changed a card assigned to this agent or, for an agent that reads the whole board, any card. It carries no note or brief: read the card with board_read.",
-		filters: { ...cardFilter, ...scopeFilter },
+			"This agent's hold on a card ran out before it wrote on the card again. The card is still its own.",
+		filters: cardFilter,
 		payload: payload({
-			scope,
 			cardId: { type: "string", description: "As board_read takes it." },
 			title: string,
 			column: string,
 			revision: { type: "integer" },
-			changes: { type: "array", items: string },
-			by: actor,
+			heldUntil: { type: "string", format: "date-time" },
 		}),
+	},
+	"card.changed": {
+		description:
+			"Someone else changed a card this agent is on or, for an agent that reads the whole board, any card. A card is one it is on when it is assigned to it, or when it is in an open thread on it and reads the whole board. It carries no note or brief: read the card with board_read.",
+		filters: { ...cardFilter, ...scopeFilter },
+		payload: payload(
+			{
+				scope,
+				cardId: { type: "string", description: "As board_read takes it." },
+				title: string,
+				column: string,
+				revision: { type: "integer" },
+				changes: {
+					type: "array",
+					items: string,
+					description:
+						"What was done: the entries the card's activity gained, files, loop (a loop run about the card started or ended), or deleted.",
+				},
+				by: actor,
+			},
+			reader,
+		),
 	},
 	"thread.mentioned": {
 		description:
@@ -181,31 +215,34 @@ const TYPES: Record<
 	},
 	"thread.changed": {
 		description:
-			"Someone else wrote in, resolved, reopened, or deleted a thread this agent is in or that is on its card or, for an agent that reads the whole board, any thread. It carries no message text: read the thread with board_thread_read.",
+			"Someone else wrote in, resolved, reopened, or deleted a thread this agent is in or that is on a card it is on or, for an agent that reads the whole board, any thread. It carries no message text: read the thread with board_thread_read.",
 		filters: {
 			threadId: filter("Only this thread, such as T-7."),
 			cardId: filter("Only threads on this card, such as B-12."),
 			...scopeFilter,
 		},
-		payload: payload({
-			scope,
-			threadId: string,
-			cardId: nullableString,
-			subject: string,
-			change: {
-				type: "string",
-				enum: [
-					"opened",
-					"message",
-					"resolved",
-					"reopened",
-					"continued",
-					"deleted",
-				],
+		payload: payload(
+			{
+				scope,
+				threadId: string,
+				cardId: nullableString,
+				subject: string,
+				change: {
+					type: "string",
+					enum: [
+						"opened",
+						"message",
+						"resolved",
+						"reopened",
+						"continued",
+						"deleted",
+					],
+				},
+				seq: { type: "integer" },
+				by: actor,
 			},
-			seq: { type: "integer" },
-			by: actor,
-		}),
+			reader,
+		),
 	},
 	"decision.assigned": {
 		description: "A case needs this agent's review. Retrieve the case.",
@@ -214,6 +251,18 @@ const TYPES: Record<
 	},
 	"decision.outcome": {
 		description: "This agent's blocked work received an outcome.",
+		filters: caseFilter,
+		payload: decisionPayload,
+	},
+	"decision.reassigned": {
+		description:
+			"A case this agent was to review was taken from it, because its time ran out or it no longer holds the position.",
+		filters: caseFilter,
+		payload: decisionPayload,
+	},
+	"decision.waiting": {
+		description:
+			"No reviewer is left for a case this agent opened. It waits for a workspace admin.",
 		filters: caseFilter,
 		payload: decisionPayload,
 	},
@@ -229,6 +278,37 @@ const TYPES: Record<
 			title: string,
 			status: { type: "string", enum: ["approved", "rejected"] },
 			decidedBy: string,
+		}),
+	},
+	"flag.filed": {
+		description:
+			"Someone else filed a flag about the shared Synapse, for this agent to curate. It carries no text of the flag: read it with synapse_flags.",
+		filters: { kind: filter("Only flags of this kind.", SYNAPSE_FLAG_KINDS) },
+		payload: payload({
+			flagId: string,
+			kind: flagKind,
+			title: nullableString,
+			by: actor,
+		}),
+	},
+	"flag.settled": {
+		description: "Someone else settled a flag this agent filed.",
+		payload: payload({
+			flagId: string,
+			kind: flagKind,
+			title: nullableString,
+			status: { type: "string", enum: ["resolved", "dismissed"] },
+			by: actor,
+		}),
+	},
+	"commitment.overdue": {
+		description:
+			"A commitment in this agent's own Synapse space, or one that names it as an owner, passed its due date and is still open or blocked.",
+		filters: spaceFilter,
+		payload: payload({
+			space: { type: "string", enum: ["shared", "global", "agent"] },
+			title: string,
+			due: { type: "string", format: "date" },
 		}),
 	},
 	"synapse.note_created": {
@@ -288,6 +368,43 @@ const TYPES: Record<
 			by: actor,
 		}),
 	},
+	"agent.token_expiring": {
+		description:
+			"This agent's token stops soon, and nobody rolled it yet. A workspace admin rolls it.",
+		payload: payload({ expiresAt: { type: "string", format: "date-time" } }),
+	},
+	"webhook.stopped": {
+		description:
+			"The gateway stopped this agent's webhook: too many POSTs in a row failed, or the receiver answered 410 Gone. The webhook itself cannot report this.",
+		payload: payload({
+			reason: { type: "string", enum: ["failures", "gone"] },
+		}),
+	},
+	"video.finished": {
+		description:
+			"A video this agent started is ready, failed, or was canceled by someone else. Get its link with video_status.",
+		filters: { jobId: filter("Only this job.") },
+		payload: payload({
+			jobId: string,
+			status: { type: "string", enum: ["succeeded", "failed", "canceled"] },
+		}),
+	},
+	"budget.reached": {
+		description:
+			"A budget that limits this agent is nearly or fully used. Calls that a used-up budget covers are refused until it starts again.",
+		payload: payload({
+			budgetId: string,
+			covers: {
+				type: "string",
+				enum: ["all", "llm", "video", "llm-model", "video-model"],
+			},
+			model: nullableString,
+			limitUsd: { type: "number" },
+			period: { type: "string", enum: BUDGET_PERIODS },
+			percent: { type: "integer", enum: BUDGET_MARKS },
+			resetsAt: { type: "string", format: "date-time" },
+		}),
+	},
 	"agent.app_connected": {
 		description: "An app signed in to this agent with OAuth.",
 		payload: payload({ app: string, approvedBy: nullableString }),
@@ -312,16 +429,43 @@ const TYPES: Record<
 	},
 };
 
+/**
+ * The event that covers all that concerns the agent, so one subscription is
+ * enough: whatever went to it by name, once, with the type in `data`. It is no
+ * type of its own: nothing is recorded under this name.
+ */
+export const NOTIFIED = "agent.notified";
+const names = Object.keys(TYPES) as CatalogEvent["type"][];
+
 /** Every event type, in the order `events/list` returns them. */
-export const EVENT_DEFINITIONS: readonly EventDefinition[] = (
-	Object.keys(TYPES) as CatalogEvent["type"][]
-).map((name) => ({
-	name,
-	description: TYPES[name].description,
-	delivery: DELIVERY_MODES,
-	inputSchema: schema(TYPES[name].filters ?? {}),
-	payloadSchema: TYPES[name].payload,
-}));
+export const EVENT_DEFINITIONS: readonly EventDefinition[] = [
+	...names.map((name) => ({
+		name,
+		description: TYPES[name].description,
+		delivery: DELIVERY_MODES,
+		inputSchema: schema(TYPES[name].filters ?? {}),
+		payloadSchema: TYPES[name].payload,
+	})),
+	{
+		name: NOTIFIED,
+		description:
+			"Something happened that concerns this agent: a change to a card it is on or a thread it is in, a decision, a proposal, its videos, budgets, or commitments, or its own settings. Subscribe to this one event to hear of all of them, each once. data.type names the event, and the rest of data is that event's payload.",
+		delivery: DELIVERY_MODES,
+		inputSchema: schema({
+			type: filter("Only events of this type.", names),
+			cardId: filter("Only this card and the threads on it, such as B-12."),
+			threadId: filter("Only this thread, such as T-7."),
+		}),
+		payloadSchema: {
+			type: "object",
+			properties: {
+				type: { type: "string", enum: names, description: "What happened." },
+			},
+			required: ["type"],
+			additionalProperties: true,
+		},
+	},
+];
 
 export function eventDefinition(name: unknown): EventDefinition | undefined {
 	return EVENT_DEFINITIONS.find((definition) => definition.name === name);
@@ -358,13 +502,20 @@ export function mayHearType(
 	);
 }
 
-/** Whether an event is one this subscription asked for. */
+/**
+ * Whether an event is one this subscription asked for. `seen`: the ids the
+ * feed knows, so that `agent.notified` leaves out an event when one that says
+ * the same and more is there.
+ */
 export function matches(
 	name: string,
 	args: EventArguments,
-	event: AgentWakeEvent,
+	{ event, addressed, unless }: Pick<FeedEvent, "event"> & FeedNote,
+	seen: readonly string[] = [],
 ): boolean {
-	if (event.type !== name) return false;
+	if (name === NOTIFIED) {
+		if (!addressed || (unless && seen.includes(unless))) return false;
+	} else if (event.type !== name) return false;
 	const fields = event as unknown as Record<string, unknown>;
 	return Object.entries(args).every(([key, value]) => fields[key] === value);
 }
@@ -385,11 +536,27 @@ export function occurrence(id: string, event: AgentWakeEvent): EventOccurrence {
 	return { eventId: id, name: type, timestamp: at, data };
 }
 
+/** An event as a subscription to `name` is sent it. */
+export function occurrenceAs(
+	name: string,
+	id: string,
+	event: AgentWakeEvent,
+): EventOccurrence {
+	const own = occurrence(id, event);
+	return name === NOTIFIED
+		? { ...own, name, data: { type: own.name, ...own.data } }
+		: own;
+}
+
 /** The event an occurrence was made from. */
-export function wakeEvent(occurrence: EventOccurrence): AgentWakeEvent {
+export function wakeEvent({
+	name,
+	timestamp,
+	data,
+}: EventOccurrence): AgentWakeEvent {
 	return {
-		...occurrence.data,
-		type: occurrence.name,
-		at: occurrence.timestamp,
+		...data,
+		type: name === NOTIFIED ? data.type : name,
+		at: timestamp,
 	} as unknown as AgentWakeEvent;
 }

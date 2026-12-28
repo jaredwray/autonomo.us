@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
 	AGENT_WEBHOOK_EVENTS,
+	AGENT_WEBHOOK_EVENTS_VERSION,
 	AGENT_WEBHOOK_LIMITS,
 	AGENT_WEBHOOK_SIGNATURE_STYLES,
 	type AgentWakeEvent,
@@ -20,6 +21,7 @@ import {
 	agentWebhookSignatureStyle,
 	agentWebhookUrlProblem,
 	type CreateAgentWebhookRequest,
+	currentAgentWebhookGroups,
 	DEFAULT_AGENT_WEBHOOK_EVENTS,
 	DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
 	isAgentWebhookSignatureStyle,
@@ -77,13 +79,16 @@ export type WebhookAgent = {
 /**
  * An event for one agent, with the key that recognizes it when the same
  * thing is reported twice. `unless`: the key of a notice that says the same
- * and more. A webhook that queued that one is not sent this one too; an MCP
- * client, which subscribes to each event type apart, is offered both.
+ * and more. A webhook that queued that one is not sent this one too, and an
+ * inbox that holds it does not keep this one; an MCP client that subscribes
+ * to each event type apart is offered both. `addressed`: it went to the agent
+ * by name, not to every agent that follows such events.
  */
 export type AgentNotice = {
 	event: AgentWakeEvent;
 	key: string;
 	unless?: string;
+	addressed?: true;
 };
 /** The event to queue for an agent, or null to leave that agent alone. */
 export type AgentNoticeFor = (
@@ -105,9 +110,19 @@ export type AgentEventFeed = {
 	listeners(workspaceId: string | null): Promise<string[]>;
 };
 
+/** Where what is sent to an agent by name is kept until the agent reads it. */
+export type AgentNoticeInbox = {
+	record(
+		workspaceId: string,
+		agentId: string,
+		notice: AgentNotice,
+	): Promise<void>;
+};
+
 export type AgentWebhooksOptions = {
 	/** MCP Events, where the deployment offers them. */
 	feed?: AgentEventFeed;
+	inbox?: AgentNoticeInbox;
 	mayDeliverLoopAssignment?(
 		workspaceId: string,
 		agentId: string,
@@ -125,6 +140,7 @@ export type AgentWebhooksOptions = {
 					| "card.answered"
 					| "card.decided"
 					| "card.returned"
+					| "card.hold_ended"
 					| "card.changed";
 			}
 		>,
@@ -134,7 +150,13 @@ export type AgentWebhooksOptions = {
 		agentId: string,
 		event: Extract<
 			AgentWakeEvent,
-			{ type: "decision.assigned" | "decision.outcome" }
+			{
+				type:
+					| "decision.assigned"
+					| "decision.outcome"
+					| "decision.reassigned"
+					| "decision.waiting";
+			}
 		>,
 	): Promise<boolean>;
 	/** Whether a notice about a board thread still holds, such as a message still unread. */
@@ -145,6 +167,12 @@ export type AgentWebhooksOptions = {
 			AgentWakeEvent,
 			{ type: "thread.mentioned" | "thread.changed" }
 		>,
+	): Promise<boolean>;
+	/** Whether any other event still holds. Without it, each one does. */
+	mayDeliver?(
+		workspaceId: string,
+		agentId: string,
+		event: AgentWakeEvent,
 	): Promise<boolean>;
 	repository: AgentWebhookRepository;
 	/** Where deliveries are logged; in memory when left out. */
@@ -302,27 +330,20 @@ export class AgentWebhooks {
 		return stored ? publicWebhook(stored) : null;
 	}
 
-	async create(
+	/** A new webhook without its receiver: active, with nothing to send. */
+	private fresh(
 		workspaceId: string,
 		agentId: string,
-		input: CreateAgentWebhookRequest,
 		createdBy: string,
-	): Promise<AgentWebhookSecret> {
-		const authKey =
-			input.authKey === undefined ? null : checkedAuthKey(input.authKey);
+	): Omit<StoredAgentWebhook, "url" | "secret" | "events"> {
 		const at = this.at();
-		const webhook: StoredAgentWebhook = {
+		return {
 			agentId,
 			workspaceId,
-			url: checkedUrl(input.url),
-			secret: newSecret(),
-			signatureStyle:
-				input.signatureStyle === undefined
-					? DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE
-					: checkedStyle(input.signatureStyle),
-			authKey,
-			headers: checkedHeaders(input.headers ?? [], authKey !== null),
-			events: checkedEvents(input.events),
+			signatureStyle: DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
+			authKey: null,
+			headers: [],
+			eventsVersion: AGENT_WEBHOOK_EVENTS_VERSION,
 			status: "active",
 			disabledReason: null,
 			consecutiveFailures: 0,
@@ -341,6 +362,28 @@ export class AgentWebhooks {
 			recentKeys: [],
 			channelSeqs: {},
 			version: 1,
+		};
+	}
+
+	async create(
+		workspaceId: string,
+		agentId: string,
+		input: CreateAgentWebhookRequest,
+		createdBy: string,
+	): Promise<AgentWebhookSecret> {
+		const authKey =
+			input.authKey === undefined ? null : checkedAuthKey(input.authKey);
+		const webhook: StoredAgentWebhook = {
+			...this.fresh(workspaceId, agentId, createdBy),
+			url: checkedUrl(input.url),
+			secret: newSecret(),
+			signatureStyle:
+				input.signatureStyle === undefined
+					? DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE
+					: checkedStyle(input.signatureStyle),
+			authKey,
+			headers: checkedHeaders(input.headers ?? [], authKey !== null),
+			events: checkedEvents(input.events),
 		};
 		if (!(await this.options.repository.insert(webhook)))
 			throw new AgentWebhookError(
@@ -371,11 +414,27 @@ export class AgentWebhooks {
 			workspaceId,
 			agentId,
 			(current) => {
+				// A person who gives a credential names the receiver that gets it.
+				// The agent can have moved the webhook after the person read it.
+				if (
+					current.managedByAgent &&
+					url === undefined &&
+					(typeof authKey === "string" || input.headers?.length)
+				)
+					throw new AgentWebhookError(
+						"The agent set the URL of this webhook. Read the webhook again, then give its URL with the auth key or the headers.",
+						409,
+					);
 				const nextKey = authKey === undefined ? current.authKey : authKey;
 				let next: StoredAgentWebhook = {
 					...current,
 					url: url ?? current.url,
-					events: events ?? current.events,
+					// Whoever chose the URL last answers for it.
+					...(url === undefined ? {} : { managedByAgent: false }),
+					events:
+						events ??
+						currentAgentWebhookGroups(current.events, current.eventsVersion),
+					eventsVersion: AGENT_WEBHOOK_EVENTS_VERSION,
 					authKey: nextKey,
 					// Saved headers are checked again only when they can have
 					// become invalid, so one a newer rule reserves (the gateway's
@@ -398,6 +457,82 @@ export class AgentWebhooks {
 		);
 		if (!updated) throw notFound();
 		return publicWebhook(updated);
+	}
+
+	/**
+	 * What the agent itself may change: where its events go, which groups it
+	 * hears, and whether the webhook runs. `verify` proves that a new URL
+	 * agrees to be sent them before anything is stored. A new URL gets a new
+	 * secret, which is returned, and none of the credentials a person gave the
+	 * webhook for the receiver it had.
+	 */
+	async setByAgent(
+		workspaceId: string,
+		agent: { id: string; name: string },
+		input: Pick<UpdateAgentWebhookRequest, "url" | "events" | "enabled">,
+		verify: (url: string, secret: string) => Promise<void>,
+	): Promise<{ webhook: AgentWebhook; secret?: string }> {
+		const { repository } = this.options;
+		const url = input.url === undefined ? undefined : checkedUrl(input.url);
+		const events =
+			input.events === undefined ? undefined : checkedEvents(input.events);
+		const current = await repository.get(workspaceId, agent.id);
+		if (!current && url === undefined)
+			throw new AgentWebhookError(
+				"You have no webhook. Give the https URL of your receiver.",
+			);
+		if (current && (url === undefined || url === current.url))
+			return {
+				webhook: await this.update(workspaceId, agent.id, {
+					events,
+					enabled: input.enabled,
+				}),
+			};
+		const target = url as string;
+		const secret = newSecret();
+		await verify(target, secret);
+		if (!current) {
+			const webhook: StoredAgentWebhook = {
+				...this.fresh(workspaceId, agent.id, `${agent.name} (agent)`),
+				url: target,
+				secret,
+				events: events ?? checkedEvents(undefined),
+				managedByAgent: true,
+			};
+			const made = switched(webhook, input.enabled ?? true);
+			if (!(await repository.insert(made)))
+				throw new AgentWebhookError(
+					"Someone else added a webhook for you. Call notifications_status, then try again.",
+					409,
+				);
+			return { webhook: publicWebhook(made), secret };
+		}
+		const updated = await mutateWebhook(
+			repository,
+			workspaceId,
+			agent.id,
+			(stored) =>
+				switched(
+					{
+						...stored,
+						url: target,
+						secret,
+						signatureStyle: DEFAULT_AGENT_WEBHOOK_SIGNATURE_STYLE,
+						authKey: null,
+						headers: [],
+						events:
+							events ??
+							currentAgentWebhookGroups(stored.events, stored.eventsVersion),
+						eventsVersion: AGENT_WEBHOOK_EVENTS_VERSION,
+						managedByAgent: true,
+						consecutiveFailures: 0,
+						updatedAt: this.at(),
+					},
+					input.enabled ?? true,
+				),
+		);
+		if (!updated) throw notFound();
+		return { webhook: publicWebhook(updated), secret };
 	}
 
 	/** A new signing secret. The old one stops at once. */
@@ -536,9 +671,9 @@ export class AgentWebhooks {
 		agentId: string,
 		notice: AgentNotice,
 	) {
-		// Each way of telling the agent is tried whatever becomes of the other;
-		// a failure of either is still the source's to retry.
-		const [queued, published] = await Promise.allSettled([
+		// Each way of telling the agent is tried whatever becomes of the others;
+		// a failure of any is still the source's to retry.
+		const results = await Promise.allSettled([
 			(async () => {
 				const [webhook] = await this.options.repository.active(workspaceId, [
 					agentId,
@@ -546,10 +681,14 @@ export class AgentWebhooks {
 				if (webhook && wants(webhook, agentWakeEventGroup(notice.event)))
 					await this.enqueue(webhook, notice);
 			})(),
-			this.options.feed?.publish(workspaceId, agentId, notice),
+			this.options.feed?.publish(workspaceId, agentId, {
+				...notice,
+				addressed: true,
+			}),
+			this.options.inbox?.record(workspaceId, agentId, notice),
 		]);
-		if (queued.status === "rejected") throw queued.reason;
-		if (published.status === "rejected") throw published.reason;
+		for (const result of results)
+			if (result.status === "rejected") throw result.reason;
 	}
 
 	/**
@@ -613,6 +752,11 @@ export class AgentWebhooks {
 		return this.targetedNotice(workspaceId, agentId, notice);
 	}
 
+	/** The gateway found something by looking (see `AgentWatch`). */
+	onReminder(workspaceId: string, agentId: string, notice: AgentNotice) {
+		return this.targetedNotice(workspaceId, agentId, notice);
+	}
+
 	/**
 	 * How telling an agent went, for the events kept under these refs (see
 	 * `receiptRef`). A ref without a receipt is left out: the agent has no
@@ -654,9 +798,10 @@ export class AgentWebhooks {
 	}
 
 	/**
-	 * Queues an event for each of these agents whose webhook is active and
-	 * chose the event's group. Everything in the app that is not a message or
-	 * a proposal decision reports through here or `broadcast`.
+	 * Tells each of these agents of an event: it is kept in the agent's inbox,
+	 * and queued for its webhook when that is active and chose the event's
+	 * group. Everything in the app that is not a message or a proposal
+	 * decision reports through here or `broadcast`.
 	 */
 	async notify(
 		workspaceId: string,
@@ -665,17 +810,54 @@ export class AgentWebhooks {
 	): Promise<void> {
 		const ids = [...new Set(agentIds)];
 		if (!ids.length) return;
+		// One notice for each agent, so its id is the same wherever it is told.
+		const made = new Map<string, Promise<AgentNotice | null>>();
+		const once: AgentNoticeFor = (agentId) => {
+			const known = made.get(agentId);
+			if (known) return known;
+			const making = (async (): Promise<AgentNotice | null> => {
+				const own = await notice(agentId);
+				return own && { ...own, addressed: true };
+			})();
+			made.set(agentId, making);
+			return making;
+		};
 		await Promise.all([
 			this.options.repository
 				.active(workspaceId, ids)
-				.then((webhooks) => this.queueFor(webhooks, notice)),
-			this.feedFor(workspaceId, ids, notice),
+				.then((webhooks) => this.queueFor(webhooks, once)),
+			this.feedFor(workspaceId, ids, once),
+			this.keepFor(workspaceId, ids, once),
 		]);
+	}
+
+	/** One agent's trouble never keeps the event from the others, or a webhook. */
+	private async keepFor(
+		workspaceId: string,
+		agentIds: readonly string[],
+		notice: AgentNoticeFor,
+	): Promise<void> {
+		const { inbox } = this.options;
+		if (!inbox) return;
+		await Promise.all(
+			agentIds.map(async (agentId) => {
+				try {
+					const made = await notice(agentId);
+					if (made) await inbox.record(workspaceId, agentId, made);
+				} catch (error) {
+					this.options.log?.("An agent notification could not be kept.", {
+						error,
+						agentId,
+					});
+				}
+			}),
+		);
 	}
 
 	/**
 	 * Queues an event for every agent whose webhook chose `group`: those of
-	 * one workspace, or of every workspace when `workspaceId` is null.
+	 * one workspace, or of every workspace when `workspaceId` is null. No
+	 * inbox keeps it: it concerns no agent by name.
 	 */
 	async broadcast(
 		workspaceId: string | null,
@@ -792,6 +974,8 @@ export class AgentWebhooks {
 			},
 		);
 		if (held && claim.taken) await this.recordClaim(held, claim.taken);
+		// A sender that crashed on its last attempt is counted here.
+		if (held) await this.reportStop(held, leaseId);
 		const delivery = held ? claim.taken?.delivery : null;
 		if (!held || !delivery) {
 			// Not due yet: a timer can fire a millisecond early, so look again.
@@ -813,7 +997,37 @@ export class AgentWebhooks {
 		if (after) {
 			this.schedule(after);
 			await this.recordAttempt(after, delivery, attempted);
+			await this.reportStop(after, leaseId);
 		}
+	}
+
+	/**
+	 * Tells an agent that the gateway stopped its webhook, by the ways that are
+	 * left. `stop` names this stop, so that the next one is told too.
+	 */
+	private async reportStop(webhook: StoredAgentWebhook, stop: string) {
+		const { workspaceId, agentId, status, disabledReason } = webhook;
+		if (
+			status !== "disabled" ||
+			!disabledReason ||
+			disabledReason === "agent-revoked"
+		)
+			return;
+		const notice: AgentNotice = {
+			event: { type: "webhook.stopped", at: this.at(), reason: disabledReason },
+			key: `webhook-stopped:${stop}`,
+			addressed: true,
+		};
+		const told = await Promise.allSettled([
+			this.options.feed?.publish(workspaceId, agentId, notice),
+			this.options.inbox?.record(workspaceId, agentId, notice),
+		]);
+		for (const result of told)
+			if (result.status === "rejected")
+				this.options.log?.("An agent notification could not be kept.", {
+					error: result.reason,
+					agentId,
+				});
 	}
 
 	/** Logs what a claim gave up on, or found that the agent may not hear. */
@@ -916,6 +1130,7 @@ export class AgentWebhooks {
 			case "card.answered":
 			case "card.decided":
 			case "card.returned":
+			case "card.hold_ended":
 			case "card.changed":
 				holds = await options.mayDeliverCard?.(workspaceId, agentId, event);
 				break;
@@ -925,10 +1140,13 @@ export class AgentWebhooks {
 				break;
 			case "decision.assigned":
 			case "decision.outcome":
+			case "decision.reassigned":
+			case "decision.waiting":
 				holds = await options.mayDeliverDecision?.(workspaceId, agentId, event);
 				break;
 			default:
-				holds = true;
+				holds =
+					(await options.mayDeliver?.(workspaceId, agentId, event)) ?? true;
 		}
 		return holds ? null : "stale";
 	}

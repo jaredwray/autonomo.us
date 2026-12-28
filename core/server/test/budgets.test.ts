@@ -9,7 +9,7 @@ import {
 	it,
 	vi,
 } from "vitest";
-import { BudgetService } from "../src/budgets/service.js";
+import { type BudgetReached, BudgetService } from "../src/budgets/service.js";
 import { type BudgetSeed, BudgetStore } from "../src/budgets/store.js";
 import { configFromEnv } from "../src/config.js";
 import { createServer } from "../src/server.js";
@@ -227,12 +227,16 @@ describe.each(stores())("BudgetStore (%s)", (_name, make) => {
 });
 
 describe("BudgetService", () => {
-	function setup(knownAgents = ["a1", "a2"]) {
+	function setup(
+		knownAgents = ["a1", "a2"],
+		onReached?: (reached: BudgetReached) => Promise<void>,
+	) {
 		let now = new Date("2026-11-20T12:00:00Z");
 		const store = new BudgetStore(undefined, { now: () => now });
 		const budgets = new BudgetService(store, {
 			now: () => now,
 			knownAgents: async () => new Set(knownAgents),
+			onReached,
 		});
 		return {
 			budgets,
@@ -248,6 +252,29 @@ describe("BudgetService", () => {
 		limitUsd: 10,
 		period: "month" as const,
 		...overrides,
+	});
+
+	it("reports a full budget again on a refusal when the first report failed, and the others at once", async () => {
+		let away = true;
+		const reached: Array<[string, number]> = [];
+		const { budgets } = setup(undefined, async ({ policy, percent }) => {
+			if (away && policy.limitUsd === 5) throw new Error("storage is away");
+			reached.push([policy.id, percent]);
+		});
+		const first = await budgets.create(WS, input({ limitUsd: 5 }));
+		const second = await budgets.create(WS, input({ limitUsd: 6 }));
+		budgets.chargeLlm(WS.id, AGENT, OPUS, 5);
+		await budgets.idle();
+		expect(reached).toEqual([[second.id, 80]]);
+		away = false;
+		for (let calls = 0; calls < 2; calls++) {
+			expect(await budgets.llmRefusal(WS.id, AGENT, OPUS)).toContain("used up");
+			await budgets.idle();
+		}
+		expect(reached).toEqual([
+			[second.id, 80],
+			[first.id, 100],
+		]);
 	});
 
 	it("adds, changes, and deletes budgets, and checks what is sent", async () => {

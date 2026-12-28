@@ -112,7 +112,7 @@ async function start() {
 		201,
 	);
 	const source = await gateway.apiToken(["loops:report"]);
-	const observe = (workRevision: string) =>
+	const observe = (workRevision: string, workId = "shot-014") =>
 		gateway.ok<{ runId: string | null }>(
 			"POST",
 			`${base}/loops/${loop.id}/observations`,
@@ -120,7 +120,7 @@ async function start() {
 				token: source,
 				body: {
 					eventId: `qc:${workRevision}`,
-					workId: "shot-014",
+					workId,
 					workRevision,
 					observedAt: new Date(Date.now() - 1000).toISOString(),
 					numerator: 0,
@@ -330,6 +330,73 @@ describe("loop runs on the board", () => {
 			"Verified: Check screen direction",
 		]);
 		expect(run.events[3]).toMatchObject({ costCents: 50 });
+	});
+
+	it("tells the agent on a card of the runs that start and end about it", async () => {
+		const g = await start();
+		const { renderer, verifier, tool } = g;
+		const owner = await g.agent("Owner", BOARD_WORKER);
+		await g.ok(
+			"POST",
+			`/v1/agents/${owner.id}/webhook`,
+			{
+				body: {
+					url: "https://hooks.example.com/wake",
+					events: ["card-changes"],
+				},
+			},
+			201,
+		);
+		const work = await g.ok<BoardCard>(
+			"POST",
+			`${g.base}/board/cards`,
+			{
+				body: {
+					title: "Shot 14",
+					assignee: { kind: "agent", id: owner.id },
+				},
+			},
+			201,
+		);
+		const told = async () =>
+			(await g.woken()).filter(({ to }) => to === "Owner");
+		await told();
+		await g.observe("r3", work.id);
+		const loopChange = {
+			to: "Owner",
+			event: expect.objectContaining({
+				type: "card.changed",
+				scope: "own",
+				cardId: work.id,
+				changes: ["loop"],
+			}),
+		};
+		expect(await told()).toEqual([loopChange]);
+
+		const run = "B-2";
+		await g.approve((await g.card(run)).loop?.caseId as string);
+		// The steps between are the run's own card's news.
+		expect(await told()).toEqual([]);
+		const claimed = await tool<BoardCard>(renderer.secret, "board_claim", {
+			card: run,
+		});
+		const handed = await tool<BoardCard>(renderer.secret, "board_move", {
+			card: run,
+			expectedRevision: claimed.data.revision,
+			column: "in_review",
+			evidence: "work:render/1",
+			costCents: 50,
+		});
+		expect(await told()).toEqual([]);
+		await tool(verifier.secret, "board_verify", {
+			card: run,
+			expectedRevision: handed.data.revision,
+			result: "pass",
+			evidence: "work:qc/shot-014/r3/check",
+		});
+		// Each sweep looks at the run again, and its end is told once.
+		await sweepBackgroundWork(g.server);
+		expect(await told()).toEqual([loopChange]);
 	});
 
 	it("keeps people's hands off a loop card, and ends it in Done when verification fails", async () => {

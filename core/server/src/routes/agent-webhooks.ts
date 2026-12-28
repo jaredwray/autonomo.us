@@ -2,6 +2,7 @@ import {
 	AGENT_WEBHOOK_EVENTS,
 	AGENT_WEBHOOK_LIMITS,
 	AGENT_WEBHOOK_SIGNATURE_STYLES,
+	type AgentNotificationStatus,
 	type AgentWebhook,
 	type AgentWebhookDeliveries,
 	type AgentWebhookDetails,
@@ -17,6 +18,7 @@ import type { AgentWebhooks } from "../agent-webhooks/webhooks.js";
 import { requestWorkspace, signedInMember } from "../auth/access.js";
 import type { AgentTokenStore } from "../auth/agent-tokens.js";
 import type { BotService } from "../bots/bots.js";
+import type { InboxOwner } from "../notifications/inbox.js";
 import { agentRouteErrors } from "./agents.js";
 
 const params = {
@@ -75,6 +77,8 @@ export type AgentWebhookRouteOptions = {
 	webhooks: AgentWebhooks;
 	agentTokens: AgentTokenStore;
 	bots: Pick<BotService, "bots">;
+	/** How an agent hears of what concerns it. */
+	status(agent: InboxOwner): Promise<AgentNotificationStatus>;
 };
 
 /**
@@ -85,7 +89,7 @@ export type AgentWebhookRouteOptions = {
  */
 export async function agentWebhookRoutes(
 	server: FastifyInstance,
-	{ webhooks, agentTokens, bots }: AgentWebhookRouteOptions,
+	{ webhooks, agentTokens, bots, status }: AgentWebhookRouteOptions,
 ) {
 	agentRouteErrors(server);
 	const actor = (request: FastifyRequest) => {
@@ -131,6 +135,19 @@ export async function agentWebhookRoutes(
 				actor(request),
 			)
 			.catch(() => {});
+
+	server.get<{ Params: { agent: string } }>(
+		"/agents/:agent/notifications",
+		{ schema: { params } },
+		async (request): Promise<AgentNotificationStatus> => {
+			const { workspace, agent } = await mcpAgent(request, false);
+			return status({
+				workspaceId: workspace.id,
+				agentId: agent.id,
+				permissions: agent.permissions,
+			});
+		},
+	);
 
 	server.get<{ Params: { agent: string } }>(
 		"/agents/:agent/webhook",

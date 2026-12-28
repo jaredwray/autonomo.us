@@ -41,6 +41,15 @@ export interface BoardRepository {
 	/** The Done cards that entered Done last, latest first. */
 	done(workspaceId: string, limit: number): Promise<StoredSummary[]>;
 	countDone(workspaceId: string): Promise<number>;
+	/**
+	 * Cards of every workspace in Working that an agent held, whose hold ran out
+	 * after `since` and no later than `until`, the latest first.
+	 */
+	holdsEnded(
+		since: string,
+		until: string,
+		limit: number,
+	): Promise<Array<StoredSummary & { workspaceId: string }>>;
 	/** The cards outside Done given to one person or agent, by number. */
 	assigned(
 		workspaceId: string,
@@ -59,6 +68,9 @@ const summary = ({
 const byNumber = (a: StoredSummary, b: StoredSummary) => a.number - b.number;
 const latestMoved = (a: StoredSummary, b: StoredSummary) =>
 	b.movedAt.localeCompare(a.movedAt) || b.number - a.number;
+
+const latestHold = (a: StoredSummary, b: StoredSummary) =>
+	(b.claim?.expiresAt ?? "").localeCompare(a.claim?.expiresAt ?? "");
 
 /** Lasts until the API restarts. */
 export class MemoryBoardRepository implements BoardRepository {
@@ -145,6 +157,20 @@ export class MemoryBoardRepository implements BoardRepository {
 	async countDone(workspaceId: string) {
 		return this.stored(workspaceId, true).length;
 	}
+	async holdsEnded(since: string, until: string, limit: number) {
+		return [...this.cards.values()]
+			.filter(
+				({ column, claim }) =>
+					column === "working" &&
+					claim?.by.kind === "agent" &&
+					!!claim.expiresAt &&
+					claim.expiresAt > since &&
+					claim.expiresAt <= until,
+			)
+			.map((card) => structuredClone(summary(card)))
+			.sort(latestHold)
+			.slice(0, limit);
+	}
 	async assigned(workspaceId: string, assignee: BoardAssigneeRef) {
 		return (await this.open(workspaceId)).filter(
 			(card) =>
@@ -191,6 +217,13 @@ export class MongoBoardRepository implements BoardRepository {
 				{
 					unique: true,
 					partialFilterExpression: { "loop.runId": { $type: "string" } },
+				},
+			),
+			// The holds that ran out, whatever the workspace.
+			this.cards().createIndex(
+				{ "claim.expiresAt": -1 },
+				{
+					partialFilterExpression: { "claim.expiresAt": { $type: "string" } },
 				},
 			),
 			// The loop runs about one piece of work, such as a card.
@@ -313,6 +346,21 @@ export class MongoBoardRepository implements BoardRepository {
 			workspaceId: { $eq: workspaceId },
 			column: { $eq: "done" },
 		});
+	}
+	async holdsEnded(since: string, until: string, limit: number) {
+		await this.ready();
+		return this.cards()
+			.find<StoredSummary>(
+				{
+					"claim.expiresAt": { $type: "string", $gt: since, $lte: until },
+					"claim.by.kind": { $eq: "agent" },
+					column: { $eq: "working" },
+				},
+				{ projection: SUMMARY },
+			)
+			.sort({ "claim.expiresAt": -1 })
+			.limit(limit)
+			.toArray();
 	}
 	async assigned(workspaceId: string, assignee: BoardAssigneeRef) {
 		await this.ready();

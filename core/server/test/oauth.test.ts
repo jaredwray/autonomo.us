@@ -261,6 +261,7 @@ describe("OAuth sign-in to the MCP endpoint", () => {
 					"board:talk",
 					"organization:decide",
 					"synapse:curate",
+					"notifications:manage",
 				],
 			});
 		for (const path of [

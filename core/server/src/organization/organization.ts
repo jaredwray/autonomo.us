@@ -221,6 +221,11 @@ export class OrganizationService extends OrganizationChart {
 				!!row.outcome &&
 				row.outcome.id === event.outcomeId
 			);
+		if (event.type === "decision.waiting")
+			return sameActor(row.requester, actor) && row.status === "triage";
+		// It can hold the case again since, by a handoff or a new occupant.
+		if (event.type === "decision.reassigned")
+			return !(row.status === "open" && sameActor(row.assignee, actor));
 		if (
 			!principal.decide ||
 			row.status !== "open" ||
@@ -284,6 +289,7 @@ export class OrganizationService extends OrganizationChart {
 				return row;
 			}
 			const previous = row.revision;
+			const reviewer = row.assignee;
 			if (expired) this.event(row, "timeout", "The response deadline passed.");
 			else
 				this.event(
@@ -300,6 +306,12 @@ export class OrganizationService extends OrganizationChart {
 					"The position has a new eligible occupant.",
 				);
 			else await this.advance(row, g, row.stepIndex + 1);
+			// Who handed a case off, or opened it, knows where it went. Who lost
+			// it to the clock, or waits for it, does not.
+			if (reviewer && !sameActor(reviewer, row.assignee))
+				this.notice(row, "decision.reassigned", reviewer);
+			if (row.assignee === null)
+				this.notice(row, "decision.waiting", row.requester);
 			if (await this.store(row, previous, g.revision)) {
 				await this.wake(row);
 				return row;

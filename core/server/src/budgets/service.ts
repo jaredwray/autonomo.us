@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
 	BUDGET_LIMITS,
+	BUDGET_MARKS,
 	BUDGET_PERIODS,
 	type BudgetAppliesTo,
 	type BudgetCovers,
 	type BudgetList,
+	type BudgetMark,
 	type BudgetPolicy,
 	type BudgetPolicyInput,
 	type BudgetPolicyView,
@@ -33,7 +35,23 @@ export type BudgetServiceOptions = {
 	knownAgents?: (workspace: WorkspaceRef) => Promise<Set<string>>;
 	/** Where a charge that could not be written is reported. */
 	onChargeError?: (error: unknown) => void;
+	/**
+	 * Called when a budget's spend reaches a mark. It can be called again for
+	 * the same `key`, by another process or after a failure.
+	 */
+	onReached?: (reached: BudgetReached) => Promise<void>;
 };
+
+export type BudgetReached = {
+	workspaceId: string;
+	policy: BudgetPolicy;
+	percent: BudgetMark;
+	resetsAt: string;
+	/** One budget, period, limit, and mark: a new limit is reached anew. */
+	key: string;
+};
+/** Marks one process remembers it reported. */
+const REPORTED = 1000;
 
 /**
  * Budgets for a workspace's models. Language model calls are checked before
@@ -44,6 +62,7 @@ export type BudgetServiceOptions = {
  */
 export class BudgetService {
 	private readonly pending = new Set<Promise<void>>();
+	private readonly reported = new Set<string>();
 	private readonly now: () => Date;
 
 	constructor(
@@ -240,6 +259,78 @@ export class BudgetService {
 		return policies.filter((policy) => budgetCovers(policy, caller, spend));
 	}
 
+	/** Reports each budget whose spend is past a mark, once per process. */
+	private async report(
+		workspaceId: string,
+		policies: BudgetPolicy[],
+	): Promise<void> {
+		const { onReached } = this.options;
+		if (!onReached) return;
+		const now = this.now();
+		const keyOf = (policy: BudgetPolicy, percent: BudgetMark) =>
+			[
+				workspaceId,
+				policy.id,
+				policy.countsFrom ?? policy.createdAt,
+				budgetPeriodKey(policy.period, now),
+				policy.limitUsd,
+				percent,
+			].join(":");
+		const last = Math.max(...BUDGET_MARKS) as BudgetMark;
+		// A budget past its last mark has nothing left to report.
+		const limited = policies.filter(
+			(policy) =>
+				policy.limitUsd > 0 && !this.reported.has(keyOf(policy, last)),
+		);
+		if (!limited.length) return;
+		const spent = await this.store.spent(workspaceId, limited);
+		for (const [index, policy] of limited.entries()) {
+			const used = ((spent[index] ?? 0) / toMicros(policy.limitUsd)) * 100;
+			const percent = BUDGET_MARKS.findLast((mark) => used >= mark);
+			if (!percent) continue;
+			const key = keyOf(policy, percent);
+			if (this.reported.has(key)) continue;
+			try {
+				await onReached({
+					workspaceId,
+					policy,
+					percent,
+					resetsAt: budgetResetsAt(policy.period, now),
+					key,
+				});
+			} catch {
+				// Not reported, so the next charge or refusal reports it again.
+				continue;
+			}
+			if (this.reported.size >= REPORTED) this.reported.clear();
+			this.reported.add(key);
+		}
+	}
+
+	/** Whether the budget still limits spend the way an agent was told. */
+	async limits(
+		workspaceId: string,
+		told: { budgetId: string; limitUsd: number; at: string },
+	): Promise<boolean> {
+		const { policies } = await this.store.policies(workspaceId);
+		return policies.some(
+			({ id, enabled, limitUsd, countsFrom }) =>
+				id === told.budgetId &&
+				enabled &&
+				limitUsd === told.limitUsd &&
+				// A change to whom or what it limits starts a new count.
+				(!countsFrom || countsFrom <= told.at),
+		);
+	}
+
+	/** Runs `work` in the background, where `idle` waits for it. */
+	private track(work: Promise<void>): void {
+		const tracked = work
+			.catch((error) => this.options.onChargeError?.(error))
+			.finally(() => this.pending.delete(tracked));
+		this.pending.add(tracked);
+	}
+
 	/** When the budget starts again, and who can change it. */
 	private after(policy: BudgetPolicy): string {
 		const resets = budgetResetsAt(policy.period, this.now())
@@ -283,6 +374,10 @@ export class BudgetService {
 			);
 			if (full) refused.set(model, this.refusal(full, spentOf.get(full) ?? 0));
 		});
+		// Nothing is charged to a full budget, so a report that failed when it
+		// filled up is tried again here.
+		if (refused.size)
+			this.track(this.report(workspaceId, union).catch(() => {}));
 		return refused;
 	}
 
@@ -311,7 +406,7 @@ export class BudgetService {
 		chargeId: string = randomUUID(),
 	): void {
 		if (!(costUsd > 0)) return;
-		const write = (async () => {
+		const write = async () => {
 			const policies = await this.covering(workspaceId, caller, {
 				type: "llm",
 				model,
@@ -324,16 +419,16 @@ export class BudgetService {
 						toMicros(costUsd),
 						chargeId,
 					);
-					return;
+					break;
 				} catch (error) {
 					if (attempt >= 3) throw error;
 					await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
 				}
 			}
-		})()
-			.catch((error) => this.options.onChargeError?.(error))
-			.finally(() => this.pending.delete(write));
-		this.pending.add(write);
+			// The spend is counted. A budget that cannot be reported is not.
+			await this.report(workspaceId, policies).catch(() => {});
+		};
+		this.track(write());
 	}
 
 	/** Holds a video's estimate against every budget that covers it, or says which refused. */
@@ -352,6 +447,7 @@ export class BudgetService {
 			policies,
 			toMicros(costUsd),
 		);
+		this.track(this.report(workspaceId, policies).catch(() => {}));
 		if (!("refused" in held)) return held;
 		const policy = held.refused;
 		const [spent = 0] = await this.store

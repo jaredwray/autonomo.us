@@ -285,7 +285,7 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 		).toBe(true);
 	});
 	test("returns a receipt after a permitted handoff and refuses any further action by the former assignee", async () => {
-		const { org, studio } = setup(repositories().repo);
+		const { org, studio, notices } = setup(repositories().repo);
 		const { input, fallback, manager } = await studio();
 		const c = await org.open(editor, input);
 		await expect(
@@ -312,6 +312,8 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 			by: { id: artist.actor.id },
 			reason: "Needs a person.",
 		});
+		// The reviewer gave the case away: that is no news to it.
+		expect(notices.map((n) => n.type)).toEqual(["decision.assigned"]);
 		await expect(
 			org.act(artist, c.id, {
 				action: "approve",
@@ -322,7 +324,7 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 	});
 	test("processes a deadline after restart without rerouting historical cases under a newer rule", async () => {
 		const { repo, reconnect } = repositories(),
-			{ org, service, studio, clock } = setup(repo),
+			{ org, service, studio, clock, notices } = setup(repo),
 			{ input, manager, spec, fallback } = await studio();
 		const c = await org.open(editor, input);
 		await org.rule(admin, "continuity", {
@@ -350,6 +352,11 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 			"timeout",
 			"assigned",
 		]);
+		// The reviewer hears that the case left it. The requester waits as before.
+		expect(notices.map((n) => [n.type, n.recipient.id])).toEqual([
+			["decision.assigned", artist.actor.id],
+			["decision.reassigned", artist.actor.id],
+		]);
 		await expect(
 			org.act(artist, c.id, {
 				action: "approve",
@@ -367,7 +374,7 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 		expect(done.outcome?.reason).toBe("Repair the cut.");
 	});
 	test("revalidates possession, vacancy and grants, and leaves an exhausted case actionable only by human triage", async () => {
-		const { org, studio, people } = setup(repositories().repo),
+		const { org, studio, people, notices } = setup(repositories().repo),
 			{ input, owner, fallback, manager } = await studio();
 		const c = await org.open(editor, input);
 		await org.position(admin, owner.id, { occupant: director.actor });
@@ -387,6 +394,13 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 			canAct: false,
 			canHandoff: true,
 		});
+		expect(notices.map((n) => [n.type, n.recipient.id])).toEqual([
+			["decision.assigned", artist.actor.id],
+			["decision.assigned", director.actor.id],
+			["decision.reassigned", artist.actor.id],
+			["decision.reassigned", director.actor.id],
+			["decision.waiting", editor.actor.id],
+		]);
 		await expect(org.list(editor, { view: "triage" })).rejects.toMatchObject({
 			statusCode: 403,
 		});
@@ -410,6 +424,12 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 			assigneePositionId: manager.id,
 			status: "open",
 		});
+		// A notice not sent yet says nothing once the case moved on.
+		const still = (type: CaseNotice["type"], id: string) =>
+			org.mayNotify(workspaceId, id, { type, caseId: c.id, outcomeId: null });
+		expect(await still("decision.waiting", editor.actor.id)).toBe(false);
+		expect(await still("decision.reassigned", director.actor.id)).toBe(false);
+		expect(await still("decision.reassigned", artist.actor.id)).toBe(true);
 		expect(again.route).toEqual(c.route);
 	});
 	test("opens a case from a board card, shows it to whoever reads the card, and tells the board its outcome", async () => {

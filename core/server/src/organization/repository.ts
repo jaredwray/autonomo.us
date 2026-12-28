@@ -36,7 +36,11 @@ export type PositionQuery = {
 /** A wakeup owed to an agent about a case. */
 export type CaseNotice = {
 	key: string;
-	type: "decision.assigned" | "decision.outcome";
+	type:
+		| "decision.assigned"
+		| "decision.outcome"
+		| "decision.reassigned"
+		| "decision.waiting";
 	recipient: OrgActorRef;
 	at: string;
 	outcomeId: string | null;

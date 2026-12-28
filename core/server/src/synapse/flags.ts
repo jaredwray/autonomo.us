@@ -125,6 +125,7 @@ export class SynapseFlags {
 			createdAt: this.now(),
 		};
 		await repository.insertFlag(flag);
+		await this.synapse.reportFlag("filed", flag, author);
 		return publicFlag(flag);
 	}
 
@@ -225,6 +226,11 @@ export class SynapseFlags {
 				"This flag was settled during your request. Reload it and try again.",
 				409,
 			);
+		await this.synapse.reportFlag(
+			"settled",
+			{ ...flag, status: request.status },
+			viewer.actor,
+		);
 		return publicFlag((await this.synapse.repository.getFlag(id)) ?? flag);
 	}
 

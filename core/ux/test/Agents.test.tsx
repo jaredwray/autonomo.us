@@ -843,11 +843,18 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 		screen.getByRole("dialog", { name: "New agent: token" }),
 	).toBeDefined();
 	expect(form.queryByRole("checkbox", { name: "Models: Read" })).toBeNull();
+	// It starts with what an agent needs to be given cards and hear of them.
 	for (const name of [
 		"MCP: Read",
 		"MCP: Call",
+		"Board: Work cards",
+		"Board: Talk in threads",
+	])
+		expect(checkbox(form, name).checked).toBe(true);
+	for (const name of [
 		"Synapse: Curate flags",
 		"Models: Chat",
+		"Notifications: Manage its webhook",
 	])
 		expect(checkbox(form, name).checked).toBe(false);
 	expect(
@@ -863,8 +870,6 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	type(field(form, "Name"), "Research agent");
 	type(field(form, "Description"), "Weekly research through MCP");
 	type(field(form, "TTL"), "never");
-	fireEvent.click(checkbox(form, "MCP: Read"));
-	fireEvent.click(checkbox(form, "MCP: Call"));
 	fireEvent.click(form.getByRole("button", { name: "Create token" }));
 	const first = (
 		(await screen.findByLabelText("New agent token")) as HTMLTextAreaElement
@@ -892,7 +897,7 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	expect(listedAgent("Research agent")).toEqual([
 		"Research agentWeekly research through MCP",
 		"Token",
-		"MCP: ReadMCP: Call",
+		"MCP: ReadMCP: CallBoard: Work cardsBoard: Talk in threads",
 		"Active",
 	]);
 
@@ -907,7 +912,9 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 		`#/w/${running.workspaceId}/admin/agents/${made.id}`,
 	);
 	const view = () => within(screen.getByRole("region", { name: /^Research/ }));
-	expect(facts(view(), "Grants")).toBe("MCP: Read, MCP: Call");
+	expect(facts(view(), "Grants")).toBe(
+		"MCP: Read, MCP: Call, Board: Work cards, Board: Talk in threads",
+	);
 	expect(facts(view(), "Expires")).toBe("Never");
 	expect(view().getByText(`${running.url}/mcp`)).toBeDefined();
 	for (const name of ["MCP: Read", "MCP: Call"])
@@ -939,7 +946,7 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	expect((await running.agentTokens()).tokens[0]).toMatchObject({
 		name: "Research assistant",
 		auth: "token",
-		permissions: ["mcp:read"],
+		permissions: ["mcp:read", "board:act", "board:talk"],
 		ttlDays: 7,
 	});
 	// Revoking asks first, by name.
@@ -963,7 +970,7 @@ it("creates an agent with a token, shows the value once, and edits, rolls, and r
 	);
 	expect(listedAgent("Research assistant")?.slice(1)).toEqual([
 		"Token",
-		"MCP: Read",
+		"MCP: ReadBoard: Work cardsBoard: Talk in threads",
 		"Revoked",
 	]);
 	const log = screen.getByRole("region", { name: "History" });
@@ -1271,7 +1278,7 @@ it("asks a signed-out person to sign in, then lets them approve an app as a new 
 	expect(agent).toMatchObject({
 		kind: "oauth",
 		name: "Claude at home",
-		permissions: ["mcp:read", "mcp:call"],
+		permissions: ["mcp:read", "mcp:call", "board:act", "board:talk"],
 		connections: 1,
 	});
 	// And the way back into the dashboard.
@@ -1380,14 +1387,20 @@ it("lets only a workspace's admins approve there, and anyone refuse", async () =
 		),
 	).toEqual(["Default"]);
 	await waitFor(() => expect(field(view, "Agent name").value).toBe("Claude"));
-	fireEvent.click(checkbox(view, "Synapse: Curate flags"));
+	fireEvent.click(checkbox(view, "Board: Talk in threads"));
+	fireEvent.click(checkbox(view, "Notifications: Manage its webhook"));
 	fireEvent.click(view.getByRole("button", { name: "Approve" }));
 	await screen.findByRole("heading", { name: "Sign-in approved" });
 	expect(await running.agents()).toMatchObject([
 		{
 			name: "Claude",
 			kind: "oauth",
-			permissions: ["mcp:read", "mcp:call", "synapse:curate"],
+			permissions: [
+				"mcp:read",
+				"mcp:call",
+				"board:act",
+				"notifications:manage",
+			],
 		},
 	]);
 	expect(

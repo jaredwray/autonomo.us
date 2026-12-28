@@ -7,8 +7,8 @@ import {
 	type AgentWebhookEventGroup,
 	agentWakeEventGroup,
 	agentWebhookSignatureStyle,
+	currentAgentWebhookGroups,
 	missingAgentWebhookGrants,
-	orderedAgentWebhookGroups,
 } from "@autonomo.us/common";
 import type {
 	StoredAgentWebhook,
@@ -107,13 +107,15 @@ function settled(webhook: StoredAgentWebhook, at: string): StoredAgentWebhook {
 
 /** Whether an active webhook chose this group of events. */
 export function wants(
-	webhook: Pick<StoredAgentWebhook, "status" | "events">,
+	webhook: Pick<StoredAgentWebhook, "status" | "events" | "eventsVersion">,
 	group: AgentWebhookEventGroup | null,
 ): boolean {
 	return (
 		webhook.status === "active" &&
 		group !== null &&
-		webhook.events.includes(group)
+		currentAgentWebhookGroups(webhook.events, webhook.eventsVersion).includes(
+			group,
+		)
 	);
 }
 
@@ -133,6 +135,22 @@ export function mayHear(
 		!permissions.includes("organization:decide")
 	)
 		return false;
+	if (event.type === "flag.filed" && !permissions.includes("synapse:curate"))
+		return false;
+	// A budget is the business of an agent that can spend it.
+	if (event.type === "budget.reached") {
+		const spends = {
+			llm: permissions.includes("models:chat"),
+			video: permissions.includes("video:generate"),
+		};
+		const kind = event.covers?.split("-")[0];
+		if (
+			kind === "llm" || kind === "video"
+				? !spends[kind]
+				: !spends.llm && !spends.video
+		)
+			return false;
+	}
 	// Reading the whole board does not cover its threads.
 	if (event.type === "thread.changed" && !permissions.includes("board:talk"))
 		return false;
@@ -499,7 +517,7 @@ export function publicWebhook(webhook: StoredAgentWebhook): AgentWebhook {
 		agentId: webhook.agentId,
 		workspaceId: webhook.workspaceId,
 		url: webhook.url,
-		events: orderedAgentWebhookGroups(webhook.events),
+		events: currentAgentWebhookGroups(webhook.events, webhook.eventsVersion),
 		status: webhook.status,
 		disabledReason: webhook.disabledReason,
 		hasAuthKey: webhook.authKey !== null,
@@ -510,6 +528,7 @@ export function publicWebhook(webhook: StoredAgentWebhook): AgentWebhook {
 		lastDeliveryAt: webhook.lastDeliveryAt,
 		lastFailureAt: webhook.lastFailureAt,
 		lastError: webhook.lastError,
+		managedByAgent: webhook.managedByAgent ?? false,
 		pendingEvents:
 			webhook.queue.length +
 			webhook.omitted +

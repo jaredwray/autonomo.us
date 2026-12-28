@@ -5,7 +5,9 @@ import type {
 	AgentWakeScope,
 	AgentWakeSpace,
 } from "@autonomo.us/common";
-import type { SynapseChange } from "../synapse/synapse.js";
+import type { BudgetReached } from "../budgets/service.js";
+import type { SynapseChange, SynapseFlagChange } from "../synapse/synapse.js";
+import type { VideoJobRecord } from "../video/jobs.js";
 import { mayHear } from "./state.js";
 import type {
 	AgentNotice,
@@ -15,10 +17,14 @@ import type {
 } from "./webhooks.js";
 
 export type AppEventsOptions = {
-	webhooks: Pick<AgentWebhooks, "notify" | "broadcast">;
+	webhooks: Pick<AgentWebhooks, "notify" | "broadcast" | "onReminder">;
 	/** An agent by id, or null when it is unknown or revoked. */
 	agents: { find(agentId: string): Promise<WebhookAgent | null> };
 	workspaces: { defaultWorkspaceId(): Promise<string> };
+	/** A workspace's agents whose tokens work now. */
+	active(
+		workspaceId: string,
+	): Promise<Array<{ id: string; permissions: readonly string[] }>>;
 	now?: () => number;
 };
 
@@ -66,7 +72,8 @@ const sameActor = (
  * whose grants let them read it over MCP
  * (`readers`), so a webhook never tells an agent more than its credential
  * could; what happens to the agent itself reaches it whatever its grants.
- * Nothing here throws: the change it reports has already happened.
+ * Nothing here throws, since the change it reports has already happened. What
+ * the caller tells again after a failure is the exception (`owed`).
  */
 export class AppEvents {
 	private readonly now: () => number;
@@ -96,6 +103,25 @@ export class AppEvents {
 				(await this.options.agents.find(agentId))?.permissions ?? [];
 			return mayHear(made.event, grants) ? made : null;
 		};
+	}
+	/**
+	 * Tells each agent, and throws when one could not be told. The caller tells
+	 * them all again then, and those that were told ignore the same key.
+	 */
+	private async owed(
+		workspaceId: string,
+		agentIds: readonly string[],
+		notice: AgentNoticeFor,
+	): Promise<void> {
+		const results = await Promise.allSettled(
+			agentIds.map(async (agentId) => {
+				const made = await notice(agentId);
+				if (made)
+					await this.options.webhooks.onReminder(workspaceId, agentId, made);
+			}),
+		);
+		for (const result of results)
+			if (result.status === "rejected") throw result.reason;
 	}
 	private async quietly(work: () => Promise<void>): Promise<void> {
 		try {
@@ -160,13 +186,115 @@ export class AppEvents {
 				);
 			}
 			return webhooks.broadcast(
-				change.space === SHARED
-					? await this.options.workspaces.defaultWorkspaceId()
-					: change.space.slice(`${SHARED}-`.length),
+				await this.workspaceOf(change.space),
 				"shared-notes",
 				notice("shared"),
 			);
 		});
+	}
+
+	/** The workspace whose shared space this is. */
+	private async workspaceOf(space: string): Promise<string> {
+		return space === SHARED
+			? this.options.workspaces.defaultWorkspaceId()
+			: space.slice(`${SHARED}-`.length);
+	}
+
+	/**
+	 * A flag about a workspace's shared space was filed, which its curators
+	 * hear of, or settled, which the agent that filed it hears of.
+	 */
+	onFlag({ kind, flag, actor, at }: SynapseFlagChange): Promise<void> {
+		return this.quietly(async () => {
+			const { status } = flag;
+			const about = {
+				at,
+				flagId: flag.id,
+				kind: flag.kind,
+				title: flag.title ?? null,
+				by: actor,
+			};
+			const workspaceId = await this.workspaceOf(flag.space);
+			const agentIds =
+				kind === "filed"
+					? (await this.options.active(workspaceId))
+							.filter((agent) => agent.permissions.includes("synapse:curate"))
+							.map((agent) => agent.id)
+					: flag.author.kind === "agent"
+						? [flag.author.id]
+						: [];
+			await this.options.webhooks.notify(
+				workspaceId,
+				agentIds,
+				this.readers((agentId) => {
+					if (sameActor(actor, agentId)) return null;
+					const key = `flag:${flag.id}:${kind}`;
+					if (kind === "filed")
+						return { event: { type: "flag.filed", ...about }, key };
+					return status === "resolved" || status === "dismissed"
+						? { event: { type: "flag.settled", ...about, status }, key }
+						: null;
+				}),
+			);
+		});
+	}
+
+	/**
+	 * A video ended, and the agent that started it did not see it end. Throws
+	 * when the agent could not be told.
+	 */
+	async onVideoFinished(job: VideoJobRecord): Promise<void> {
+		const { status, createdBy } = job;
+		if (
+			createdBy.kind !== "agent" ||
+			(status !== "succeeded" && status !== "failed" && status !== "canceled")
+		)
+			return;
+		await this.owed(
+			job.workspaceId,
+			[createdBy.id.replace(/^agent:/, "")],
+			this.readers(() => ({
+				event: {
+					type: "video.finished",
+					at: this.at(),
+					jobId: job._id,
+					status,
+				},
+				key: `video:${job._id}`,
+			})),
+		);
+	}
+
+	/**
+	 * A budget reached a mark. Each agent that it limits hears of it. Throws
+	 * when one of them could not be told.
+	 */
+	async onBudgetReached({
+		workspaceId,
+		policy,
+		percent,
+		resetsAt,
+		key,
+	}: BudgetReached): Promise<void> {
+		const { covers, appliesTo } = policy;
+		const event = {
+			type: "budget.reached" as const,
+			at: this.at(),
+			budgetId: policy.id,
+			covers: covers.kind,
+			model: "model" in covers ? covers.model : null,
+			limitUsd: policy.limitUsd,
+			period: policy.period,
+			percent,
+			resetsAt,
+		};
+		await this.owed(
+			workspaceId,
+			appliesTo.kind === "agents"
+				? appliesTo.agentIds
+				: (await this.options.active(workspaceId)).map((agent) => agent.id),
+			this.readers(() => ({ event, key: `budget:${key}` })),
+		);
 	}
 
 	// The board.

@@ -30,6 +30,8 @@ export { API_TOKEN_TTLS as AGENT_TOKEN_TTLS } from "./api-tokens.js";
  * `board:talk` lets it talk in the board's threads: open them, post, and be
  * mentioned by people and other agents. Without `board:read` it sees only
  * the threads it is in and those on cards assigned to it.
+ * `notifications:manage` lets it set, pause, and test its own webhook. Every
+ * agent reads its own notifications without it.
  */
 export const AGENT_TOKEN_PERMISSIONS = {
 	"mcp:read": "MCP: Read",
@@ -45,6 +47,7 @@ export const AGENT_TOKEN_PERMISSIONS = {
 	"board:talk": "Board: Talk in threads",
 	"organization:decide": "Organization: Decide assigned cases",
 	"synapse:curate": "Synapse: Curate flags",
+	"notifications:manage": "Notifications: Manage its webhook",
 } as const;
 export const LOOP_AGENT_PERMISSIONS = [
 	"loops:read",
@@ -59,6 +62,17 @@ export const BOARD_AGENT_PERMISSIONS = [
 export type AgentTokenPermission = keyof typeof AGENT_TOKEN_PERMISSIONS;
 export const DEFAULT_AGENT_TOKEN_PERMISSIONS: readonly AgentTokenPermission[] =
 	[];
+/**
+ * What an agent needs to be given cards, and to hear of them and of the
+ * threads it is in. The dashboard selects them for a new agent; the API
+ * gives a new agent no grants unless the request names them.
+ */
+export const RECOMMENDED_AGENT_PERMISSIONS = [
+	"mcp:read",
+	"mcp:call",
+	"board:act",
+	"board:talk",
+] as const satisfies readonly AgentTokenPermission[];
 export type AgentToken = ApiToken<AgentTokenPermission>;
 export type AgentTokenTtl = ApiTokenTtl;
 export type AgentTokenAction = ApiTokenAction;

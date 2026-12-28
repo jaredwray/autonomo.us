@@ -341,13 +341,29 @@ describe("board threads", () => {
 			"Scout thread.changed deleted own",
 			"Scout thread.changed deleted own",
 		]);
+		// An agent in one thread on a card that it may read hears of the others.
+		const shared = await card({ title: "Shared" });
+		const reader = await agent("Reader", READER);
+		await listen(reader.id, ["thread-changes"]);
+		await openThread({
+			subject: "Joined",
+			text: "x",
+			card: shared.id,
+			mention: [{ kind: "agent", id: reader.id }],
+		});
+		await told();
+		await openThread({ subject: "Not joined", text: "x", card: shared.id });
+		expect(await told()).toEqual([
+			"Captain thread.changed opened board",
+			"Reader thread.changed opened own",
+		]);
 		// A thread that does not concern it is not its news.
 		await openThread({ subject: "Elsewhere", text: "x" });
 		expect(await told()).toEqual(["Captain thread.changed opened board"]);
 	});
 
 	it("leaves messages an agent has not read unread when it posts", async () => {
-		const { agent, tool, listen, woken, openThread, say } = await start();
+		const { agent, tool, listen, woken, openThread, say, card } = await start();
 		const scout = await agent("Scout", READER);
 		await listen(scout.id);
 		await openThread({
@@ -383,6 +399,16 @@ describe("board threads", () => {
 		expect(
 			(await tool<BoardThreads>(scout.secret, "board_inbox", {})).data.threads,
 		).toEqual([]);
+		// A thread on its card is in its inbox before the agent is in the thread.
+		const own = await card({
+			title: "Scout's",
+			assignee: { kind: "agent", id: scout.id },
+		});
+		await openThread({ subject: "On its card", text: "Hi", card: own.id });
+		await openThread({ subject: "Elsewhere", text: "Hi" });
+		expect(
+			(await tool<BoardThreads>(scout.secret, "board_inbox", {})).data.threads,
+		).toMatchObject([{ id: "T-2", unread: 1, mentioned: false }]);
 	});
 
 	it("keeps an agent with only board:talk to its own threads", async () => {

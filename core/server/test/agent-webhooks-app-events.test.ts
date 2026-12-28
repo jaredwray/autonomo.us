@@ -51,6 +51,7 @@ function setUp() {
 		webhooks,
 		agents: { find },
 		workspaces: { defaultWorkspaceId: async () => WORKSPACE },
+		active: async () => [],
 		now: () => Date.parse(AT),
 	});
 	/** An agent with a webhook that chose `groups`. */
@@ -352,11 +353,15 @@ describe("agent, models, and web events", () => {
 			broadcast: async () => {
 				throw new Error("storage is down");
 			},
+			onReminder: async () => {
+				throw new Error("storage is down");
+			},
 		};
 		const events = new AppEvents({
 			webhooks: failing,
 			agents: { find: async () => null },
 			workspaces: { defaultWorkspaceId: async () => WORKSPACE },
+			active: async () => [],
 		});
 		await expect(
 			events.onModelsChanged(WORKSPACE, "models", by),

@@ -174,7 +174,7 @@ Before coding, read `https://docs.dev.runwayml.com/openapi.json` (it is about 90
 **Lifecycle.** `queued` → `running` → `succeeded` | `failed` | `canceled`; a succeeded job becomes `expired` when the provider no longer has the video.
 
 1. **Create** checks the request, picks candidates (below), holds the estimated cost against the caps, writes the job record, then calls the provider. The record is written first so a crash cannot leave a paid job nobody knows about. The provider's id is saved on the record when it answers. The call returns the job at once (HTTP 202).
-2. **Read** returns the stored job. If it is not finished and was last polled 5 s or more ago (`VIDEO_LIMITS.pollIntervalMs`), the gateway polls the provider first and saves the answer. A finished job is never polled again. There is no background poller, so this works the same on Node and the Worker. A job nobody reads stays `running` in the record until its record expires; its hold stays counted, which reads high, never low.
+2. **Read** returns the stored job. If it is not finished and was last polled 5 s or more ago (`VIDEO_LIMITS.pollIntervalMs`), the gateway polls the provider first and saves the answer. A finished job is never polled again. On the Node server, a background look also polls the jobs that nobody reads, so that the agent that started one hears `video.finished` and the hold becomes the real cost. It checks a job that nobody read for a minute, and a job older than an hour every ten minutes. This look came later than the first version: see D7.
 3. **Wait.** A read may pass `waitSeconds` (0 to 60, default 0). The gateway then polls every 5 s until the job finishes, the time is up, or the client hangs up. This saves an agent a string of calls.
 4. **Finish.** The move to a finished state is one conditional update (`status` still unfinished), so two readers cannot both apply it. The reader that wins releases the hold if the provider billed nothing and records telemetry.
 5. **Cancel** asks the provider where it can (Google, Runway) and marks the job `canceled`. Luma has no cancel: the job is marked `canceled` here, the hold stays, and the result is discarded.
@@ -676,7 +676,7 @@ What "available" means, at three levels:
 - The estimated cost is held before the provider is called, with the same conditional increment the proxy caps use, so two calls cannot both take the last of the budget.
 - The hold is given back when the provider billed nothing: a refused key, a provider error, an invalid input, a job that never started, a cancel that the provider honoured before it ran is **not** assumed free (the hold stays). The job record's `settled` flag, flipped by one conditional update, makes sure a hold is released once.
 - Costs are estimates from list prices. Actual charges are on the provider's bill. This is said in the README and in every tool result ("Estimated cost").
-- A job nobody reads keeps its hold. Counters read high, never low.
+- A job nobody reads keeps its hold until the background look finds its end. Counters read high, never low.
 
 **Telemetry.** `TelemetryService.recordVideo(video: VideoTelemetry)` records an event of type `gateway.video`, built like `recordWebFetch`:
 
@@ -726,7 +726,7 @@ Built as recommended unless the owner says otherwise. Only D2 can block.
 | D4 | Who picks the provider? | The admin orders connections; the caller may name a provider or model; failover only before a job is accepted and only on errors that billed nothing. |
 | D5 | Separate keys from chat connections? | Yes: own store, own collections, own environment variables. A chat key must not turn on paid video, and Runway and Luma have no chat connection to reuse. |
 | D6 | May ordinary members start videos? | No, as with paid fetches: admins among people; API tokens and agents by grant. |
-| D7 | Poll in the background? | No. Poll on read, with an optional wait. It needs no timer, so it behaves the same on the Worker. Webhooks from providers are a follow-up. |
+| D7 | Poll in the background? | No. Poll on read, with an optional wait. It needs no timer, so it behaves the same on the Worker. Webhooks from providers are a follow-up. **Changed later:** the gateway's 30-second sweep also polls jobs that nobody reads, so that `video.finished` can tell an agent. A read still polls as before. |
 | D8 | One grant or more for agents? | One, `video:generate`, covering start, status, cancel, and list of the agent's own jobs. |
 
 ## 14. Testing
