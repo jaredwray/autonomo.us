@@ -149,9 +149,12 @@ export function PushNotifications() {
 										"on",
 										async () => {
 											const test = await turnOnPush(status.publicKey ?? "");
-											return test
-												? `Notifications are on for this browser. ${testText(test)}`
-												: undefined;
+											if (test)
+												return `Notifications are on for this browser. ${testText(test)}`;
+											// A browser that blocks them now has its own text.
+											return pushPermission() === "denied"
+												? undefined
+												: "You did not allow notifications. Turn them on again when you want them.";
 										},
 										true,
 									)

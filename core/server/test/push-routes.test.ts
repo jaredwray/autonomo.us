@@ -4,9 +4,11 @@ import type {
 	PushStatus,
 	PushTestResult,
 } from "@autonomo.us/common";
+import { MongoClient } from "mongodb";
 import { afterEach, describe, expect, it } from "vitest";
 import { fetchWebhookTransport } from "../src/agent-webhooks/delivery.js";
 import { startChannels } from "./channel-helpers.js";
+import { mongoAvailable, uniqueMongoUrl } from "./mongo-env.js";
 import { fakeBrowser, startPush, vapidClaims } from "./push-helpers.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -14,6 +16,7 @@ afterEach(async () => {
 	for (const close of cleanups.splice(0).reverse()) await close();
 });
 
+const mongo = await mongoAvailable();
 const SUBSCRIPTIONS = "/v1/push/subscriptions";
 const CURRENT = `${SUBSCRIPTIONS}/current`;
 const EMAIL = "founder@example.com";
@@ -264,6 +267,38 @@ describe("browser push routes", () => {
 			(await g.refused("DELETE", `${SUBSCRIPTIONS}/${randomUUID()}`)).status,
 		).toBe(404);
 	});
+
+	it.skipIf(!mongo)(
+		"leave nothing of a person who is removed from the team",
+		async () => {
+			const mongodbUrl = uniqueMongoUrl("pushgone");
+			const client = new MongoClient(mongodbUrl);
+			cleanups.push(async () => {
+				await client.db().dropDatabase();
+				await client.close();
+			});
+			const g = await startPush(cleanups, {}, { mongodbUrl });
+			const member = await g.join("member@push.example");
+			await g.turnOn();
+			await g.turnOn(member.token);
+			for (const token of [g.owner.token, member.token])
+				await g.ok("PUT", "/v1/push/settings", {
+					token,
+					body: { muted: ["admin"] },
+				});
+			await g.ok("DELETE", `/v1/team/${member.user.id}`);
+			const ids = async (name: string, field: string) =>
+				(await client.db().collection(name).find().toArray()).map(
+					(each) => each[field],
+				);
+			expect(await ids("gateway_push_subscriptions", "userId")).toEqual([
+				g.owner.user.id,
+			]);
+			expect(await ids("gateway_person_settings", "_id")).toEqual([
+				g.owner.user.id,
+			]);
+		},
+	);
 
 	it("are off where the gateway cannot pin the address it checked", async () => {
 		const g = await startChannels(

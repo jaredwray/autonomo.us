@@ -10,6 +10,10 @@ The work is different from the plan in these points:
 - The server has one test option for time, `now`.
 - A notice also ends when six attempts end without a result, as when the process stops in each one.
 - The client has no `loadPush`. `syncPush()` reads the status itself, and only for a browser that has a subscription or had one.
+- The page registers `sw.js` when the person turns notifications on and when it must subscribe again. A browser looks for a new `sw.js` itself.
+- `App.tsx` calls `turnOffPush()` before `signOut()`. `api.ts` does not, because `push.ts` imports it.
+- A browser that lost its subscription subscribes again at the next load, if the permission is still granted.
+- The removal of a person from the team deletes their subscriptions and settings. Section 7.3 had no hook for this.
 - The card shows its state and the result of a test in one status line.
 
 This plan gives people notifications outside the dashboard. The first channel is browser push (Web Push).

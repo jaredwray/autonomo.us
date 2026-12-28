@@ -211,6 +211,14 @@ describe("notifications in Profile settings", () => {
 		expect(await card.findByText(/This browser cannot show/)).toBeTruthy();
 		cleanup();
 
+		// The person closes the question, and can choose again.
+		installBrowser("default");
+		card = await openCard();
+		fireEvent.click(await card.findByRole("button", { name: ON }));
+		expect(await card.findByText(/You did not allow/)).toBeTruthy();
+		expect(await card.findByRole("button", { name: ON })).toBeTruthy();
+		cleanup();
+
 		installBrowser("denied");
 		card = await openCard();
 		fireEvent.click(await card.findByRole("button", { name: ON }));
@@ -346,6 +354,17 @@ describe("a browser that is on", () => {
 			expect(g.sent.at(-1)).toBe(g.browser.state.subscription?.endpoint);
 		});
 		expect(g.sent.at(-1)).not.toBe(old);
+		expect((await g.status()).subscriptions).toMatchObject([{ id }]);
+	});
+
+	it("subscribes again when it lost its subscription", async () => {
+		const g = await turnedOn();
+		const [{ id }] = (await g.status()).subscriptions;
+		g.browser.state.subscription = null;
+		await settled(async () => {
+			await g.api("POST", "/v1/push/test");
+			expect(g.sent.at(-1)).toBe(g.browser.state.subscription?.endpoint);
+		});
 		expect((await g.status()).subscriptions).toMatchObject([{ id }]);
 	});
 

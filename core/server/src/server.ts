@@ -1143,7 +1143,15 @@ export function createServer(options: CreateServerOptions = {}) {
 		settings: personSettings,
 		origin,
 	});
-	server.register(teamRoutes, { accounts, workspaces });
+	server.register(teamRoutes, {
+		accounts,
+		workspaces,
+		forget: (userId) =>
+			Promise.all([
+				pushSubscriptions.removeUser(userId),
+				personSettings.remove(userId),
+			]),
+	});
 	server.register(workspaceRoutes, { workspaces });
 	server.register(oauthSignInRoutes, { oauth });
 	server.register(catalogRoutes, { catalog: modelCatalog });

@@ -397,6 +397,26 @@ describe("how a notice arrives", () => {
 		expect(g.service.requests).toHaveLength(1 + all);
 	});
 
+	it("sends again after a process stopped before it saved the result, but not forever", async () => {
+		const g = await start();
+		// The result never gets to the database, as when the process stops.
+		const finish = vi
+			.spyOn(MemoryPersonNoticeQueue.prototype, "finish")
+			.mockRejectedValue(new Error("The process stopped."));
+		await g.create({ title: "Write the post", assignee: user(g.member) });
+		expect(await g.toMember()).toHaveLength(1);
+		// A process that still works on it has 45 seconds.
+		await g.later(44);
+		expect(await g.toMember()).toEqual([]);
+		await g.later(2);
+		expect(await g.toMember()).toHaveLength(1);
+		for (let i = 0; i < 10; i++) await g.later(60);
+		expect(g.service.requests).toHaveLength(
+			PUSH_LIMITS.retryDelaysSeconds.length + 1,
+		);
+		finish.mockRestore();
+	});
+
 	it("reaches each browser one time, though one of them needs a retry", async () => {
 		const g = await start();
 		const { token } = await g.ok<{ token: string }>(

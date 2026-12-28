@@ -212,7 +212,8 @@ You get a notification in these cases:
 
 Browser notifications need HTTPS, or `localhost`. Set `PUBLIC_URL` in
 production: the push services of the browsers use it to identify the operator,
-and Apple refuses an address that is not a real one. If you serve the dashboard
+and some of them, such as Apple, refuse an address that is not a real HTTPS
+one. On `localhost` without `PUBLIC_URL`, a browser can thus refuse the test. If you serve the dashboard
 from its own origin, do not cache `/sw.js`.
 
 The gateway sends each notification through the push service of the browser, and

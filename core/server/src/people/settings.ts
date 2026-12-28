@@ -40,4 +40,9 @@ export class PersonSettings {
 			{ upsert: true },
 		);
 	}
+	async remove(userId: string): Promise<void> {
+		this.memory.delete(userId);
+		if (this.mongo)
+			await this.items(this.mongo).deleteOne({ _id: { $eq: userId } });
+	}
 }

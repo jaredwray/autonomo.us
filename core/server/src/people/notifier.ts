@@ -177,8 +177,16 @@ export class PeopleNotifier {
 				remaining: null,
 				sentAt: at,
 			});
+		const giveUp = (browsers: number | null, at = sentAt) => {
+			this.options.log?.("people.notice_failed", {
+				type: notice.type,
+				notice: id,
+				browsers,
+			});
+			return end("failed", at);
+		};
 		// Each try ended without a result, as when the process stops in it.
-		if (attempts > RETRY_MS.length + 1) return end("failed");
+		if (attempts > RETRY_MS.length + 1) return giveUp(null);
 		const muted = (await settings.muted(userId)).includes(via);
 		if (muted || !(await holds(workspaceId, userId, notice, via)))
 			return end(sentAt ? "sent" : "dropped");
@@ -196,14 +204,7 @@ export class PeopleNotifier {
 		// A stop of this process is not a failure of the push service.
 		const stopped = this.stop.signal.aborted;
 		const delay = stopped ? 0 : RETRY_MS[attempts - 1];
-		if (delay === undefined) {
-			this.options.log?.("people.notice_failed", {
-				type: notice.type,
-				notice: id,
-				browsers: retry.length,
-			});
-			return end("failed", last);
-		}
+		if (delay === undefined) return giveUp(retry.length, last);
 		await queue.finish(id, leaseId, {
 			status: "queued",
 			dueAt: this.at(Math.max(delay, retryAfterMs ?? 0)),

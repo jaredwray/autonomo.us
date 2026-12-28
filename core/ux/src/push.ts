@@ -131,8 +131,9 @@ export async function turnOffPush(): Promise<void> {
 let syncing: Promise<PushStatus | null> | undefined;
 /**
  * Brings this browser and the gateway together, at each load: a new session,
- * a new key of the gateway, a new endpoint, or a browser that someone turned
- * off. It never asks the person, and never turns a browser on. The status, or
+ * a new key of the gateway, a new or lost endpoint, or a browser that someone
+ * turned off. It never asks the person, and never turns on a browser that was
+ * off. The status, or
  * null for a browser that has nothing to bring together.
  */
 export function syncPush(): Promise<PushStatus | null> {
@@ -149,13 +150,15 @@ async function sync(): Promise<PushStatus | null> {
 	if (!subscription && !known) return null;
 	const status = await fetchPushStatus();
 	if (!status.available || !status.publicKey) return status;
-	if (!subscription || pushPermission() !== "granted") {
-		// The person took the permission back, or cleared the site's data.
+	if (pushPermission() !== "granted") {
+		// The person took the permission back.
 		await turnOffPush();
 		return fetchPushStatus();
 	}
-	const previousEndpoint = known ?? subscription.endpoint;
-	if (keyOf(subscription) !== status.publicKey)
+	const previousEndpoint = known ?? subscription?.endpoint;
+	// A browser can also drop its subscription while no tab is open. It was on,
+	// and the person did not turn it off.
+	if (!subscription || keyOf(subscription) !== status.publicKey)
 		subscription = await subscribe(status.publicKey);
 	const renewed = await renewPush({
 		...registrationOf(subscription, status.publicKey),
