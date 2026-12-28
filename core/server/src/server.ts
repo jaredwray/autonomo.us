@@ -145,6 +145,7 @@ import { failoverRoutes } from "./routes/failover.js";
 import { healthRoutes } from "./routes/health.js";
 import { loopsRoutes } from "./routes/loops.js";
 import { catalogRoutes, modelsRoutes } from "./routes/models.js";
+import { notificationRoutes } from "./routes/notifications.js";
 import { oauthRoutes } from "./routes/oauth.js";
 import { organizationRoutes } from "./routes/organization.js";
 import { overviewRoutes } from "./routes/overview.js";
@@ -516,11 +517,12 @@ export function createServer(options: CreateServerOptions = {}) {
 		resolver: options.push?.resolver ?? systemResolver,
 		...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
 	});
+	const personNotices = mongo
+		? new MongoPersonNoticeQueue(mongo)
+		: new MemoryPersonNoticeQueue();
 	const people: PeopleNotifier = new PeopleNotifier({
 		available: pushAvailable,
-		queue: mongo
-			? new MongoPersonNoticeQueue(mongo)
-			: new MemoryPersonNoticeQueue(),
+		queue: personNotices,
 		settings: personSettings,
 		channel: pushChannel,
 		admins: async (workspaceId) => {
@@ -847,24 +849,20 @@ export function createServer(options: CreateServerOptions = {}) {
 						name: outcome.by.name,
 					},
 				}),
-			...(pushAvailable
-				? {
-						tellAdmins: (w, row, notice) =>
-							people.tell(w, "admins", {
-								key: notice.key,
-								type: "decision.unassigned",
-								at: notice.at,
-								...askedFor(row),
-							}),
-						tellPerson: (w, row, notice) =>
-							people.tell(w, [notice.recipient.id], {
-								key: notice.key,
-								type: "decision.assigned",
-								at: notice.at,
-								...askedFor(row),
-							}),
-					}
-				: {}),
+			tellAdmins: (w, row, notice) =>
+				people.tell(w, "admins", {
+					key: notice.key,
+					type: "decision.unassigned",
+					at: notice.at,
+					...askedFor(row),
+				}),
+			tellPerson: (w, row, notice) =>
+				people.tell(w, [notice.recipient.id], {
+					key: notice.key,
+					type: "decision.assigned",
+					at: notice.at,
+					...askedFor(row),
+				}),
 			// Use the same durable-storage and pinned-transport capabilities as MCP push.
 			...(noticeSources
 				? {
@@ -1193,6 +1191,10 @@ export function createServer(options: CreateServerOptions = {}) {
 			vapidKeys.forget();
 		},
 	});
+	server.register(notificationRoutes, {
+		notices: personNotices,
+		workspaces,
+	});
 	server.register(pushRoutes, {
 		available: pushAvailable,
 		keys: vapidKeys,
@@ -1208,6 +1210,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			Promise.all([
 				pushSubscriptions.removeUser(userId),
 				personSettings.remove(userId),
+				personNotices.removeUser(userId),
 			]),
 	});
 	server.register(workspaceRoutes, { workspaces });

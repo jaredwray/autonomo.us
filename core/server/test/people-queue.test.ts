@@ -142,4 +142,39 @@ describe.each(contracts)("%s notices of people", (_name, make) => {
 		expect(await take(notice(), 71)).toBe(true);
 		expect(await take(notice({ userId, tag: "card:w:B-2" }), 71)).toBe(true);
 	});
+
+	it("list a person's own notices, for what they can open now", async () => {
+		const queue = make();
+		const userId = randomUUID();
+		const mine = [
+			notice({ userId, createdAt: at(1) }),
+			notice({ userId, createdAt: at(3), via: "admin" }),
+			notice({ userId, createdAt: at(2), via: "threads", status: "listed" }),
+			notice({ userId, createdAt: at(4), workspaceId: "gone" }),
+			// Its time is over, and nothing deleted it yet.
+			notice({ userId, createdAt: at(5), purgeAt: new Date(Date.now() - 1) }),
+		];
+		for (const each of [...mine, notice()]) await queue.insert(each);
+		const [first, admin, last] = mine.map(({ _id }) => _id);
+		const scope = { workspaceIds: ["w"], adminOf: ["w"] };
+		const ids = async (limit = 10, within = scope) =>
+			(await queue.list(userId, within, limit)).map(({ _id }) => _id);
+		expect(await ids()).toEqual([admin, last, first]);
+		expect(await ids(2)).toEqual([admin, last]);
+		const member = { workspaceIds: ["w"], adminOf: [] };
+		expect(await ids(10, member)).toEqual([last, first]);
+		expect(await queue.unread(userId, member)).toBe(2);
+
+		await queue.markRead(randomUUID(), { ids: [first as string] }, at(5));
+		expect(await queue.unread(userId, scope)).toBe(3);
+		await queue.markRead(userId, { ids: [first as string] }, at(5));
+		await queue.markRead(userId, { upTo: at(2) }, at(6));
+		expect(
+			(await queue.list(userId, scope, 10)).map(({ readAt }) => readAt ?? null),
+		).toEqual([null, at(6), at(5)]);
+		expect(await queue.unread(userId, scope)).toBe(1);
+
+		await queue.removeUser(userId);
+		expect(await ids()).toEqual([]);
+	});
 });

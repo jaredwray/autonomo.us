@@ -66,6 +66,7 @@ import type {
 	OAuthSignInDecision,
 	OpenBoardThreadRequest,
 	PersonNoticeGroup,
+	PersonNotifications,
 	PostBoardThreadMessageRequest,
 	ProviderSettings,
 	ProxyConnection,
@@ -75,6 +76,7 @@ import type {
 	PushRenewal,
 	PushStatus,
 	PushTestResult,
+	ReadNotificationsRequest,
 	ResolveSynapseFlagRequest,
 	RollAgentTokenRequest,
 	RollApiTokenRequest,
@@ -378,6 +380,17 @@ export function setMutedNotices(muted: PersonNoticeGroup[]) {
 }
 export function testPush() {
 	return authRequest<PushTestResult>("/v1/push/test", "POST");
+}
+
+export function fetchNotifications() {
+	return authRequest<PersonNotifications>("/v1/notifications", "GET");
+}
+export function readNotifications(which: ReadNotificationsRequest) {
+	return authRequest<PersonNotifications>(
+		"/v1/notifications/read",
+		"POST",
+		which,
+	);
 }
 
 async function getJson<T>(path: string): Promise<T> {

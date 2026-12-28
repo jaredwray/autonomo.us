@@ -16,8 +16,8 @@ export const PUSH_LIMITS = {
 	quietSeconds: 60,
 	/** How long a push service keeps a notice for a browser that is off. */
 	ttlSeconds: 86_400,
-	/** How long a notice stays on record, so it is not sent two times. */
-	keepDays: 7,
+	/** How long a notice stays in the list of the dashboard. */
+	keepDays: 30,
 	/** How long a browser stays on record after its session ends. */
 	graceDays: 30,
 } as const;

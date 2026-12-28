@@ -37,7 +37,7 @@ export type TellPeople = (
 ) => void;
 
 export type PeopleNotifierOptions = {
-	/** False on a deployment that cannot send. `tell` then does nothing. */
+	/** False on a deployment that cannot send: then the list has each notice. */
 	available: boolean;
 	queue: PersonNoticeQueue;
 	settings: PersonSettings;
@@ -62,10 +62,11 @@ const SWEEP_BATCH = 50;
 const RETRY_MS = PUSH_LIMITS.retryDelaysSeconds.map((each) => each * 1000);
 
 /**
- * Tells people of what waits for them. The work that causes a notice never
- * waits for it and never fails with it: `tell` returns at once. A notice is
- * in a durable queue before it is sent, so a sweep sends what a stopped
- * process or a failed push service left.
+ * Tells people of what waits for them: in the list of the dashboard, and in
+ * each browser that is on. The work that causes a notice never waits for it and
+ * never fails with it: `tell` returns at once. A notice is in a durable queue
+ * before it is sent, so a sweep sends what a stopped process or a failed push
+ * service left.
  */
 export class PeopleNotifier {
 	private readonly now: () => number;
@@ -90,7 +91,6 @@ export class PeopleNotifier {
 	}
 
 	readonly tell: TellPeople = (workspaceId, to, notice) => {
-		if (!this.options.available) return;
 		void this.track(this.enqueue(workspaceId, to, notice), {
 			type: notice.type,
 		});
@@ -136,10 +136,9 @@ export class PeopleNotifier {
 		notice: PersonNotice,
 		key: string,
 	) {
-		const { queue, settings, channel } = this.options;
-		// Most people have no browser that is on: the queue stays small.
-		if (!(await channel.reaches(userId))) return;
+		const { available, queue, settings, channel } = this.options;
 		if ((await settings.muted(userId)).includes(via)) return;
+		const send = available && (await channel.reaches(userId));
 		const at = this.at();
 		const id = `${userId}:${key}`;
 		const added = await queue.insert({
@@ -149,17 +148,18 @@ export class PeopleNotifier {
 			via,
 			notice,
 			tag: personMessage(workspaceId, notice).tag,
-			status: "queued",
+			status: send ? "queued" : "listed",
 			createdAt: at,
-			dueAt: at,
+			dueAt: send ? at : null,
 			attempts: 0,
 			leaseId: null,
 			leaseUntil: null,
 			remaining: null,
 			sentAt: null,
+			readAt: null,
 			purgeAt: new Date(this.now() + PUSH_LIMITS.keepDays * DAY_MS),
 		});
-		if (added) await this.deliver(id);
+		if (added && send) await this.deliver(id);
 	}
 
 	private async deliver(id: string) {

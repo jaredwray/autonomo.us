@@ -189,7 +189,9 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	["GET /v1/auth/session", { scope: "instance" }],
 	["DELETE /v1/auth/session", { scope: "instance" }],
 	["PUT /v1/auth/password", { scope: "instance" }],
-	// A person's own notifications, on the browser of their session.
+	// A person's own notifications: their list, and the browser of their session.
+	["GET /v1/notifications", { scope: "instance" }],
+	["POST /v1/notifications/read", { scope: "instance" }],
 	["GET /v1/push", { scope: "instance" }],
 	["POST /v1/push/subscriptions", { scope: "instance" }],
 	["PUT /v1/push/subscriptions/current", { scope: "instance" }],

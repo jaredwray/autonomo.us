@@ -227,13 +227,11 @@ export function PushNotifications() {
 							</ul>
 						</>
 					)}
-					{status.available &&
-						choice(
-							"threads",
-							"Also tell me of each reply in my threads, without a mention.",
-						)}
-					{status.available &&
-						status.admin &&
+					{choice(
+						"threads",
+						"Also tell me of each reply in my threads, without a mention.",
+					)}
+					{status.admin &&
 						choice(
 							"admin",
 							"Also tell me what waits for a workspace admin, such as a Synapse proposal or a budget that is used up.",

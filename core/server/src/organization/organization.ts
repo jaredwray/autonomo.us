@@ -279,7 +279,7 @@ export class OrganizationService extends OrganizationChart {
 				if (!tellAdmins) continue;
 				tellAdmins(row.workspaceId, row, n);
 			} else {
-				// An inbox-only process leaves any previously queued push for a capable worker.
+				// An inbox-only process leaves what an agent is owed for a capable worker.
 				const person = n.recipient.kind === "user";
 				if (person ? !tellPerson : !notify) continue;
 				if (
