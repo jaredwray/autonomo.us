@@ -36,6 +36,7 @@ import {
 	boardTags,
 	type CreateBoardCardRequest,
 	type MoveBoardCardRequest,
+	type PersonNotice,
 	parseBoardDiff,
 	type SetBoardCardCodeRequest,
 	type UpdateBoardCardRequest,
@@ -43,6 +44,7 @@ import {
 } from "@autonomo.us/common";
 import type { BoardChange } from "../agent-webhooks/app-events.js";
 import type { AgentNotice } from "../agent-webhooks/webhooks.js";
+import type { TellPeople } from "../people/notifier.js";
 import { ServiceError } from "../service-error.js";
 import type { BoardDirectory } from "./directory.js";
 import type {
@@ -163,6 +165,8 @@ export type BoardServiceOptions = {
 	): Promise<void>;
 	/** Reports every change to a card. The card has already changed when it runs. */
 	changed?(workspaceId: string, change: BoardChange): Promise<void>;
+	/** Tells people of what waits for them on a card. It never fails and never waits. */
+	people?: TellPeople;
 	/**
 	 * How telling an agent about the decisions made on its card went, by case
 	 * id. A case without a notice on record is left out.
@@ -195,6 +199,24 @@ type Ref = { kind: string; id: string } | null | undefined;
 const same = (a: Ref, b: Ref) => a?.kind === b?.kind && a?.id === b?.id;
 const isColumn = (value: unknown): value is BoardColumn =>
 	typeof value === "string" && Object.hasOwn(BOARD_COLUMNS, value);
+
+/**
+ * Who a question on a card is for: the person who made the card, and the
+ * person who last gave it to the agent that asks. With no such person it is
+ * for the admins, because the agent waits until someone answers.
+ */
+function askedOf(card: StoredCard): string[] | "admins" {
+	const gave = card.activity.findLast(
+		(entry) =>
+			entry.type === "assigned" &&
+			entry.by.kind === "user" &&
+			same(entry.assignee, card.question?.by),
+	);
+	const people = [card.createdBy, gave?.by]
+		.filter((each) => each?.kind === "user")
+		.map((each) => (each as BoardActor).id);
+	return people.length ? [...new Set(people)] : "admins";
+}
 
 /** Text a caller wrote, trimmed and within its limit; "" when left out. */
 function words(value: unknown, max: number, label: string): string {
@@ -503,6 +525,7 @@ export class BoardService {
 			card.activity.length,
 		);
 		const entries = added > 0 ? card.activity.slice(-added) : [];
+		this.tellPeople(card, entries);
 		const changes = new Set<AgentWakeCardChange>(
 			entries.map((entry) => entry.type),
 		);
@@ -515,6 +538,53 @@ export class BoardService {
 			wakes,
 			...(was ? { was } : {}),
 		});
+	}
+
+	/** Tells people of a question that waits for them, and of a card they got. */
+	private tellPeople(card: StoredCard, entries: BoardActivity[]) {
+		const { people } = this.options;
+		if (!people) return;
+		const { workspaceId, id: cardId, revision, title, question } = card;
+		const about = { cardId, revision, title };
+		for (const { type, at, by, assignee } of entries) {
+			if (type === "question" && question)
+				people(workspaceId, askedOf(card), {
+					...about,
+					key: `card:question:${workspaceId}:${cardId}:${revision}`,
+					type: "card.question",
+					at: question.at,
+					by,
+				});
+			if (
+				type === "assigned" &&
+				assignee?.kind === "user" &&
+				same(assignee, card.assignee) &&
+				card.column !== "done"
+			)
+				people(workspaceId, [assignee.id], {
+					...about,
+					key: `card:assigned:${workspaceId}:${cardId}:${revision}`,
+					type: "card.assigned",
+					at,
+					by,
+				});
+		}
+	}
+
+	/** Whether what a person is told of a card is still true when it is sent. */
+	async personNoticeHolds(
+		workspaceId: string,
+		userId: string,
+		notice: Extract<PersonNotice, { type: "card.question" | "card.assigned" }>,
+	): Promise<boolean> {
+		const number = boardCardNumber(notice.cardId);
+		const card =
+			number === null ? null : await this.repository.get(workspaceId, number);
+		if (!card) return false;
+		return notice.type === "card.question"
+			? card.column === "needs_you" && card.question?.at === notice.at
+			: card.column !== "done" &&
+					same(card.assignee, { kind: "user", id: userId });
 	}
 
 	/**

@@ -17,7 +17,13 @@ import { type ApiTokenStore, secretMatches, tokenHash } from "./tokens.js";
 
 /** How the current request authenticated. */
 export type RequestAuth =
-	| { kind: "user"; member: TeamMember; expiresAt: string }
+	| {
+			kind: "user";
+			member: TeamMember;
+			expiresAt: string;
+			/** The session's own name, which cannot sign in. */
+			sessionId: string;
+	  }
 	| {
 			kind: "api-token";
 			token: { id: string; name: string; permissions: ApiTokenPermission[] };
@@ -183,6 +189,13 @@ export const ROUTE_RULES = new Map<string, RouteRule>([
 	["GET /v1/auth/session", { scope: "instance" }],
 	["DELETE /v1/auth/session", { scope: "instance" }],
 	["PUT /v1/auth/password", { scope: "instance" }],
+	// A person's own notifications, on the browser of their session.
+	["GET /v1/push", { scope: "instance" }],
+	["POST /v1/push/subscriptions", { scope: "instance" }],
+	["PUT /v1/push/subscriptions/current", { scope: "instance" }],
+	["DELETE /v1/push/subscriptions/:id", { scope: "instance" }],
+	["PUT /v1/push/settings", { scope: "instance" }],
+	["POST /v1/push/test", { scope: "instance" }],
 	["GET /v1/team", { scope: "instance" }],
 	["POST /v1/team", { scope: "instance" }],
 	["PATCH /v1/team/:id", { scope: "instance" }],
@@ -467,9 +480,14 @@ export function requestMay(
 
 /** The signed-in member for team and account routes. */
 export function signedInMember(request: FastifyRequest): TeamMember {
+	return signedInSession(request).member;
+}
+
+/** The session behind a request, or a 403 for anything else. */
+export function signedInSession(request: FastifyRequest) {
 	if (request.auth?.kind !== "user")
 		throw new AccountError("Sign in as a team member for this action.", 403);
-	return request.auth.member;
+	return request.auth;
 }
 
 /** Who made this request, as an event names them: a person or an API token. */

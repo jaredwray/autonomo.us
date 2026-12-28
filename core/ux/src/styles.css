@@ -987,6 +987,16 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .profile-card dl { margin: 0; display: grid; gap: 8px; }
 .profile-card dt { color: var(--text-muted); }
 .profile-card dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+.profile-card p:not(.banner-error), .profile-card h3 { margin: 0; }
+.profile-card h3 { font-size: 14px; }
+.profile-card > .button { justify-self: start; }
+.profile-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.push-browsers { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.push-browsers li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.push-browsers small { display: block; color: var(--text-secondary); }
+.profile-card .push-admin { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+.push-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 16px 0 0; color: var(--text-secondary); font-size: 13px; }
+.push-hint a { color: var(--series-1); }
 
 /* Workspaces */
 .workspace-switcher { position: relative; margin: -26px 0 18px; }

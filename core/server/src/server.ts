@@ -109,11 +109,23 @@ import {
 	MemoryOrganizationRepository,
 	MongoOrganizationRepository,
 } from "./organization/repository.js";
+import { PeopleNotifier } from "./people/notifier.js";
+import {
+	MemoryPersonNoticeQueue,
+	MongoPersonNoticeQueue,
+} from "./people/queue.js";
+import { PersonSettings } from "./people/settings.js";
 import {
 	type ProviderRegistry,
 	registryFromConfig,
 } from "./providers/registry.js";
 import { ProviderSettingsStore } from "./providers/settings.js";
+import { PushChannel } from "./push/channel.js";
+import { VapidKeys } from "./push/keys.js";
+import {
+	MemoryPushSubscriptionRepository,
+	MongoPushSubscriptionRepository,
+} from "./push/subscriptions.js";
 import { agentTokenRoutes } from "./routes/agent-tokens.js";
 import { agentWebhookRoutes } from "./routes/agent-webhooks.js";
 import { agentRoutes, oauthSignInRoutes } from "./routes/agents.js";
@@ -135,6 +147,7 @@ import { catalogRoutes, modelsRoutes } from "./routes/models.js";
 import { oauthRoutes } from "./routes/oauth.js";
 import { organizationRoutes } from "./routes/organization.js";
 import { overviewRoutes } from "./routes/overview.js";
+import { pushRoutes } from "./routes/push.js";
 import { routingRoutes } from "./routes/routing.js";
 import { synapseRoutes } from "./routes/synapse.js";
 import { teamRoutes } from "./routes/team.js";
@@ -262,6 +275,12 @@ export type CreateServerOptions = {
 		timing?: Partial<WebhookTiming>;
 		timeoutMs?: number;
 	};
+	/** How browser push is sent, and its clock, for tests. */
+	push?: {
+		transport?: WebhookTransport;
+		resolver?: Resolver;
+		now?: () => number;
+	};
 	/**
 	 * The runtime ends TLS before the server sees a request, as Workers do, so
 	 * an address taken from a request is HTTPS unless it is on localhost.
@@ -344,7 +363,28 @@ export function createServer(options: CreateServerOptions = {}) {
 		// Agents hear of notes that change around them through their webhooks.
 		onChange: (change) => appEvents.onSynapseChanged(change),
 		onFlag: (change) => appEvents.onFlag(change),
+		onProposal: async (proposal) => {
+			const workspaceId = await workspaceOfSpace(proposal.space);
+			if (!workspaceId) return;
+			const { id, name, kind } = proposal.author;
+			people.tell(workspaceId, "admins", {
+				key: `proposal:${proposal.id}`,
+				type: "proposal.waiting",
+				at: proposal.createdAt,
+				proposalId: proposal.id,
+				action: proposal.action,
+				title: proposal.title,
+				by: { id, name, kind: kind === "api-token" ? "system" : kind },
+			});
+		},
 	});
+	/** The workspace a shared space belongs to, or null for a space of no one workspace. */
+	const workspaceOfSpace = async (space: string) =>
+		space === "shared"
+			? workspaces.defaultWorkspaceId()
+			: space.startsWith("shared-")
+				? space.slice("shared-".length)
+				: null;
 	// What is built on the notes: capture, retrieval, commitments, briefings,
 	// and the maintenance job the background sweep runs.
 	const knowledge = synapseFeatures(synapse, {
@@ -417,7 +457,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			case "decision.outcome":
 			case "decision.reassigned":
 			case "decision.waiting":
-				return organization.mayNotify(w, id, event);
+				return organization.mayNotify(w, { kind: "agent", id }, event);
 			case "flag.filed":
 				return (
 					(await synapseRepository.getFlag(event.flagId))?.status === "open"
@@ -451,6 +491,71 @@ export function createServer(options: CreateServerOptions = {}) {
 				return true;
 		}
 	};
+	// Browser push for people. The endpoint of a browser is a URL that a caller
+	// names, so only a transport that pins the checked address may send to it.
+	const pushTransport = options.push?.transport ?? webhookTransport;
+	const pushAvailable = pushTransport.pinsAddress;
+	const vapidKeys = new VapidKeys(mongo);
+	const pushSubscriptions = mongo
+		? new MongoPushSubscriptionRepository(mongo)
+		: new MemoryPushSubscriptionRepository();
+	const personSettings = new PersonSettings(mongo);
+	const pushChannel = new PushChannel({
+		subscriptions: pushSubscriptions,
+		keys: vapidKeys,
+		sessionsOf: (userId) => accounts.sessionsOf(userId),
+		transport: pushTransport,
+		resolver: options.push?.resolver ?? systemResolver,
+		...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
+	});
+	const people: PeopleNotifier = new PeopleNotifier({
+		available: pushAvailable,
+		queue: mongo
+			? new MongoPersonNoticeQueue(mongo)
+			: new MemoryPersonNoticeQueue(),
+		settings: personSettings,
+		channel: pushChannel,
+		admins: async (workspaceId) => {
+			const workspace = await workspaces.get(workspaceId);
+			if (!workspace) return [];
+			return (await accounts.workspaceMembers(workspace)).members
+				.filter((member) => member.role === "admin")
+				.map((member) => member.id);
+		},
+		// Time passed since: the person can have left, or done it already.
+		holds: async (w, userId, notice, via) => {
+			const workspace = await workspaces.get(w);
+			if (!workspace || workspace.archivedAt) return false;
+			const member = await accounts.workspaceMember(w, userId);
+			if (!member || (via === "admin" && member.role !== "admin")) return false;
+			switch (notice.type) {
+				case "card.question":
+				case "card.assigned":
+					return board.personNoticeHolds(w, userId, notice);
+				case "thread.mentioned":
+					return threads.mentionUnread(w, userId, notice.threadId, notice.seq);
+				case "decision.assigned":
+					return organization.mayNotify(
+						w,
+						{ kind: "user", id: userId },
+						{ type: notice.type, caseId: notice.caseId, outcomeId: null },
+					);
+				case "proposal.waiting":
+					return (
+						(await synapseRepository.getProposal(notice.proposalId))?.status ===
+						"pending"
+					);
+			}
+		},
+		...(options.push?.now ? { now: options.push.now } : {}),
+		log: (message, details) =>
+			server.log.error(
+				details.error
+					? { ...details, error: mongoErrorDetails(details.error) }
+					: details,
+				message,
+			),
+	});
 	const inbox = new AgentInbox({
 		repository: mongo
 			? new MongoInboxRepository(mongo)
@@ -471,7 +576,8 @@ export function createServer(options: CreateServerOptions = {}) {
 			!(await hearsCards(w, id)) &&
 			!!(await directory.resolve(w, { kind: "agent", id }))?.loopAct &&
 			assignments.mayNotify(w, id, event),
-		mayDeliverDecision: (w, id, event) => organization.mayNotify(w, id, event),
+		mayDeliverDecision: (w, id, event) =>
+			organization.mayNotify(w, { kind: "agent", id }, event),
 		mayDeliverCard: (w, id, event) => board.mayNotify(w, id, event),
 		mayDeliverThread: (w, id, event) => threads.mayNotify(w, id, event),
 		mayDeliver: stillHolds,
@@ -696,6 +802,23 @@ export function createServer(options: CreateServerOptions = {}) {
 						name: outcome.by.name,
 					},
 				}),
+			...(pushAvailable
+				? {
+						tellPerson: (w, row, notice) =>
+							people.tell(w, [notice.recipient.id], {
+								key: notice.key,
+								type: "decision.assigned",
+								at: notice.at,
+								caseId: row.id,
+								cardId: row.cardId ?? null,
+								by: {
+									kind: row.requester.kind,
+									id: row.requester.id,
+									name: row.requester.name,
+								},
+							}),
+					}
+				: {}),
 			// Use the same durable-storage and pinned-transport capabilities as MCP push.
 			...(noticeSources
 				? {
@@ -785,6 +908,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		{
 			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
 			changed: (w, change) => appEvents.onBoardChanged(w, change),
+			people: people.tell,
 			// Whether the card's agent was told of a decision, by its case.
 			noticed: async (w, id, caseIds) => {
 				const receipts = await agentWebhooks.receipts(
@@ -811,6 +935,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		{
 			notify: (w, id, notice) => agentWebhooks.onBoardNotice(w, id, notice),
 			changed: (w, change) => appEvents.onBoardChanged(w, change),
+			people: people.tell,
 			now: options.boardNow,
 		},
 	);
@@ -842,12 +967,7 @@ export function createServer(options: CreateServerOptions = {}) {
 		spaces: async () =>
 			(await synapseRepository.listSpaceRecords()).map(({ id }) => id),
 		overdue: (space, since) => knowledge.commitments.overdue(space, since),
-		workspaceOf: async (space) =>
-			space === "global"
-				? null
-				: space === "shared"
-					? workspaces.defaultWorkspaceId()
-					: space.slice("shared-".length),
+		workspaceOf: workspaceOfSpace,
 		videos: () => video.sweep(),
 		now: options.boardNow,
 		log: (message, details) => server.log.error(details, message),
@@ -1012,9 +1132,26 @@ export function createServer(options: CreateServerOptions = {}) {
 				throw error;
 			}
 			workspaces.forgetDefault();
+			vapidKeys.forget();
 		},
 	});
-	server.register(teamRoutes, { accounts, workspaces });
+	server.register(pushRoutes, {
+		available: pushAvailable,
+		keys: vapidKeys,
+		subscriptions: pushSubscriptions,
+		channel: pushChannel,
+		settings: personSettings,
+		origin,
+	});
+	server.register(teamRoutes, {
+		accounts,
+		workspaces,
+		forget: (userId) =>
+			Promise.all([
+				pushSubscriptions.removeUser(userId),
+				personSettings.remove(userId),
+			]),
+	});
 	server.register(workspaceRoutes, { workspaces });
 	server.register(oauthSignInRoutes, { oauth });
 	server.register(catalogRoutes, { catalog: modelCatalog });
@@ -1229,6 +1366,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				agentWebhooks.sweep().catch(() => {});
 				knowledge.maintenance.sweep().catch(() => {});
 				watch.sweep().catch(() => {});
+				people.sweep().catch(() => {});
 				mcpEvents?.catchUp();
 			}, BOT_SWEEP_INTERVAL_MS);
 			sweeper.unref();
@@ -1240,6 +1378,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			await mcpEvents?.idle();
 			await knowledge.maintenance.idle();
 			await watch.idle();
+			await people.idle();
 			// Budget charges for calls this request made.
 			await budgets.idle();
 		},
@@ -1250,6 +1389,7 @@ export function createServer(options: CreateServerOptions = {}) {
 				mcpEvents?.sweep(maxMcpEvents),
 				knowledge.maintenance.sweep(),
 				watch.sweep(),
+				people.sweep(),
 			]);
 		},
 		catchUp: () => {
@@ -1270,6 +1410,7 @@ export function createServer(options: CreateServerOptions = {}) {
 			mcpEvents?.close(),
 			knowledge.maintenance.close(),
 			watch.idle(),
+			people.close(),
 		]);
 		return backgroundClosing;
 	};

@@ -28,7 +28,7 @@ The owner then asked for the events that were still missing. This plan does not 
 
 `core/server/src/notifications/watch.ts` looks for the events that only time causes. `core/server/src/notifications/reminders.ts` marks each one that was told.
 
-People get no notifications outside the dashboard. That needs a decision of the owner about the channel, such as email, Slack, or browser push.
+People get browser notifications. See the [browser push plan](BROWSER_PUSH_PLAN.md).
 
 This plan compares the agent notifications of Asterra with those of Autonomous.
 It then gives the work that makes Autonomous as robust, in one pull request.

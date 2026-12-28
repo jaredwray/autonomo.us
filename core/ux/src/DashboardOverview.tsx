@@ -17,6 +17,7 @@ import {
 	shortDate,
 } from "./dashboard-format.js";
 import { type AttentionItem, attentionItems } from "./overview-items.js";
+import { PushHint } from "./PushNotifications.js";
 
 const href = (workspaceId: string, path: string) =>
 	`#/w/${encodeURIComponent(workspaceId)}/${path}`;
@@ -89,6 +90,7 @@ function NeedsYou({
 					<AttentionList items={others} />
 				</>
 			)}
+			<PushHint />
 		</section>
 	);
 }

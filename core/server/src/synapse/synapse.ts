@@ -358,6 +358,8 @@ export type SynapseServiceOptions = {
 	onChange?: (change: SynapseChange) => unknown;
 	/** Called after a flag is filed or settled. A failure here never fails that. */
 	onFlag?: (change: SynapseFlagChange) => unknown;
+	/** Called after a proposal is filed. A failure here never fails that. */
+	onProposal?: (proposal: SynapseProposal) => unknown;
 };
 
 /** Synapse's behavior over a repository; see docs/SYNAPSE.md. */
@@ -366,6 +368,7 @@ export class SynapseService {
 	private readonly clock: () => number;
 	private readonly onChange: SynapseServiceOptions["onChange"];
 	private readonly onFlag: SynapseServiceOptions["onFlag"];
+	private readonly onProposal: SynapseServiceOptions["onProposal"];
 	constructor(
 		readonly repository: SynapseRepository,
 		options: SynapseServiceOptions,
@@ -374,6 +377,7 @@ export class SynapseService {
 		this.clock = options.now ?? Date.now;
 		this.onChange = options.onChange;
 		this.onFlag = options.onFlag;
+		this.onProposal = options.onProposal;
 	}
 	/** Tells whoever listens that a flag was filed or settled. */
 	async reportFlag(
@@ -2078,6 +2082,11 @@ export class SynapseService {
 			if (properties !== undefined) proposal.properties = properties;
 		}
 		await this.repository.insertProposal(proposal);
+		try {
+			await this.onProposal?.(proposal);
+		} catch {
+			// The proposal is filed whether or not someone hears of it.
+		}
 		return publicProposal(proposal);
 	}
 

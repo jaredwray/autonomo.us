@@ -65,11 +65,16 @@ import type {
 	OAuthSignIn,
 	OAuthSignInDecision,
 	OpenBoardThreadRequest,
+	PersonNoticeGroup,
 	PostBoardThreadMessageRequest,
 	ProviderSettings,
 	ProxyConnection,
 	ProxyList,
 	ProxyTestRequest,
+	PushRegistration,
+	PushRenewal,
+	PushStatus,
+	PushTestResult,
 	ResolveSynapseFlagRequest,
 	RollAgentTokenRequest,
 	RollApiTokenRequest,
@@ -334,6 +339,45 @@ export async function signOut() {
 	if (current()?.kind === "session")
 		await authRequest("/v1/auth/session", "DELETE").catch(() => {});
 	clearCredential();
+}
+
+/** A person's own browser notifications: which browsers are on. */
+export function fetchPushStatus(): Promise<PushStatus> {
+	return getJson("/v1/push");
+}
+/** Turns this browser on for the session. Only after the person asked for it. */
+export function registerPush(input: PushRegistration) {
+	return authRequest<PushStatus>("/v1/push/subscriptions", "POST", input);
+}
+/** Null: this browser is not on for this person. */
+export async function renewPush(
+	input: PushRenewal,
+): Promise<PushStatus | null> {
+	const response = await apiFetch(`${apiBase()}${THIS_BROWSER}`, {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+	if (response.status === 404) return null;
+	if (!response.ok)
+		throw new Error(
+			await errorMessage(response, `Request failed (${response.status})`),
+		);
+	return response.json();
+}
+const THIS_BROWSER = "/v1/push/subscriptions/current";
+/** Turns off a browser by its id, or this one. */
+export function removePush(id = "current") {
+	return authRequest<void>(
+		`/v1/push/subscriptions/${encodeURIComponent(id)}`,
+		"DELETE",
+	);
+}
+export function setMutedNotices(muted: PersonNoticeGroup[]) {
+	return authRequest<PushStatus>("/v1/push/settings", "PUT", { muted });
+}
+export function testPush() {
+	return authRequest<PushTestResult>("/v1/push/test", "POST");
 }
 
 async function getJson<T>(path: string): Promise<T> {

@@ -41,7 +41,13 @@ export async function teamRoutes(
 	{
 		accounts,
 		workspaces,
-	}: { accounts: AccountStore; workspaces: WorkspaceStore },
+		forget,
+	}: {
+		accounts: AccountStore;
+		workspaces: WorkspaceStore;
+		/** Deletes what the gateway keeps about a person beside the account. */
+		forget(userId: string): Promise<unknown>;
+	},
 ) {
 	/** A membership may only name a workspace that exists and is open. */
 	const assertWorkspace = async (membership?: WorkspaceMembership) => {
@@ -106,8 +112,17 @@ export async function teamRoutes(
 	server.delete<{ Params: { id: string } }>(
 		"/v1/team/:id",
 		{ schema: { params } },
-		(request) =>
-			accounts.removeMember(request.params.id, signedInMember(request)),
+		async (request) => {
+			const removed = await accounts.removeMember(
+				request.params.id,
+				signedInMember(request),
+			);
+			// The person is out, whatever comes of this.
+			await forget(removed.id).catch((error) =>
+				request.log.warn({ error }, "team.forget_failed"),
+			);
+			return removed;
+		},
 	);
 	server.post<{ Body: CreateTeamInviteRequest }>(
 		"/v1/team/invites",

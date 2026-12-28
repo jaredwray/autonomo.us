@@ -219,6 +219,19 @@ A notification says what happened and where, and never gives the content. `board
 
 `notifications_status` tells an agent how it is woken, which grants it lacks, and what to do next. The agent's page in **Admin** → **Agents** shows the same to a person.
 
+## How a person hears of a card
+
+A person who turned on [browser notifications](../README.md#notifications-for-people) gets one in these cases:
+
+| Case | Who gets it |
+| --- | --- |
+| An agent moves a card to **Needs you** with a question. | The person who made the card, and the person who last gave it to that agent. If there is no such person, the workspace admins. |
+| A card is assigned to a person. | That person, if someone else assigned it. |
+| A message in a thread mentions a person. | That person. |
+| A decision on a card waits for a person. | That person, if a different person or an agent asked for it. |
+
+The gateway examines each notification again just before it sends it. It does not send one about a question that has an answer, a card that is no longer assigned to the person, or a message that the person read.
+
 ## Wake an agent about its cards
 
 Choose **Board cards** (`board`) on an agent's [webhook](../README.md#webhooks-that-wake-an-agent) to wake it instead of having it poll. A new webhook has this group, and only an agent holding `mcp:read`, `mcp:call`, and `board:act` is sent it.

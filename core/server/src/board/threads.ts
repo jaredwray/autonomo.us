@@ -20,6 +20,7 @@ import {
 } from "@autonomo.us/common";
 import type { BoardChange } from "../agent-webhooks/app-events.js";
 import type { AgentNotice } from "../agent-webhooks/webhooks.js";
+import type { TellPeople } from "../people/notifier.js";
 import { ServiceError } from "../service-error.js";
 import type { BoardDirectory } from "./directory.js";
 import type { AgentOnCard, BoardCaller, BoardService } from "./service.js";
@@ -59,6 +60,8 @@ export type BoardThreadsOptions = {
 	): Promise<void>;
 	/** Reports every change to a thread. The thread has already changed when it runs. */
 	changed?(workspaceId: string, change: BoardChange): Promise<void>;
+	/** Tells mentioned people. It never fails and never waits. */
+	people?: TellPeople;
 	now?: () => number;
 };
 export type ThreadListFilter = {
@@ -400,7 +403,24 @@ export class BoardThreadsService {
 	}
 
 	private async notify(thread: StoredThread, message: BoardThreadMessage) {
-		const notify = this.options.notify;
+		const { notify, people } = this.options;
+		const mentioned = {
+			type: "thread.mentioned" as const,
+			at: message.at,
+			threadId: thread.id,
+			cardId: thread.cardId,
+			subject: thread.subject,
+			seq: message.seq,
+			by: message.by,
+		};
+		people?.(
+			thread.workspaceId,
+			message.mentions.flatMap((m) => (m.kind === "user" ? [m.id] : [])),
+			{
+				...mentioned,
+				key: `thread:mention:${thread.workspaceId}:${thread.id}:${message.seq}`,
+			},
+		);
 		if (!notify) return;
 		await Promise.all(
 			message.mentions
@@ -408,15 +428,7 @@ export class BoardThreadsService {
 				.map((m) =>
 					notify(thread.workspaceId, m.id, {
 						key: this.mentionKey(thread, message.seq, m.id),
-						event: {
-							type: "thread.mentioned",
-							at: message.at,
-							threadId: thread.id,
-							cardId: thread.cardId,
-							subject: thread.subject,
-							seq: message.seq,
-							by: message.by,
-						},
+						event: mentioned,
 					}).catch(() => {}),
 				),
 		);
@@ -912,6 +924,34 @@ export class BoardThreadsService {
 		await this.files?.deleteByCard(workspaceId, cardId);
 	}
 
+	/** Whether a mention of a person still waits for them when it is sent. */
+	async mentionUnread(
+		workspaceId: string,
+		userId: string,
+		threadId: string,
+		seq: number,
+	): Promise<boolean> {
+		const number = boardThreadNumber(threadId);
+		const thread =
+			number === null ? null : await this.repository.get(workspaceId, number);
+		return (
+			thread?.status === "open" &&
+			(await this.cursorOf(thread, { kind: "user", id: userId })) < seq
+		);
+	}
+
+	private async cursorOf(
+		{ workspaceId, number }: StoredThreadSummary,
+		actor: { kind: "user" | "agent"; id: string },
+	): Promise<number> {
+		const cursors = await this.repository.cursors(
+			workspaceId,
+			actorKey(actor),
+			[number],
+		);
+		return cursors.get(number) ?? 0;
+	}
+
 	/** Whether a queued notice still says something true when it is sent. */
 	async mayNotify(
 		workspaceId: string,
@@ -921,7 +961,7 @@ export class BoardThreadsService {
 		const number = boardThreadNumber(event.threadId);
 		const thread =
 			number === null ? null : await this.repository.get(workspaceId, number);
-		const agent = { kind: "agent", id: agentId };
+		const agent = { kind: "agent" as const, id: agentId };
 		if (event.type === "thread.changed" && event.change === "deleted")
 			return (
 				!thread &&
@@ -955,12 +995,6 @@ export class BoardThreadsService {
 			id: agentId,
 		});
 		if (!member?.canTalk) return false;
-		const cursor =
-			(
-				await this.repository.cursors(workspaceId, actorKey(agent), [
-					thread.number,
-				])
-			).get(thread.number) ?? 0;
-		return cursor < event.seq;
+		return (await this.cursorOf(thread, agent)) < event.seq;
 	}
 }

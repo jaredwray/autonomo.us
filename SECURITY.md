@@ -18,6 +18,13 @@ When reporting, please include as much of the following as you can:
 
 We will acknowledge receipt, work with you on a coordinated disclosure timeline, and credit you in the advisory once a fix is published unless you ask to remain anonymous.
 
+## Secrets of browser notifications
+
+- `gateway_push_subscriptions` has the endpoint and the keys of each browser that a person turned on. They are secrets. The API never returns them, and the logs never have them.
+- `gateway_push_keys` has the VAPID key pair that identifies the gateway to the push services. The gateway makes it at its first use.
+- To change the VAPID key, delete the document `vapid` from `gateway_push_keys`. Each process uses the new key within 60 seconds. A browser gets no notification until its person opens the dashboard again.
+- The gateway sends only to public HTTPS addresses. It examines the address again at each send.
+
 ## How this repository is secured
 
 This repository follows the [defense-in-depth](https://github.com/jaredwray/agentic/blob/main/skills/security/defense-in-depth-nodejs/SKILL.md) hardening checklist; progress is tracked in [DEFENSE_IN_DEPTH.md](./DEFENSE_IN_DEPTH.md). Measures currently in place:

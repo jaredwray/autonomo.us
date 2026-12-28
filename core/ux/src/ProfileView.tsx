@@ -1,6 +1,7 @@
 import type { CurrentSession } from "@autonomo.us/common";
 import { useState } from "react";
 import { changePassword } from "./api.js";
+import { PushNotifications } from "./PushNotifications.js";
 
 export function ProfileView({ user }: { user: CurrentSession["user"] }) {
 	const [currentPassword, setCurrentPassword] = useState("");
@@ -25,6 +26,7 @@ export function ProfileView({ user }: { user: CurrentSession["user"] }) {
 					<dd>{user.role}</dd>
 				</dl>
 			</section>
+			<PushNotifications />
 			<form
 				className="profile-card"
 				onSubmit={async (event) => {
