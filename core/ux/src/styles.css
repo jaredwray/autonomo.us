@@ -978,7 +978,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .notices-menu a.unread strong { color: var(--text-primary); font-weight: 650; }
 .app-shell .notices-menu .nav-attention { position: static; flex: none; margin-left: auto; }
 /* A short window has room for the bell and the account. */
-@media (max-height: 700px) { .sidebar { padding-top: 16px; } .sidebar-brand { margin-bottom: 16px; } .sidebar nav { gap: 2px; } }
+@media (max-height: 700px) { .sidebar { padding-top: 16px; } .sidebar-brand { margin-bottom: 36px; } .sidebar nav { gap: 2px; } }
 .notices-menu small { color: var(--text-muted); }
 .notices-note { margin: 0; padding: 4px 10px 12px; color: var(--text-secondary); font-size: 13px; }
 

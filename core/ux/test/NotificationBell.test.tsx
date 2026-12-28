@@ -122,7 +122,7 @@ describe("the bell", () => {
 		expect(await within(bell).findByText("2")).toBeTruthy();
 
 		// The card is a dialog over the sidebar.
-		fireEvent.click(screen.getByRole("button", { name: "Close card" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Close card" }));
 		const again = openList(
 			await screen.findByRole("button", { name: "Notifications" }),
 		);

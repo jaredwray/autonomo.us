@@ -80,17 +80,17 @@ export function NotificationBell({
 		const dismiss = (event: PointerEvent) => {
 			if (!root.current?.contains(event.target as Node)) setOpen(false);
 		};
-		const escape = (event: KeyboardEvent) => {
+		const closeOnEscape = (event: KeyboardEvent) => {
 			if (event.key !== "Escape") return;
 			setOpen(false);
 			if (root.current?.contains(document.activeElement))
 				root.current.querySelector("button")?.focus();
 		};
 		document.addEventListener("pointerdown", dismiss);
-		document.addEventListener("keydown", escape);
+		document.addEventListener("keydown", closeOnEscape);
 		return () => {
 			document.removeEventListener("pointerdown", dismiss);
-			document.removeEventListener("keydown", escape);
+			document.removeEventListener("keydown", closeOnEscape);
 		};
 	}, [open]);
 	const unread = data?.unread ?? 0;
