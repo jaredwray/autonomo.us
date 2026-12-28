@@ -226,8 +226,11 @@ A person who turned on [browser notifications](../README.md#notifications-for-pe
 | Case | Who gets it |
 | --- | --- |
 | An agent moves a card to **Needs you** with a question. | The person who made the card, and the person who last gave it to that agent. If there is no such person, the workspace admins. |
+| A card moves to **In review**. | The person who made the card, and the person who last gave it to whoever moved it. For an agent's card with no such person, the workspace admins. A loop card tells only the person who verifies the step, because it is assigned to that person. |
 | A card is assigned to a person. | That person, if someone else assigned it. |
 | A message in a thread mentions a person. | That person. |
+| A message in a thread does not mention a person who is in the thread. | That person, only if they turned on the replies. |
+| Nobody can make a decision on a card. | The workspace admins. |
 | A decision on a card waits for a person. | That person, if a different person or an agent asked for it. |
 
 The gateway examines each notification again just before it sends it. It does not send one about a question that has an answer, a card that is no longer assigned to the person, or a message that the person read.

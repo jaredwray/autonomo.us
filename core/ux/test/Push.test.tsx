@@ -300,9 +300,16 @@ describe("notifications in Profile settings", () => {
 		expect(admin).toHaveProperty("checked", true);
 		fireEvent.click(admin);
 		await waitFor(async () =>
-			expect((await g.status()).muted).toEqual(["admin"]),
+			expect((await g.status()).muted.sort()).toEqual(["admin", "threads"]),
 		);
 		await waitFor(() => expect(admin).toHaveProperty("checked", false));
+
+		const replies = card.getByRole("checkbox", { name: /each reply/ });
+		expect(replies).toHaveProperty("checked", false);
+		fireEvent.click(replies);
+		await waitFor(async () =>
+			expect((await g.status()).muted).toEqual(["admin"]),
+		);
 	});
 });
 

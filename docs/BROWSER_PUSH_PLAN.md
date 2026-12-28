@@ -15,6 +15,7 @@ The work is different from the plan in these points:
 - A browser that lost its subscription subscribes again at the next load, if the permission is still granted.
 - The removal of a person from the team deletes their subscriptions and settings. Section 7.3 had no hook for this.
 - `queue.takeSound` replaces `queue.sentSince`. It is one atomic write to `gateway_person_sounds`, so two notices that are sent at the same time make one sound.
+- A later change added these events: `card.review`, `thread.replied`, `decision.unassigned`, `budget.used_up` and `agent.token_expiring`. `thread.replied` has its own group, `threads`, which is off until the person turns it on.
 - The card shows its state and the result of a test in one status line.
 
 This plan gives people notifications outside the dashboard. The first channel is browser push (Web Push).
@@ -1115,7 +1116,5 @@ Chrome or Edge on a desktop, Firefox, Safari on macOS, Chrome on Android, and Sa
 
 ## 18. Later
 
-- Email and Slack: a second `PersonChannel`. The notice types, the groups, the queue and the check before the send stay.
-- More events: a card in In review, a reply in a thread, a decision case in triage, a budget with no money left, an agent token near its end.
 - A list of recent notices in the dashboard, from `gateway_person_notices`.
 - A public route that lets a service worker report a new endpoint with the old endpoint as its proof.

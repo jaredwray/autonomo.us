@@ -7,6 +7,9 @@ import {
 } from "@autonomo.us/common";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryPersonNoticeQueue } from "../src/people/queue.js";
+import type { CreateServerOptions } from "../src/server.js";
+import { TelemetryService } from "../src/telemetry/telemetry.js";
+import { startStubProvider } from "./helpers.js";
 import { startPush } from "./push-helpers.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -27,8 +30,8 @@ const WORKER = [
 const CARD = "/w/board/cards";
 
 /** A gateway with an agent, an owner and a member, whose browsers are on. */
-async function start() {
-	const g = await startPush(cleanups);
+async function start(options: Omit<CreateServerOptions, "config"> = {}) {
+	const g = await startPush(cleanups, options);
 	const ok: typeof g.ok = (method, path, ...rest) =>
 		g.ok(method, path.replace(/^\/w\//, `/v1/${g.workspaceId}/`), ...rest);
 	const member = await g.join("member@push.example");
@@ -111,6 +114,46 @@ describe("what people hear of", () => {
 		expect(await g.toMember()).toEqual([]);
 	});
 
+	it("a card that is ready for review", async () => {
+		const g = await start();
+		await g.create({ title: "Fix the login page" }, g.member.token);
+		await g.edit("B-1", { assignee: g.agent });
+		const review = async (card: string) => {
+			const { revision } = await g.agentTool("board_claim", { card });
+			await g.agentTool("board_move", {
+				card,
+				column: "in_review",
+				note: "The secret is out of the log.",
+				expectedRevision: revision,
+			});
+		};
+		await review("B-1");
+		const message = {
+			v: 1,
+			title: "B-1 is ready for review",
+			body: 'Scout moved "Fix the login page" to In review.',
+			url: `${g.base}/board/B-1`,
+			tag: `card:${g.workspaceId}:B-1`,
+			renotify: true,
+		};
+		expect(await g.toOwner()).toEqual([message]);
+		expect(await g.toMember()).toEqual([message]);
+
+		// An agent's own card has no person, so the admins review it.
+		await g.agentTool("board_create", { title: "Rotate the logs" });
+		await review("B-2");
+		expect(await g.toOwner()).toMatchObject([
+			{ title: "B-2 is ready for review" },
+		]);
+		// A person who moves their own card knows.
+		await g.create({ title: "Mine" });
+		await g.ok("POST", `${CARD}/B-3/move`, {
+			body: { column: "in_review", expectedRevision: 1 },
+		});
+		expect(await g.toOwner()).toEqual([]);
+		expect(await g.toMember()).toEqual([]);
+	});
+
 	it("a card that someone else gave them, from the start or later", async () => {
 		const g = await start();
 		await g.create({ title: "Write the post", assignee: user(g.member) });
@@ -174,6 +217,149 @@ describe("what people hear of", () => {
 		});
 		expect(await g.toMember()).toEqual([]);
 		expect(await g.toOwner()).toEqual([]);
+	});
+
+	it("each reply in their threads, only if they ask for that", async () => {
+		const g = await start();
+		await g.create({ title: "Ship it" });
+		const thread = await g.agentTool<{ id: string }>("board_thread_open", {
+			card: "B-1",
+			subject: "Release plan",
+			text: "Ready?",
+			mention: [`user:${g.member.user.id}`, `user:${g.owner.user.id}`],
+		});
+		await Promise.all([g.toMember(), g.toOwner()]);
+		await g.ok("PUT", "/v1/push/settings", {
+			token: g.member.token,
+			body: { muted: [] },
+		});
+		await g.later(PUSH_LIMITS.quietSeconds + 1);
+		const post = (text: string, mention: string[] = []) =>
+			g.agentTool("board_thread_post", { thread: thread.id, text, mention });
+		await post("The password is hunter2.");
+		expect(await g.toMember()).toEqual([
+			{
+				v: 1,
+				title: "Scout replied",
+				body: 'In the thread "Release plan" on B-1.',
+				url: `${g.base}/board/B-1/threads/${thread.id}`,
+				tag: `thread:${g.workspaceId}:${thread.id}`,
+				renotify: true,
+			},
+		]);
+		expect(await g.toOwner()).toEqual([]);
+		// A mention is told one time, and an own message not at all.
+		await post("You first.", [`user:${g.member.user.id}`]);
+		expect(await g.toMember()).toMatchObject([
+			{ title: "Scout mentioned you" },
+		]);
+		await g.ok("POST", `/w/board/threads/${thread.id}/messages`, {
+			token: g.member.token,
+			body: { text: "On it." },
+		});
+		expect(await g.toMember()).toEqual([]);
+	});
+
+	it("a decision that nobody can make, for the admins", async () => {
+		const g = await start();
+		await g.create({ title: "Cut the trailer" });
+		g.service.answers.push({ status: 503 });
+		const { activity } = await g.ok<BoardCard>(
+			"POST",
+			`${CARD}/B-1/decisions`,
+			{
+				token: g.member.token,
+				body: { question: "May I use the track?", expectedRevision: 1 },
+			},
+			201,
+		);
+		const { caseId } = activity.at(-1) as { caseId: string };
+		expect(await g.toOwner()).toEqual([]);
+		await g.later(10);
+		expect(await g.toOwner()).toEqual([
+			{
+				v: 1,
+				title: "A decision waits for an admin",
+				body: "member asks for a decision on B-1, and nobody can make it. Choose who decides.",
+				url: `${g.base}/board/decisions/cases/${caseId}`,
+				tag: `case:${caseId}`,
+				renotify: true,
+			},
+		]);
+		expect(await g.toMember()).toEqual([]);
+	});
+
+	it("a budget that is used up, for the admins", async () => {
+		const provider = await startStubProvider();
+		cleanups.push(() => provider.close());
+		const telemetry = new TelemetryService();
+		const g = await start({ registry: provider.registry, telemetry });
+		// $1 per token: the stub's 10 in and 5 out cost $15 a call.
+		telemetry.setPricingResolver(() => ({
+			input: 1_000_000,
+			output: 1_000_000,
+		}));
+		const { id } = await g.ok<{ id: string }>(
+			"POST",
+			"/w/budgets",
+			{
+				body: {
+					appliesTo: { kind: "everyone" },
+					covers: { kind: "llm" },
+					limitUsd: 35,
+					period: "month",
+				},
+			},
+			201,
+		);
+		const chat = () =>
+			g.ok("POST", "/w/chat", {
+				body: {
+					model: "stub/chat-model",
+					messages: [{ role: "user", content: "Hi" }],
+				},
+			});
+		await chat();
+		// 86% is no news for a person.
+		await chat();
+		expect(await g.toOwner()).toEqual([]);
+		await chat();
+		expect(await g.toOwner()).toEqual([
+			{
+				v: 1,
+				title: "A budget is used up",
+				body: expect.stringMatching(
+					/^All language models: \$35\.00 a month\. It starts again at \d{4}-\d\d-01 00:00 UTC\.$/,
+				),
+				url: `${g.base}/models/policies`,
+				tag: `budget:${id}`,
+				renotify: true,
+			},
+		]);
+		expect(await g.toMember()).toEqual([]);
+	});
+
+	it("an agent token that ends soon, for the admins", async () => {
+		let ahead = 0;
+		const g = await start({ boardNow: () => Date.now() + ahead });
+		await g.later(0);
+		expect(await g.toOwner()).toEqual([]);
+		// The token lives for 7 days: its last fifth starts after 5.6 days.
+		ahead = 6 * 24 * 3_600_000;
+		await g.later(0);
+		expect(await g.toOwner()).toEqual([
+			{
+				v: 1,
+				title: "An agent token ends soon",
+				body: expect.stringMatching(
+					/^The token of Scout stops at \d{4}-\d\d-\d\d \d\d:\d\d UTC\.$/,
+				),
+				url: `${g.base}/admin/agents/${g.agent.id}`,
+				tag: `token:${g.agent.id}`,
+				renotify: true,
+			},
+		]);
+		expect(await g.toMember()).toEqual([]);
 	});
 
 	it("a decision that waits for them, when someone else asks for it", async () => {
@@ -322,6 +508,62 @@ describe("what people do not hear of any more", () => {
 			{ body: { seq: 1 } },
 			204,
 		);
+		await g.later(60);
+		expect(await g.toOwner()).toEqual([]);
+	});
+
+	it("after the review, the decision or the token is done", async () => {
+		let ahead = 0;
+		const g = await start({ boardNow: () => Date.now() + ahead });
+		g.service.answers.push(...Array(3).fill({ status: 503 }));
+		await g.agentTool("board_create", { title: "Rotate the logs" });
+		const { revision } = await g.agentTool("board_claim", { card: "B-1" });
+		await g.agentTool("board_move", {
+			card: "B-1",
+			column: "in_review",
+			expectedRevision: revision,
+		});
+		expect(await g.toOwner()).toEqual([]);
+		const card = await g.ok<BoardCard>("GET", `${CARD}/B-1`);
+		await g.ok("POST", `${CARD}/B-1/move`, {
+			body: { column: "done", expectedRevision: card.revision },
+		});
+
+		await g.create({ title: "Cut the trailer" });
+		const { activity } = await g.ok<BoardCard>(
+			"POST",
+			`${CARD}/B-2/decisions`,
+			{
+				token: g.member.token,
+				body: { question: "May I?", expectedRevision: 1 },
+			},
+			201,
+		);
+		expect(await g.toOwner()).toEqual([]);
+		const { caseId } = activity.at(-1) as { caseId: string };
+		const position = await g.ok<OrgPosition>(
+			"POST",
+			"/w/organization/positions",
+			{ body: { title: "Editor", occupant: user(g.member) } },
+			201,
+		);
+		const waiting = await g.ok<{ revision: number }>(
+			"GET",
+			`/w/organization/cases/${caseId}`,
+		);
+		await g.ok("POST", `/w/organization/cases/${caseId}/act`, {
+			body: {
+				action: "handoff",
+				targetPositionId: position.id,
+				expectedRevision: waiting.revision,
+			},
+		});
+
+		ahead = 6 * 24 * 3_600_000;
+		await g.later(0);
+		expect(await g.toOwner()).toEqual([]);
+		expect(g.service.requests).toHaveLength(3);
+		await g.ok("DELETE", `/w/agent-tokens/${g.agent.id}`);
 		await g.later(60);
 		expect(await g.toOwner()).toEqual([]);
 	});

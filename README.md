@@ -193,17 +193,23 @@ You get a notification in these cases:
 | Case | Who gets it |
 | --- | --- |
 | An agent moves a card to **Needs you** with a question. | The person who made the card, and the person who gave it to the agent. If there is no such person, the admins of the workspace. |
+| A card moves to **In review**. | The person who made the card, and the person who gave it to whoever moved it. For an agent's card with no such person, the admins of the workspace. |
 | A card is assigned to you. | You, if someone else assigned it. |
 | Someone mentions you in a thread. | You. |
 | A decision waits for you. | You, if you did not ask for it. |
+| Someone replies in a thread that you are in, without a mention. | You, only if you turn this on. |
+| Nobody can make a decision that someone asked for. | The admins of the workspace. |
 | An agent proposes a change in Synapse. | The admins of the workspace. |
+| A budget is used up. | The admins of the workspace. |
+| An agent token is in the last fifth of its life, or its last 7 days. | The admins of the workspace. |
 
 - **The screen lock** can show a notification. It has names, card titles and
   thread subjects. It never has the text of a question, a message or a note.
 - **A click** opens the card, the thread, the decision or the proposals.
 - **A notification that is out of date is not sent**, for example when you read
   the message first.
-- **Admins** can turn off the notifications for admins in the same place.
+- **Profile settings** also has the choices: replies in your threads, which are
+  off at the start, and the notifications for admins, which are on.
 - **On an iPhone or iPad**, first add autonomo.us to the Home Screen: tap
   **Share**, then **Add to Home Screen**. Open it from there and sign in.
 - **A browser gets notifications while its session is live.** They stop when
@@ -379,7 +385,7 @@ through environment variables:
 - `GET /v1/push` — signed-in member: `{ available, publicKey, subscriptions, muted, admin }`, the member's own [browser notifications](#notifications-for-people). It never returns an endpoint. No API token can call the `/v1/push` routes.
 - `POST /v1/push/subscriptions` — turn on the browser of this session: `{ endpoint, keys: { p256dh, auth }, applicationServerKey }`. `PUT /v1/push/subscriptions/current` takes the same with an optional `previousEndpoint`, and renews a browser that is on; it returns 404 for one that is not.
 - `DELETE /v1/push/subscriptions/:id` — turn off one of the member's browsers. The id `current` is the browser of this session.
-- `PUT /v1/push/settings` — `{ muted }`: the groups to turn off, from `direct` and `admin`.
+- `PUT /v1/push/settings` — `{ muted }`: the groups to turn off, from `direct`, `admin` and `threads`. `threads` is off until a member turns it on.
 - `POST /v1/push/test` — send a test to the browser of this session, and return `{ ok, error }`.
 - `GET /v1/workspaces` — signed-in members: the workspaces you can open, with your role in each, `isDefault`, and whether you can create workspaces.
 - `POST /v1/workspaces` — owners/admins: create `{ name, description? }`; the server assigns a UUID. `GET /v1/workspaces/:workspace` returns one workspace with its lifecycle history; `PATCH` updates `{ name, description }` (owners, admins, and workspace admins); `POST /v1/workspaces/:workspace/archive` and `/unarchive` are for owners and admins.
