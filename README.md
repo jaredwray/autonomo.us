@@ -176,6 +176,52 @@ runs again. If a configured
 MongoDB is unreachable, sign-in and sessions fail with HTTP 503, and requests
 without credentials still get 401.
 
+### Notifications for people
+
+A browser can show a notification when something waits for you, also when the
+dashboard is not open. To turn it on:
+
+1. Open your name in the sidebar, and choose **Profile settings**.
+2. Choose **Turn on notifications**.
+3. Allow notifications when the browser asks.
+
+The browser then shows a test notification. Do this one time in each browser
+that you use, for up to 10 browsers. There is nothing for an admin to set up.
+
+You get a notification in these cases:
+
+| Case | Who gets it |
+| --- | --- |
+| An agent moves a card to **Needs you** with a question. | The person who made the card, and the person who gave it to the agent. If there is no such person, the admins of the workspace. |
+| A card is assigned to you. | You, if someone else assigned it. |
+| Someone mentions you in a thread. | You. |
+| A decision waits for you. | You, if you did not ask for it. |
+| An agent proposes a change in Synapse. | The admins of the workspace. |
+
+- **The screen lock** can show a notification. It has names, card titles and
+  thread subjects. It never has the text of a question, a message or a note.
+- **A click** opens the card, the thread, the decision or the proposals.
+- **A notification that is out of date is not sent**, for example when you read
+  the message first.
+- **Admins** can turn off the notifications for admins in the same place.
+- **On an iPhone or iPad**, first add autonomo.us to the Home Screen: tap
+  **Share**, then **Add to Home Screen**. Open it from there and sign in.
+- **A browser gets notifications while its session is live.** They stop when
+  you sign out, or when the session ends after 14 days. After a session ends,
+  sign in again: the same browser continues without a click.
+
+Browser notifications need HTTPS, or `localhost`. Set `PUBLIC_URL` in
+production: the push services of the browsers use it to identify the operator,
+and Apple refuses an address that is not a real one. If you serve the dashboard
+from its own origin, do not cache `/sw.js`.
+
+The gateway sends each notification through the push service of the browser, and
+only that browser can decrypt it. If a push service does not answer, the gateway
+tries again four times, after at least 10 seconds, 1 minute, 5 minutes and 30
+minutes. With MongoDB, subscriptions are in `gateway_push_subscriptions` and
+notifications in `gateway_person_notices`. The gateway keeps a notification
+for 7 days. Without MongoDB, turn notifications on again after each restart.
+
 ## Workspaces
 
 A workspace is an isolation unit inside one gateway: it has its own provider
@@ -329,6 +375,11 @@ through environment variables:
 - `POST /v1/setup` — while setup is open: `{ email, name, password, data? }` creates an owner and returns `{ token, expiresAt, user }`. Requires `Authorization: Bearer <SETUP_TOKEN>` when it is set; returns 409 once setup is complete and the token is spent. `data` is `keep` (default) or `clear`; with the setup token, `keep` recovers an existing account with that email, and `clear` deletes the gateway's data first (403 without `SETUP_TOKEN`, 409 without MongoDB). `GET /v1/setup/token` checks a setup token before the form is shown and returns `{ existing, canClear }`: counts of `accounts`, `invites`, `connections`, `tokens`, `workspaces` (besides Default), `notes`, and `usageEvents`.
 - `POST /v1/auth/session` — public sign-in with `{ email, password }`; returns `{ token, expiresAt, user }`. Send `Authorization: Bearer <token>` on later requests. `GET` returns the current identity; `DELETE` signs out that session.
 - `PUT /v1/auth/password` — signed-in member: `{ currentPassword, newPassword }`.
+- `GET /v1/push` — signed-in member: `{ available, publicKey, subscriptions, muted, admin }`, the member's own [browser notifications](#notifications-for-people). It never returns an endpoint. No API token can call the `/v1/push` routes.
+- `POST /v1/push/subscriptions` — turn on the browser of this session: `{ endpoint, keys: { p256dh, auth }, applicationServerKey }`. `PUT /v1/push/subscriptions/current` takes the same with an optional `previousEndpoint`, and renews a browser that is on; it returns 404 for one that is not.
+- `DELETE /v1/push/subscriptions/:id` — turn off one of the member's browsers. The id `current` is the browser of this session.
+- `PUT /v1/push/settings` — `{ muted }`: the groups to turn off, from `direct` and `admin`.
+- `POST /v1/push/test` — send a test to the browser of this session, and return `{ ok, error }`.
 - `GET /v1/workspaces` — signed-in members: the workspaces you can open, with your role in each, `isDefault`, and whether you can create workspaces.
 - `POST /v1/workspaces` — owners/admins: create `{ name, description? }`; the server assigns a UUID. `GET /v1/workspaces/:workspace` returns one workspace with its lifecycle history; `PATCH` updates `{ name, description }` (owners, admins, and workspace admins); `POST /v1/workspaces/:workspace/archive` and `/unarchive` are for owners and admins.
 - `GET /v1/:workspace/members` — workspace admins and above: who can open the workspace and the latest 100 membership changes. `PUT /v1/:workspace/members/:userId` sets `{ role }` (`admin` or `member`) for an existing member account; `DELETE` removes their access.

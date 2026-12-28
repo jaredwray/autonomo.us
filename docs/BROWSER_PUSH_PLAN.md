@@ -1,6 +1,16 @@
 # Browser push plan
 
-Status: **planned**. Branch: `browser-push`, on top of pull request 146.
+Status: **built**.
+
+The work is different from the plan in these points:
+
+- A sweep sends each retry: every 30 seconds on Node, every minute on the container. No process holds a timer, so the delays of section 8 are minimums.
+- The new stores have no `close()`. They share the MongoDB connection of the server.
+- The lease and the size of a sweep are constants in `people/notifier.ts`, not in `PUSH_LIMITS`. `PUSH_LIMITS.payloadBytes` does not exist, because each name has a limit of 80 characters.
+- The server has one test option for time, `now`.
+- A notice also ends when six attempts end without a result, as when the process stops in each one.
+- The client has no `loadPush`. `syncPush()` reads the status itself, and only for a browser that has a subscription or had one.
+- The card shows its state and the result of a test in one status line.
 
 This plan gives people notifications outside the dashboard. The first channel is browser push (Web Push).
 An engineer writes the code from this plan. A different engineer does the review.
