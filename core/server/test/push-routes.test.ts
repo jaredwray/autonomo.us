@@ -304,7 +304,7 @@ describe("browser push routes", () => {
 	it.skipIf(!mongo)(
 		"keep replies off for a choice made before they existed",
 		async () => {
-			const mongodbUrl = uniqueMongoUrl("pusholdset");
+			const mongodbUrl = uniqueMongoUrl("pushold");
 			const client = new MongoClient(mongodbUrl);
 			cleanups.push(async () => {
 				await client.db().dropDatabase();
