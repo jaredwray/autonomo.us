@@ -84,7 +84,7 @@ export function signDelivery(
 }
 
 /** A name or title as one short line, so it reads as data inside the text. */
-function line(value: string, max = 80): string {
+export function line(value: string, max = 80): string {
 	const flat = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
@@ -383,6 +383,8 @@ export type WebhookRequest = {
 	address: ResolvedAddress | null;
 	headers: Record<string, string>;
 	body: string;
+	/** A binary body. The transport sends it and ignores `body`. */
+	bytes?: Uint8Array;
 	signal: AbortSignal;
 	/** Opt in to a bounded response body for MCP callback verification. */
 	responseLimit?: number;
@@ -409,6 +411,7 @@ export function nodeWebhookTransport(): WebhookTransport {
 	const send = (request: WebhookRequest) =>
 		new Promise<WebhookResponse>((resolve, reject) => {
 			const { address } = request;
+			const body = request.bytes ?? request.body;
 			const lookup: LookupFunction | undefined = address
 				? (_hostname, options, callback) => {
 						if ((options as { all?: boolean }).all)
@@ -425,7 +428,7 @@ export function nodeWebhookTransport(): WebhookTransport {
 					method: "POST",
 					headers: {
 						...request.headers,
-						"content-length": String(Buffer.byteLength(request.body)),
+						"content-length": String(Buffer.byteLength(body)),
 					},
 					agent: false,
 					signal: request.signal,
@@ -463,7 +466,7 @@ export function nodeWebhookTransport(): WebhookTransport {
 				},
 			);
 			client.on("error", reject);
-			client.end(request.body);
+			client.end(body);
 		});
 	return Object.assign(send, { pinsAddress: true as const });
 }
@@ -478,7 +481,7 @@ export function fetchWebhookTransport(fetchImpl?: FetchLike): WebhookTransport {
 		const response = await (fetchImpl ?? fetch)(request.url, {
 			method: "POST",
 			headers: request.headers,
-			body: request.body,
+			body: request.bytes ?? request.body,
 			redirect: "manual",
 			signal: request.signal,
 		});
@@ -533,6 +536,70 @@ export function retryAfterMs(value: string | null, now: number): number | null {
 	return Number.isNaN(at) ? null : Math.max(0, at - now);
 }
 
+/**
+ * The checked address for one POST: null when the transport cannot pin one,
+ * or the reason not to send. A name with a private address is `blocked`.
+ */
+export async function addressToPin(
+	hostname: string,
+	{ transport, resolver }: { transport: WebhookTransport; resolver?: Resolver },
+	signal: AbortSignal,
+): Promise<{ address: ResolvedAddress | null } | { error: string }> {
+	if (!transport.pinsAddress || !resolver) return { address: null };
+	try {
+		return {
+			address: await untilAborted(
+				resolvePublicAddress(hostname, resolver),
+				signal,
+			),
+		};
+	} catch (error) {
+		return {
+			error:
+				error instanceof Aborted
+					? "timeout"
+					: error instanceof TargetNotFoundError
+						? "network"
+						: "blocked",
+		};
+	}
+}
+
+/** Sends one request and names how it ended, without the receiver's words. */
+export async function sendRequest(
+	transport: WebhookTransport,
+	request: WebhookRequest,
+	now: () => number,
+): Promise<PostResult> {
+	let response: WebhookResponse;
+	try {
+		response = await transport(request);
+	} catch (error) {
+		const name = error instanceof Error ? error.name : "";
+		return {
+			kind: "failed",
+			status: null,
+			error:
+				name === "TimeoutError" || name === "AbortError"
+					? "timeout"
+					: "network",
+		};
+	}
+	const { status } = response;
+	if (status >= 200 && status < 300) return { kind: "ok", status };
+	// Standard Webhooks: 410 Gone asks the sender to stop, whatever the style.
+	if (status === 410) return { kind: "gone", status };
+	if (status === 429)
+		return {
+			kind: "throttled",
+			status,
+			retryAfterMs: retryAfterMs(response.retryAfter, now()),
+		};
+	if (status >= 300 && status < 400)
+		return { kind: "failed", status, error: "redirect" };
+	return { kind: "failed", status, error: `http_${status}` };
+}
+
 export type PostTarget = {
 	url: string;
 	secret: string;
@@ -575,26 +642,9 @@ export async function post(
 	const signal = options.signal
 		? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)])
 		: AbortSignal.timeout(options.timeoutMs);
-	let address: ResolvedAddress | null = null;
-	if (options.transport.pinsAddress && options.resolver) {
-		try {
-			address = await untilAborted(
-				resolvePublicAddress(url.hostname, options.resolver),
-				signal,
-			);
-		} catch (error) {
-			return {
-				kind: "failed",
-				status: null,
-				error:
-					error instanceof Aborted
-						? "timeout"
-						: error instanceof TargetNotFoundError
-							? "network"
-							: "blocked",
-			};
-		}
-	}
+	const pin = await addressToPin(url.hostname, options, signal);
+	if ("error" in pin) return { kind: "failed", status: null, error: pin.error };
+	const { address } = pin;
 	let to = target;
 	if (options.beforeSend) {
 		let current: PostTarget | null;
@@ -634,37 +684,9 @@ export async function post(
 			body,
 		),
 	);
-	let response: WebhookResponse;
-	try {
-		response = await options.transport({
-			url,
-			address,
-			headers,
-			body,
-			signal,
-		});
-	} catch (error) {
-		const name = error instanceof Error ? error.name : "";
-		return {
-			kind: "failed",
-			status: null,
-			error:
-				name === "TimeoutError" || name === "AbortError"
-					? "timeout"
-					: "network",
-		};
-	}
-	const { status } = response;
-	if (status >= 200 && status < 300) return { kind: "ok", status };
-	// Standard Webhooks: 410 Gone asks the sender to stop, whatever the style.
-	if (status === 410) return { kind: "gone", status };
-	if (status === 429)
-		return {
-			kind: "throttled",
-			status,
-			retryAfterMs: retryAfterMs(response.retryAfter, options.now()),
-		};
-	if (status >= 300 && status < 400)
-		return { kind: "failed", status, error: "redirect" };
-	return { kind: "failed", status, error: `http_${status}` };
+	return sendRequest(
+		options.transport,
+		{ url, address, headers, body, signal },
+		options.now,
+	);
 }

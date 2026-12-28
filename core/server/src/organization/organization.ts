@@ -10,6 +10,7 @@ import {
 	type DecisionHistoryEntry,
 	type DecisionOutcome,
 	type OpenDecisionCase,
+	type OrgActorRef,
 	type OrgIdentity,
 	type OrgPosition,
 	type OrgPositionDetail,
@@ -71,6 +72,12 @@ export class OrganizationService extends OrganizationChart {
 				caseId: string,
 				notice: CaseNotice,
 			) => Promise<void>;
+			/** Tells a person that a case waits for their decision. It never fails. */
+			tellPerson?: (
+				workspaceId: string,
+				row: Pick<StoredCase, "id" | "cardId" | "requester">,
+				notice: CaseNotice,
+			) => void;
 			/**
 			 * Tells the board that a case asked from one of its cards was
 			 * decided. The case has already changed when it runs. A failure
@@ -113,13 +120,17 @@ export class OrganizationService extends OrganizationChart {
 		row: StoredCase,
 		type: CaseNotice["type"],
 		recipient: OrgIdentity,
+		by: OrgIdentity | null = null,
 	) {
-		if (
-			!this.options.notify ||
-			recipient.kind !== "agent" ||
-			recipient.type === "instructions"
-		)
-			return;
+		const told =
+			recipient.kind === "user"
+				? // A person hears only of a decision that someone else asks for.
+					!!this.options.tellPerson &&
+					type === "decision.assigned" &&
+					!sameActor(row.requester, recipient) &&
+					!sameActor(by, recipient)
+				: !!this.options.notify && recipient.type !== "instructions";
+		if (!told) return;
 		row.notices.push({
 			key: `${row.id}:${row.history.length}:${type}`,
 			type,
@@ -144,7 +155,7 @@ export class OrganizationService extends OrganizationChart {
 		row.deadline = iso(now + row.route.deadlineMinutes * 60_000);
 		row.checkAt = iso(Math.min(Date.parse(row.deadline), now + RECHECK_MS));
 		this.event(row, "assigned", reason, by);
-		this.notice(row, "decision.assigned", identity);
+		this.notice(row, "decision.assigned", identity, by);
 	}
 	private async advance(
 		row: StoredCase,
@@ -202,14 +213,13 @@ export class OrganizationService extends OrganizationChart {
 	/** Revalidate metadata-only push when enqueuing and when sending a retry. */
 	async mayNotify(
 		workspaceId: string,
-		agentId: string,
+		actor: OrgActorRef,
 		event: {
 			type: CaseNotice["type"];
 			caseId: string;
 			outcomeId: string | null;
 		},
 	) {
-		const actor = { kind: "agent" as const, id: agentId };
 		if (!(await this.directory.active(workspaceId))) return false;
 		const principal = await this.directory.resolve(workspaceId, actor);
 		if (!principal?.use) return false;
@@ -242,7 +252,7 @@ export class OrganizationService extends OrganizationChart {
 		return sameActor(graph.positions[0]?.occupant, actor);
 	}
 	private async deliver(row: StoredCase) {
-		const { notify, cardDecided } = this.options;
+		const { notify, tellPerson, cardDecided } = this.options;
 		for (const n of row.notices) {
 			if (n.type === "card.decided") {
 				if (!cardDecided) continue;
@@ -250,14 +260,17 @@ export class OrganizationService extends OrganizationChart {
 					await cardDecided(row.workspaceId, row.cardId, row.outcome);
 			} else {
 				// An inbox-only process leaves any previously queued push for a capable worker.
-				if (!notify) continue;
+				const person = n.recipient.kind === "user";
+				if (person ? !tellPerson : !notify) continue;
 				if (
-					await this.mayNotify(row.workspaceId, n.recipient.id, {
+					await this.mayNotify(row.workspaceId, n.recipient, {
 						...n,
 						caseId: row.id,
 					})
-				)
-					await notify(row.workspaceId, row.id, n);
+				) {
+					if (person) tellPerson?.(row.workspaceId, row, n);
+					else await notify?.(row.workspaceId, row.id, n);
+				}
 			}
 			await this.repo.acknowledge(row, n.key);
 		}

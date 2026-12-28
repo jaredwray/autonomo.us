@@ -1,0 +1,140 @@
+import { randomUUID } from "node:crypto";
+import { MongoClient } from "mongodb";
+import { afterAll, describe, expect, it } from "vitest";
+import { controlPlaneConnection } from "../src/mongo.js";
+import {
+	MemoryPersonNoticeQueue,
+	MongoPersonNoticeQueue,
+	type PersonNoticeQueue,
+	type StoredPersonNotice,
+} from "../src/people/queue.js";
+import { mongoAvailable, uniqueMongoUrl } from "./mongo-env.js";
+
+const available = await mongoAvailable();
+if (!available) console.warn("[people-queue] no MongoDB — skipping its half.");
+const mongoUrl = uniqueMongoUrl("people");
+const mongo = controlPlaneConnection(mongoUrl);
+const cleanup = new MongoClient(mongoUrl, { serverSelectionTimeoutMS: 1500 });
+afterAll(async () => {
+	if (available) await cleanup.db().dropDatabase();
+	await cleanup.close();
+	await mongo.close();
+});
+
+const contracts: Array<[string, () => PersonNoticeQueue]> = [
+	["memory", () => new MemoryPersonNoticeQueue()],
+];
+if (available)
+	contracts.push(["mongodb", () => new MongoPersonNoticeQueue(mongo)]);
+
+const T0 = Date.parse("2026-12-28T10:00:00.000Z");
+const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+function notice(change: Partial<StoredPersonNotice> = {}): StoredPersonNotice {
+	return {
+		_id: randomUUID(),
+		userId: randomUUID(),
+		workspaceId: "w",
+		via: "direct",
+		notice: {
+			type: "card.assigned",
+			at: at(0),
+			cardId: "B-1",
+			revision: 1,
+			title: "Ship it",
+			by: { kind: "user", id: "u", name: "Ada" },
+		},
+		tag: "card:w:B-1",
+		status: "queued",
+		createdAt: at(0),
+		dueAt: at(0),
+		attempts: 0,
+		leaseId: null,
+		leaseUntil: null,
+		remaining: null,
+		sentAt: null,
+		purgeAt: new Date(Date.now() + 86_400_000),
+		...change,
+	};
+}
+
+describe.each(contracts)("%s notices of people", (_name, make) => {
+	it("take each thing one time", async () => {
+		const queue = make();
+		const one = notice();
+		expect(await queue.insert(one)).toBe(true);
+		expect(await queue.insert({ ...one, attempts: 3 })).toBe(false);
+		expect(await queue.claim(one._id, "a", at(0), at(45))).toEqual({
+			...one,
+			attempts: 1,
+			leaseId: "a",
+			leaseUntil: at(45),
+		});
+	});
+
+	it("give a notice to one sender, and to another when its lease ends", async () => {
+		const queue = make();
+		const one = notice();
+		await queue.insert(one);
+		const claims = await Promise.all(
+			["a", "b"].map((lease) => queue.claim(one._id, lease, at(0), at(45))),
+		);
+		expect(claims.filter(Boolean)).toHaveLength(1);
+		expect(await queue.claim(one._id, "c", at(44), at(90))).toBeNull();
+		expect(await queue.claim(one._id, "c", at(45), at(90))).toMatchObject({
+			attempts: 2,
+		});
+
+		// The first sender comes back too late to say how it went.
+		const first = claims[0] ? "a" : "b";
+		const sent = {
+			status: "sent",
+			dueAt: null,
+			remaining: null,
+			sentAt: at(50),
+		} as const;
+		await queue.finish(one._id, first, sent);
+		expect(await queue.due(at(1000), 500)).toContain(one._id);
+		await queue.finish(one._id, "c", sent);
+		expect(await queue.due(at(1000), 500)).not.toContain(one._id);
+		expect(await queue.claim(one._id, "d", at(1000), at(1045))).toBeNull();
+	});
+
+	it("wait for the next try with what is left, the longest due first", async () => {
+		const queue = make();
+		const [early, late] = [
+			notice({ dueAt: at(-100_000) }),
+			notice({ dueAt: at(-90_000) }),
+		];
+		await queue.insert(late);
+		await queue.insert(early);
+		expect(await queue.due(at(-80_000), 1)).toEqual([early._id]);
+		expect(await queue.due(at(-80_000), 5)).toEqual([early._id, late._id]);
+
+		await queue.claim(early._id, "a", at(-80_000), at(-79_955));
+		await queue.finish(early._id, "a", {
+			status: "queued",
+			dueAt: at(-79_990),
+			remaining: ["one"],
+			sentAt: at(-80_000),
+		});
+		expect(await queue.due(at(-79_991), 5)).toEqual([late._id]);
+		expect(
+			await queue.claim(early._id, "b", at(-79_990), at(-79_900)),
+		).toMatchObject({ attempts: 2, remaining: ["one"], sentAt: at(-80_000) });
+	});
+
+	it("know what the person heard about the same thing just now", async () => {
+		const queue = make();
+		const userId = randomUUID();
+		const heard = notice({ userId, sentAt: at(10) });
+		await queue.insert(heard);
+		const next = notice({ userId });
+		expect(await queue.sentSince(next, at(9))).toBe(true);
+		expect(await queue.sentSince(next, at(10))).toBe(false);
+		expect(await queue.sentSince(heard, at(9))).toBe(false);
+		expect(await queue.sentSince(notice(), at(9))).toBe(false);
+		expect(
+			await queue.sentSince(notice({ userId, tag: "card:w:B-2" }), at(9)),
+		).toBe(false);
+	});
+});

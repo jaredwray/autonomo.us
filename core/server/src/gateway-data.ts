@@ -39,6 +39,10 @@ import {
 	WORKSPACE_DECISION_CASES_COLLECTION,
 	WORKSPACE_ORGANIZATIONS_COLLECTION,
 } from "./organization/repository.js";
+import { PERSON_NOTICES_COLLECTION } from "./people/queue.js";
+import { PERSON_SETTINGS_COLLECTION } from "./people/settings.js";
+import { PUSH_KEYS_COLLECTION } from "./push/keys.js";
+import { PUSH_SUBSCRIPTIONS_COLLECTION } from "./push/subscriptions.js";
 import {
 	SYNAPSE_FLAGS_COLLECTION,
 	SYNAPSE_MAINTENANCE_COLLECTION,
@@ -73,6 +77,10 @@ export const GATEWAY_COLLECTIONS = [
 	FEEDS_COLLECTION,
 	AGENT_INBOX_COLLECTION,
 	REMINDERS_COLLECTION,
+	PERSON_NOTICES_COLLECTION,
+	PERSON_SETTINGS_COLLECTION,
+	PUSH_KEYS_COLLECTION,
+	PUSH_SUBSCRIPTIONS_COLLECTION,
 	"gateway_providers",
 	"gateway_proxies",
 	"gateway_bot_web_requests",

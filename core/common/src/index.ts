@@ -303,6 +303,22 @@ export {
 	type WorkspaceOverview,
 } from "./overview.js";
 export {
+	PERSON_NOTICE_GROUPS,
+	type PersonMessage,
+	type PersonNotice,
+	type PersonNoticeGroup,
+} from "./person-notices.js";
+export {
+	PUSH_LIMITS,
+	type PushPayload,
+	type PushRegistration,
+	type PushRenewal,
+	type PushStatus,
+	type PushSubscriptionView,
+	type PushTestResult,
+	type UpdatePushSettingsRequest,
+} from "./push.js";
+export {
 	type AppendSynapseNoteRequest,
 	type CiteSynapseEvidenceRequest,
 	type CreateSynapseCommitmentRequest,

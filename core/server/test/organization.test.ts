@@ -425,11 +425,11 @@ describe.each(["memory", "mongodb"])("workspace organization (%s)", (kind) => {
 			status: "open",
 		});
 		// A notice not sent yet says nothing once the case moved on.
-		const still = (type: CaseNotice["type"], id: string) =>
-			org.mayNotify(workspaceId, id, { type, caseId: c.id, outcomeId: null });
-		expect(await still("decision.waiting", editor.actor.id)).toBe(false);
-		expect(await still("decision.reassigned", director.actor.id)).toBe(false);
-		expect(await still("decision.reassigned", artist.actor.id)).toBe(true);
+		const still = (type: CaseNotice["type"], who: OrgActorRef) =>
+			org.mayNotify(workspaceId, who, { type, caseId: c.id, outcomeId: null });
+		expect(await still("decision.waiting", editor.actor)).toBe(false);
+		expect(await still("decision.reassigned", director.actor)).toBe(false);
+		expect(await still("decision.reassigned", artist.actor)).toBe(true);
 		expect(again.route).toEqual(c.route);
 	});
 	test("opens a case from a board card, shows it to whoever reads the card, and tells the board its outcome", async () => {

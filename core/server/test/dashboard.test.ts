@@ -19,6 +19,8 @@ beforeAll(async () => {
 	await writeFile(join(dashboardDir, "index.html"), INDEX);
 	await writeFile(join(dashboardDir, "assets", "index-abc123.js"), BUNDLE);
 	await writeFile(join(dashboardDir, "favicon.svg"), "<svg/>");
+	await writeFile(join(dashboardDir, "sw.js"), BUNDLE);
+	await writeFile(join(dashboardDir, "manifest.webmanifest"), "{}");
 	await writeFile(join(dashboardDir, ".secret"), SECRET);
 	server = createServer({
 		config: configFromEnv({}),
@@ -57,10 +59,18 @@ describe("dashboard hosting", () => {
 	});
 
 	it("serves other files with their media type", async () => {
-		const response = await server.inject("/favicon.svg?v=2");
-		expect(response.statusCode).toBe(200);
-		expect(response.headers["content-type"]).toBe("image/svg+xml");
-		expect(response.headers["cache-control"]).toBe("no-cache");
+		for (const [url, type] of [
+			["/favicon.svg?v=2", "image/svg+xml"],
+			// A browser refuses a service worker that is not JavaScript, and must
+			// not keep an old one.
+			["/sw.js", "text/javascript; charset=utf-8"],
+			["/manifest.webmanifest", "application/manifest+json; charset=utf-8"],
+		]) {
+			const response = await server.inject(url);
+			expect(response.statusCode, url).toBe(200);
+			expect(response.headers["content-type"]).toBe(type);
+			expect(response.headers["cache-control"]).toBe("no-cache");
+		}
 	});
 
 	it("answers 304 to a matching If-None-Match", async () => {

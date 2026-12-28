@@ -913,9 +913,12 @@ export class AccountStore {
 		);
 	}
 
-	async authenticate(
-		token: string,
-	): Promise<{ member: TeamMember; expiresAt: string } | null> {
+	async authenticate(token: string): Promise<{
+		member: TeamMember;
+		expiresAt: string;
+		/** Names the session, and cannot sign in. */
+		sessionId: string;
+	} | null> {
 		const match = SESSION_PATTERN.exec(token);
 		if (!match) return null;
 		const record = await this.storage(() => this.users.get(match[1]));
@@ -929,8 +932,24 @@ export class AccountStore {
 			? {
 					member: publicMember(record, await this.defaultId()),
 					expiresAt: session.expiresAt,
+					sessionId: session.hash,
 				}
 			: null;
+	}
+
+	/**
+	 * The live sessions of a person, or null when there is no such account. An
+	 * id is the `sessionId` of `authenticate`.
+	 */
+	async sessionsOf(
+		userId: string,
+	): Promise<Array<{ id: string; expiresAt: string }> | null> {
+		const record = await this.storage(() => this.users.get(userId));
+		if (!record) return null;
+		const now = this.now();
+		return record.sessions
+			.filter((session) => Date.parse(session.expiresAt) > now)
+			.map(({ hash, expiresAt }) => ({ id: hash, expiresAt }));
 	}
 
 	async signOut(token: string) {
