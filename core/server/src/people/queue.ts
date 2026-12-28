@@ -98,7 +98,7 @@ export interface PersonNoticeQueue {
 		now: string,
 		since: string,
 	): Promise<boolean>;
-	/** What a person was told, the newest first. */
+	/** What a person was told, the newest first, until `purgeAt`. */
 	list(
 		userId: string,
 		scope: NoticeScope,
@@ -167,6 +167,7 @@ export class MemoryPersonNoticeQueue implements PersonNoticeQueue {
 		return [...this.notices.values()].filter(
 			(notice) =>
 				notice.userId === userId &&
+				notice.purgeAt.getTime() > Date.now() &&
 				(notice.via === "admin" ? adminOf : workspaceIds).includes(
 					notice.workspaceId,
 				),
@@ -293,6 +294,7 @@ export class MongoPersonNoticeQueue implements PersonNoticeQueue {
 	): Filter<StoredPersonNotice> {
 		return {
 			userId: { $eq: userId },
+			purgeAt: { $gt: new Date() },
 			$or: [
 				{ via: { $ne: "admin" }, workspaceId: { $in: workspaceIds } },
 				{ via: "admin", workspaceId: { $in: adminOf } },

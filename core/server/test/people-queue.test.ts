@@ -151,6 +151,8 @@ describe.each(contracts)("%s notices of people", (_name, make) => {
 			notice({ userId, createdAt: at(3), via: "admin" }),
 			notice({ userId, createdAt: at(2), via: "threads", status: "listed" }),
 			notice({ userId, createdAt: at(4), workspaceId: "gone" }),
+			// Its time is over, and nothing deleted it yet.
+			notice({ userId, createdAt: at(5), purgeAt: new Date(Date.now() - 1) }),
 		];
 		for (const each of [...mine, notice()]) await queue.insert(each);
 		const [first, admin, last] = mine.map(({ _id }) => _id);
