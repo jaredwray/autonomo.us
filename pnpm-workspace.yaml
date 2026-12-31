@@ -26,11 +26,12 @@ overrides:
   # 7.30.x. 7.30.5 published 2026-12-04, outside the 7-day minimumReleaseAge.
   # No 6.x or 8.x copy resolves.
   "undici": ">=7.30.5 <8"
-  # ws 8.21.0 memory-exhaustion DoS via unbounded automatic pong responses
-  # (GHSA-37g9-w4hg-h9qr / CVE-2026-140009). miniflare pins ws 8.21.0 exactly,
-  # and no published miniflare release requests 8.23.0. 8.23.1 published
-  # 2026-11-27, outside the 7-day minimumReleaseAge.
-  "miniflare>ws": "8.23.1"
+  # ws 8.23.1 is affected by four High denial-of-service advisories:
+  # CVE-2026-162250 (GHSA-8862-65x6-997w), CVE-2026-162251 (GHSA-25qv-j4h4-x525),
+  # CVE-2026-162252 (GHSA-w7p6-25gg-jppr), and CVE-2026-162253 (GHSA-rx28-c24h-x234).
+  # miniflare pins ws 8.23.1 exactly. 8.23.4 published 2026-12-18, outside the
+  # 7-day minimumReleaseAge.
+  "miniflare>ws": "8.23.4"
 
 # Approved dependency build scripts. Changes to this list are security
 # exceptions and require code review — never `pnpm approve-builds` in CI.
